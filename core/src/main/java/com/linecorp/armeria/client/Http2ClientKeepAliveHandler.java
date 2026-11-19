@@ -33,6 +33,11 @@ final class Http2ClientKeepAliveHandler extends Http2KeepAliveHandler {
 
         super(channel, frameWriter, "client", keepAliveTimer,
               idleTimeoutMillis, pingIntervalMillis, maxConnectionAgeMillis, maxConnectionAgeJitterRate,
+                                long maxConnectionAgeMillis, long replacementLeadTimeMillis,
+                                int maxNumRequestsPerConnection, boolean keepAliveOnPing) {
+
+        super(channel, frameWriter, "client", keepAliveTimer,
+              idleTimeoutMillis, pingIntervalMillis, maxConnectionAgeMillis, replacementLeadTimeMillis,
               maxNumRequestsPerConnection, keepAliveOnPing, ConnectionEventListener.get(channel));
     }
 
@@ -42,7 +47,10 @@ final class Http2ClientKeepAliveHandler extends Http2KeepAliveHandler {
     }
 
     @Override
-    protected void onMaxConnectionAgeExceeded(ChannelHandlerContext ctx, Runnable retire) {
-        ctx.pipeline().get(HttpSessionHandler.class).retireAfterSuccessor(retire);
+    protected void onMaxConnectionAgeApproaching(ChannelHandlerContext ctx) {
+        final HttpSessionHandler sessionHandler = ctx.pipeline().get(HttpSessionHandler.class);
+        if (sessionHandler != null) {
+            sessionHandler.connectReplacement();
+        }
     }
 }

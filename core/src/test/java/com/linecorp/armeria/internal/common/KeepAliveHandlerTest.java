@@ -96,6 +96,7 @@ class KeepAliveHandlerTest {
 
         final AbstractKeepAliveHandler idleTimeoutScheduler =
                 new AbstractKeepAliveHandler(channel, "test", keepAliveTimer, 1000, 0, 0, 0.0, 0, false,
+                new AbstractKeepAliveHandler(channel, "test", keepAliveTimer, 1000, 0, 0, 0, 0, false,
                                              ConnectionEventListener.NOOP) {
 
                     @Override
@@ -140,6 +141,7 @@ class KeepAliveHandlerTest {
 
         final AbstractKeepAliveHandler idleTimeoutScheduler =
                 new AbstractKeepAliveHandler(channel, "test", keepAliveTimer, 0, 1000, 0, 0.0, 0, false,
+                new AbstractKeepAliveHandler(channel, "test", keepAliveTimer, 0, 1000, 0, 0, 0, false,
                                              ConnectionEventListener.NOOP) {
 
                     @Override
@@ -181,6 +183,7 @@ class KeepAliveHandlerTest {
         final AbstractKeepAliveHandler
                 keepAliveHandler = new AbstractKeepAliveHandler(channel, "test", keepAliveTimer, 0, 0,
                                                                 maxConnectionAgeMillis, 0.0, 0, false,
+                                                                maxConnectionAgeMillis, 0, 0, false,
                                                                 ConnectionEventListener.NOOP) {
             @Override
             public boolean isHttp2() {
@@ -217,6 +220,7 @@ class KeepAliveHandlerTest {
         final AbstractKeepAliveHandler
                 keepAliveHandler = new AbstractKeepAliveHandler(channel, "test", keepAliveTimer, 0, 0,
                                                                 maxConnectionAgeMillis, 0.0, 0, false,
+                                                                maxConnectionAgeMillis, 0, 0, false,
                                                                 ConnectionEventListener.NOOP) {
             @Override
             public boolean isHttp2() {
@@ -257,6 +261,7 @@ class KeepAliveHandlerTest {
         final AbstractKeepAliveHandler pingScheduler =
                 new AbstractKeepAliveHandler(channel, "test", keepAliveTimer, 0,
                                              pingInterval, 0, 0.0, 0, false,
+                                             pingInterval, 0, 0, 0, false,
                                              ConnectionEventListener.NOOP) {
 
                     @Override
@@ -307,6 +312,7 @@ class KeepAliveHandlerTest {
         final AbstractKeepAliveHandler idleTimeoutScheduler =
                 new AbstractKeepAliveHandler(channel, "test", keepAliveTimer, idleTimeout,
                                              0, 0, 0.0, 0, false, ConnectionEventListener.NOOP) {
+                                             0, 0, 0, 0, false, ConnectionEventListener.NOOP) {
 
                     @Override
                     public boolean isHttp2() {
@@ -360,6 +366,7 @@ class KeepAliveHandlerTest {
                 new AbstractKeepAliveHandler(channel, "test", keepAliveTimer, idleTimeout,
                                              0, 0, 0.0, 0, keepAliveOnPing,
                                              ConnectionEventListener.NOOP) {
+                                             0, 0, 0, 0, keepAliveOnPing, ConnectionEventListener.NOOP) {
 
                     @Override
                     public boolean isHttp2() {
@@ -411,6 +418,7 @@ class KeepAliveHandlerTest {
         final AbstractKeepAliveHandler keepAliveHandler =
                 new AbstractKeepAliveHandler(channel, "test", keepAliveTimer, idleTimeout, pingInterval,
                                              maxConnectionAgeMillis, 0.0, 0, false,
+                                             maxConnectionAgeMillis, 0, 0, false,
                                              ConnectionEventListener.NOOP) {
                     @Override
                     public boolean isHttp2() {
@@ -467,6 +475,7 @@ class KeepAliveHandlerTest {
                 new AbstractKeepAliveHandler(channel, "test", keepAliveTimer, idleTimeout, pingInterval,
                                              maxConnectionAgeMillis, 0.0,
                                              maxNumRequestsPerConnection, false,
+                                             maxConnectionAgeMillis, 0, maxNumRequestsPerConnection, false,
                                              ConnectionEventListener.NOOP) {
                     @Override
                     public boolean isHttp2() {
@@ -526,6 +535,7 @@ class KeepAliveHandlerTest {
                 new AbstractKeepAliveHandler(channel, "test", keepAliveTimer, idleTimeout, pingInterval,
                                              maxConnectionAgeMillis, 0.0,
                                              maxNumRequestsPerConnection, false,
+                                             maxConnectionAgeMillis, 0, maxNumRequestsPerConnection, false,
                                              ConnectionEventListener.NOOP) {
                     @Override
                     public boolean isHttp2() {

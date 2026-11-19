@@ -26,6 +26,10 @@ public abstract class Http1KeepAliveHandler extends AbstractKeepAliveHandler {
                                     boolean keepAliveOnPing, ConnectionEventListener listener) {
         super(channel, name, keepAliveTimer, idleTimeoutMillis, pingIntervalMillis, maxConnectionAgeMillis,
               maxConnectionAgeJitterRate, maxNumRequestsPerConnection, keepAliveOnPing, listener);
+                                    long replacementLeadTimeMillis, long maxNumRequestsPerConnection,
+                                    boolean keepAliveOnPing, ConnectionEventListener listener) {
+        super(channel, name, keepAliveTimer, idleTimeoutMillis, pingIntervalMillis, maxConnectionAgeMillis,
+              replacementLeadTimeMillis, maxNumRequestsPerConnection, keepAliveOnPing, listener);
     }
 
     @Override

@@ -50,6 +50,10 @@ final class Http1ClientKeepAliveHandler extends Http1KeepAliveHandler {
                                 int maxNumRequestsPerConnection, boolean keepAliveOnPing) {
         super(channel, "client", keepAliveTimer, idleTimeoutMillis,
               pingIntervalMillis, maxConnectionAgeMillis, maxConnectionAgeJitterRate,
+                                long maxConnectionAgeMillis, long replacementLeadTimeMillis,
+                                int maxNumRequestsPerConnection, boolean keepAliveOnPing) {
+        super(channel, "client", keepAliveTimer, idleTimeoutMillis,
+              pingIntervalMillis, maxConnectionAgeMillis, replacementLeadTimeMillis,
               maxNumRequestsPerConnection, keepAliveOnPing, ConnectionEventListener.get(channel));
         httpSession = HttpSession.get(requireNonNull(channel, "channel"));
         this.decoder = requireNonNull(decoder, "decoder");
@@ -79,6 +83,14 @@ final class Http1ClientKeepAliveHandler extends Http1KeepAliveHandler {
     @Override
     protected boolean hasRequestsInProgress(ChannelHandlerContext ctx) {
         return httpSession.hasUnfinishedResponses();
+    }
+
+    @Override
+    protected void onMaxConnectionAgeApproaching(ChannelHandlerContext ctx) {
+        final HttpSessionHandler sessionHandler = ctx.pipeline().get(HttpSessionHandler.class);
+        if (sessionHandler != null) {
+            sessionHandler.connectReplacement();
+        }
     }
 
     boolean isPing(int id) {
