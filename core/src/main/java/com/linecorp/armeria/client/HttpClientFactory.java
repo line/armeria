@@ -191,6 +191,7 @@ final class HttpClientFactory implements ClientFactory {
         maxConnectionAgeJitterRate = options.maxConnectionAgeJitterRate();
         replaceConnectionOnMaxAge = options.replaceConnectionOnMaxAge();
         connectionReplacementLeadTimeMillis = options.connectionReplacementLeadTimeMillis();
+        connectionReplacementLeadTimeMillis = options.maxConnectionAgeConfig().replacementLeadTimeMillis();
         maxNumRequestsPerConnection = options.maxNumRequestsPerConnection();
         channelPipelineCustomizer = options.channelPipelineCustomizer();
         this.autoCloseConnectionPoolListener = autoCloseConnectionPoolListener;
