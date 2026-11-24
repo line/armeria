@@ -70,8 +70,9 @@ public interface GrpcTimeoutPolicy {
      * Returns a {@link GrpcTimeoutPolicy} that uses the timeout a client requested bounded by the specified
      * {@code max}, and then shifts it by the specified {@code offset}.
      *
-     * <p>A negative {@code offset} shortens the timeout, which lets a server respond with
-     * {@code DEADLINE_EXCEEDED} before the client gives up, rather than seeing the call cancelled:
+     * <p>A negative {@code offset} shortens the timeout, which lets a server answer before the client
+     * gives up rather than leaving the call to time out on the client. A client whose own deadline has
+     * not passed yet sees {@code CANCELLED}, as it does for any other server-side cancellation:
      * <pre>{@code
      * GrpcTimeoutPolicy.useGrpcTimeoutHeader(Duration.ofSeconds(10), Duration.ofMillis(-500));
      * }</pre>
