@@ -90,6 +90,11 @@ final class HttpClientDelegate implements HttpClient {
             return earlyFailedResponse(EmptyEndpointGroupException.get(ctx.endpointGroup()), ctx);
         }
 
+        final ClientRequestContextExtension extension = ctx.as(ClientRequestContextExtension.class);
+        if (extension != null) {
+            extension.trackActiveRequest();
+        }
+
         final SessionProtocol protocol = ctx.sessionProtocol();
 
         final Endpoint endpointWithPort = endpoint.withDefaultPort(ctx.sessionProtocol());
