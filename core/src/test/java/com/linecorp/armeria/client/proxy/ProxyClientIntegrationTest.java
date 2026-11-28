@@ -40,6 +40,7 @@ import java.util.concurrent.CompletionException;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicInteger;
+import java.util.concurrent.atomic.AtomicReference;
 import java.util.function.Consumer;
 import java.util.stream.Stream;
 
@@ -57,6 +58,7 @@ import com.google.common.collect.ImmutableList;
 import com.google.common.collect.ImmutableMap;
 
 import com.linecorp.armeria.client.ClientFactory;
+import com.linecorp.armeria.client.ClientFactoryOptions;
 import com.linecorp.armeria.client.ClientTlsSpec;
 import com.linecorp.armeria.client.DNSResolverFacadeUtils;
 import com.linecorp.armeria.client.Endpoint;
@@ -84,6 +86,7 @@ import io.netty.buffer.Unpooled;
 import io.netty.channel.Channel;
 import io.netty.channel.ChannelHandlerContext;
 import io.netty.channel.ChannelInboundHandlerAdapter;
+import io.netty.channel.ChannelPipeline;
 import io.netty.handler.codec.dns.DefaultDnsQuestion;
 import io.netty.handler.codec.dns.DefaultDnsResponse;
 import io.netty.handler.codec.http.DefaultFullHttpResponse;
@@ -646,6 +649,7 @@ class ProxyClientIntegrationTest {
         }
 
         final AtomicInteger failedAttempts = new AtomicInteger();
+        final AtomicReference<Channel> channelRef = new AtomicReference<>();
         final InetSocketAddress proxyAddress = new InetSocketAddress("127.0.0.1", unusedPort);
         final TestProxyConfigSelector selector = new TestProxyConfigSelector(new ProxyConfigSelector() {
             @Override
@@ -670,6 +674,10 @@ class ProxyClientIntegrationTest {
                      ClientFactory.builder()
                                   .proxyConfig(selector)
                                   .useHttp2Preface(true)
+                                  .options(ClientFactoryOptions.of(
+                                          ClientFactoryOptions.CHANNEL_PIPELINE_CUSTOMIZER.newValue(
+                                                  (ChannelPipeline pipeline) ->
+                                                          channelRef.set(pipeline.channel()))))
                                   .build()) {
 
             final WebClient webClient = WebClient.builder(SessionProtocol.H1C, backendServer.httpEndpoint())
@@ -685,6 +693,11 @@ class ProxyClientIntegrationTest {
                                                     .hasRootCauseInstanceOf(ConnectException.class);
             assertThat(failedAttempts).hasValue(1);
             assertThat(selector.result()).isTrue();
+
+            await().untilAsserted(() -> {
+                assertThat(channelRef.get()).isNotNull();
+                assertThat(channelRef.get().isOpen()).isFalse();
+            });
         }
     }
 
