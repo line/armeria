@@ -167,11 +167,13 @@ class AdaptiveConcurrencyControllerTest {
         permit.close();
         assertThat(overloaded.currentLimit()).isEqualTo(2);
 
+        final MutableTicker maxTicker = new MutableTicker();
         final AdaptiveConcurrencyController maxInt =
                 new AdaptiveConcurrencyController(1, Integer.MAX_VALUE, Integer.MAX_VALUE,
-                                                  Duration.ofMillis(100), 1);
+                                                  Duration.ofMillis(100), 1, maxTicker);
         final SafeCloseable maxPermit = maxInt.tryAcquire();
         assertThat(maxPermit).isNotNull();
+        maxTicker.advanceNanos(Duration.ofMillis(50).toNanos());
         maxPermit.close();
         assertThat(maxInt.currentLimit()).isEqualTo(Integer.MAX_VALUE);
     }

@@ -60,7 +60,6 @@ public final class AdaptiveConcurrencyLimitingService extends SimpleDecoratingHt
     private final AtomicBoolean metricsRegistered = new AtomicBoolean();
     @Nullable
     private Counter rejectionCounter;
-    private final AtomicLong pendingRejections = new AtomicLong();
     private final AtomicLong rejectionCount = new AtomicLong();
 
     AdaptiveConcurrencyLimitingService(HttpService delegate,
@@ -106,10 +105,6 @@ public final class AdaptiveConcurrencyLimitingService extends SimpleDecoratingHt
         final AdaptiveConcurrencyPermit permit = controller.tryAcquire();
         if (permit == null) {
             recordRejection();
-            final Counter rejectionCounter = this.rejectionCounter;
-            if (rejectionCounter != null) {
-                rejectionCounter.increment();
-            }
             return HttpResponse.of(HttpStatus.TOO_MANY_REQUESTS);
         }
 

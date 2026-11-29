@@ -290,7 +290,7 @@ class AdaptiveConcurrencyLimitingServiceTest {
         final HttpResponse rejected = service.serve(ctx2, HttpRequest.of(HttpMethod.GET, "/stream"));
         assertThat(rejected.aggregate().join().status()).isEqualTo(HttpStatus.TOO_MANY_REQUESTS);
         await().untilAsserted(() -> assertThat(registry.find("test.adaptive.concurrency.rejections")
-                                                       .counter().count()).isGreaterThanOrEqualTo(1.0));
+                                                       .counter().count()).isEqualTo(1.0));
 
         writer.close();
         first.aggregate().join();
@@ -343,7 +343,7 @@ class AdaptiveConcurrencyLimitingServiceTest {
             assertThat(registry.find("test.first-rejection.concurrency.rejections")
                                .counter()).isNotNull();
             assertThat(registry.find("test.first-rejection.concurrency.rejections")
-                               .counter().count()).isGreaterThanOrEqualTo(1.0);
+                               .counter().count()).isEqualTo(1.0);
         });
 
         writer.close();
