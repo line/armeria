@@ -30,24 +30,24 @@ import com.linecorp.armeria.common.ResponseHeadersBuilder;
 import com.linecorp.armeria.common.annotation.Nullable;
 import com.linecorp.armeria.common.encoding.StreamEncoderFactory;
 import com.linecorp.armeria.internal.server.HttpEncoders;
-import com.linecorp.armeria.server.encoding.Compression;
+import com.linecorp.armeria.server.encoding.Encoding;
 
 import io.netty.buffer.ByteBuf;
 import io.netty.buffer.ByteBufOutputStream;
 import io.netty.buffer.ByteBufUtil;
 
 /**
- * Compresses the response selected by the HTTP writer.
+ * Encodes the response selected by the HTTP writer.
  */
-final class ResponseCompressor {
-    private final Compression compression;
+final class ResponseContentEncoder {
+    private final Encoding encoding;
     @Nullable
     private ByteBufOutputStream encoded;
     @Nullable
     private OutputStream encoder;
 
-    ResponseCompressor(Compression compression) {
-        this.compression = compression;
+    ResponseContentEncoder(Encoding encoding) {
+        this.encoding = encoding;
     }
 
     ResponseHeaders prepareHeaders(ServiceRequestContext ctx, ResponseHeaders headers, boolean endOfStream) {
@@ -63,16 +63,16 @@ final class ResponseCompressor {
             return headers;
         }
         if (contentType != null && (contentType.belongsTo(MediaType.EVENT_STREAM) ||
-                                    !compression.encodableContentTypes().test(contentType))) {
+                                    !encoding.encodableContentTypes().test(contentType))) {
             return headers;
         }
-        if (!compression.encodableRequestHeaders().test(ctx.request().headers()) ||
+        if (!encoding.encodableRequestHeaders().test(ctx.request().headers()) ||
             headers.contentLength() >= 0 &&
-            headers.contentLength() < compression.minBytesToForceChunkedEncoding()) {
+            headers.contentLength() < encoding.minBytesToForceChunkedEncoding()) {
             return headers;
         }
         final StreamEncoderFactory factory =
-                HttpEncoders.determineEncoder(compression.encoderFactories(), ctx.request().headers());
+                HttpEncoders.determineEncoder(encoding.encoderFactories(), ctx.request().headers());
         if (factory == null) {
             return headers;
         }
@@ -100,7 +100,7 @@ final class ResponseCompressor {
         return encoder != null;
     }
 
-    HttpData compress(HttpData data, boolean endOfStream) throws IOException {
+    HttpData encode(HttpData data, boolean endOfStream) throws IOException {
         assert encoder != null;
         encoder.write(data.array());
         if (endOfStream) {

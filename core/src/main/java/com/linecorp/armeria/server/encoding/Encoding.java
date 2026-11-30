@@ -31,24 +31,24 @@ import com.linecorp.armeria.common.annotation.UnstableApi;
 import com.linecorp.armeria.common.encoding.StreamEncoderFactory;
 
 /**
- * An immutable configuration for server response compression.
+ * An immutable configuration for server response encoding.
  */
 @UnstableApi
-public final class Compression {
-    private static final Compression DISABLED =
-            new Compression(ImmutableList.of(), type -> false, headers -> false, 1024);
+public final class Encoding {
+    private static final Encoding DISABLED =
+            new Encoding(ImmutableList.of(), type -> false, headers -> false, 1024);
 
     /**
      * Returns a new builder with the defaults used by {@link EncodingService}.
      */
-    public static CompressionBuilder builder() {
-        return new CompressionBuilder();
+    public static EncodingBuilder builder() {
+        return new EncodingBuilder();
     }
 
     /**
-     * Returns a configuration that disables compression.
+     * Returns a configuration that disables encoding.
      */
-    public static Compression disabled() {
+    public static Encoding disabled() {
         return DISABLED;
     }
 
@@ -57,8 +57,8 @@ public final class Compression {
     private final Predicate<? super RequestHeaders> encodableRequestHeaders;
     private final int minBytesToForceChunkedEncoding;
 
-    Compression(List<StreamEncoderFactory> encoderFactories, Predicate<MediaType> encodableContentTypes,
-                Predicate<? super RequestHeaders> encodableRequestHeaders, int minBytesToForceChunkedEncoding) {
+    Encoding(List<StreamEncoderFactory> encoderFactories, Predicate<MediaType> encodableContentTypes,
+             Predicate<? super RequestHeaders> encodableRequestHeaders, int minBytesToForceChunkedEncoding) {
         final ImmutableMap.Builder<String, StreamEncoderFactory> builder = ImmutableMap.builder();
         for (StreamEncoderFactory factory : encoderFactories) {
             builder.put(factory.encodingHeaderValue(), factory);
@@ -70,28 +70,28 @@ public final class Compression {
     }
 
     /**
-     * Returns the available encoders keyed by content encoding, or an empty map if compression is disabled.
+     * Returns the available encoders keyed by content encoding, or an empty map if encoding is disabled.
      */
     public Map<String, StreamEncoderFactory> encoderFactories() {
         return encoderFactories;
     }
 
     /**
-     * Returns the predicate for content types that may be compressed.
+     * Returns the predicate for content types that may be encoded.
      */
     public Predicate<MediaType> encodableContentTypes() {
         return encodableContentTypes;
     }
 
     /**
-     * Returns the predicate for requests whose responses may be compressed.
+     * Returns the predicate for requests whose responses may be encoded.
      */
     public Predicate<? super RequestHeaders> encodableRequestHeaders() {
         return encodableRequestHeaders;
     }
 
     /**
-     * Returns the minimum known content length to compress. Unknown lengths may be compressed.
+     * Returns the minimum known content length to encode. Unknown lengths may be encoded.
      */
     public int minBytesToForceChunkedEncoding() {
         return minBytesToForceChunkedEncoding;

@@ -45,7 +45,7 @@ import com.linecorp.armeria.server.SimpleDecoratingHttpService;
  */
 public final class EncodingService extends SimpleDecoratingHttpService {
 
-    private final Compression compression;
+    private final Encoding encoding;
 
     /**
      * Returns a new {@link EncodingServiceBuilder}.
@@ -121,26 +121,26 @@ public final class EncodingService extends SimpleDecoratingHttpService {
     /**
      * Creates a new instance.
      */
-    EncodingService(HttpService delegate, Compression compression) {
+    EncodingService(HttpService delegate, Encoding encoding) {
         super(delegate);
-        this.compression = compression;
+        this.encoding = encoding;
     }
 
     @Override
     public ExchangeType exchangeType(RoutingContext routingContext) {
-        // Avoid aggregation to preserve the compressed chunks.
+        // Avoid aggregation to preserve the encoded chunks.
         return ExchangeType.BIDI_STREAMING;
     }
 
     @Override
     public HttpResponse serve(ServiceRequestContext ctx, HttpRequest req) throws Exception {
         final StreamEncoderFactory encoderFactory =
-                HttpEncoders.determineEncoder(compression.encoderFactories(), req.headers());
+                HttpEncoders.determineEncoder(encoding.encoderFactories(), req.headers());
         final HttpResponse delegateResponse = unwrap().serve(ctx, req);
-        if (encoderFactory == null || !compression.encodableRequestHeaders().test(req.headers())) {
+        if (encoderFactory == null || !encoding.encodableRequestHeaders().test(req.headers())) {
             return delegateResponse;
         }
-        return new HttpEncodedResponse(delegateResponse, encoderFactory, compression.encodableContentTypes(),
-                                       ctx.alloc(), compression.minBytesToForceChunkedEncoding());
+        return new HttpEncodedResponse(delegateResponse, encoderFactory, encoding.encodableContentTypes(),
+                                       ctx.alloc(), encoding.minBytesToForceChunkedEncoding());
     }
 }

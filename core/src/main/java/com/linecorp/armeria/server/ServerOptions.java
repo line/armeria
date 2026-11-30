@@ -28,7 +28,7 @@ import com.google.common.collect.ImmutableSet;
 import com.linecorp.armeria.common.annotation.UnstableApi;
 import com.linecorp.armeria.common.encoding.StreamDecoderFactory;
 import com.linecorp.armeria.common.util.AbstractOptions;
-import com.linecorp.armeria.server.encoding.Compression;
+import com.linecorp.armeria.server.encoding.Encoding;
 import com.linecorp.armeria.server.logging.ContentPreview;
 
 /**
@@ -39,26 +39,27 @@ import com.linecorp.armeria.server.logging.ContentPreview;
 public final class ServerOptions extends AbstractOptions<ServerOption<Object>, ServerOptionValue<Object>> {
 
     /**
-     * Previews request content after decompression and response content before compression.
+     * Previews request content after decoding and response content before encoding.
      * Use {@link ContentPreview#disabled()} to disable an inherited preview configuration.
      */
     public static final ServerOption<ContentPreview> CONTENT_PREVIEW =
             ServerOption.define("CONTENT_PREVIEW", ContentPreview.disabled());
 
     /**
-     * Compresses responses, including error responses, when the client accepts an encoding.
-     * Use {@link Compression#disabled()} to disable inherited compression.
+     * Encodes response content, including error response content, when the client accepts a configured encoding.
+     * Use {@link Encoding#disabled()} to disable inherited response encoding.
      */
-    public static final ServerOption<Compression> COMPRESSION =
-            ServerOption.define("COMPRESSION", Compression.disabled());
+    public static final ServerOption<Encoding> ENCODING =
+            ServerOption.define("ENCODING", Encoding.disabled());
 
     /**
-     * The decoders for request content. An empty list disables inherited decompression.
+     * Decodes request content using the configured decoder for its {@code Content-Encoding} header.
+     * An empty list disables inherited request decoding.
      * Unsupported encodings are passed through. The decoded content is subject to the request size limit.
      * A new value replaces the entire list of decoders.
      */
-    public static final ServerOption<List<StreamDecoderFactory>> DECOMPRESSION =
-            ServerOption.define("DECOMPRESSION", ImmutableList.of(), factories -> {
+    public static final ServerOption<List<StreamDecoderFactory>> DECODING =
+            ServerOption.define("DECODING", ImmutableList.of(), factories -> {
                 final List<StreamDecoderFactory> copy = ImmutableList.copyOf(factories);
                 final ImmutableSet.Builder<String> encodings = ImmutableSet.builder();
                 for (StreamDecoderFactory factory : copy) {

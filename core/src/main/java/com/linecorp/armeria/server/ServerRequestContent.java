@@ -59,7 +59,7 @@ final class ServerRequestContent {
     static StreamDecoderFactory decoderFactory(ServerOptions options, RequestHeaders headers) {
         final String encoding = headers.get(HttpHeaderNames.CONTENT_ENCODING);
         if (encoding != null) {
-            for (StreamDecoderFactory factory : options.get(ServerOptions.DECOMPRESSION)) {
+            for (StreamDecoderFactory factory : options.get(ServerOptions.DECODING)) {
                 if (Ascii.equalsIgnoreCase(encoding, factory.encodingHeaderValue())) {
                     return factory;
                 }

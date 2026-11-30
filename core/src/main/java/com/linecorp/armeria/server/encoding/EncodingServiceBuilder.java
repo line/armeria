@@ -38,7 +38,7 @@ import com.linecorp.armeria.server.HttpService;
  */
 public final class EncodingServiceBuilder {
 
-    private final CompressionBuilder builder = Compression.builder();
+    private final EncodingBuilder builder = Encoding.builder();
 
     EncodingServiceBuilder() {}
 

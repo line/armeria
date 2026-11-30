@@ -49,7 +49,7 @@ class EncodingServiceTest {
 
     @Test
     void rejectsDuplicateEncodings() {
-        assertThatThrownBy(() -> Compression.builder()
+        assertThatThrownBy(() -> Encoding.builder()
                 .encoderFactories(StreamEncoderFactories.GZIP, StreamEncoderFactories.GZIP).build())
                 .isInstanceOf(IllegalArgumentException.class);
         assertThatThrownBy(() -> EncodingService.builder()
@@ -74,7 +74,7 @@ class EncodingServiceTest {
 
         final ExchangeType exchangeType = encodingService.exchangeType(null);
 
-        // Should not return ExchangeType.UNARY to avoid aggregation and preserve the compressed chunks.
+        // Should not return ExchangeType.UNARY to avoid aggregation and preserve the encoded chunks.
         assertThat(exchangeType).isEqualTo(ExchangeType.BIDI_STREAMING);
     }
 

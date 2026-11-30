@@ -59,7 +59,7 @@ import com.linecorp.armeria.common.encoding.StreamEncoderFactories;
 import com.linecorp.armeria.common.encoding.StreamEncoderFactory;
 import com.linecorp.armeria.common.logging.ContentPreviewerFactory;
 import com.linecorp.armeria.common.logging.RequestLog;
-import com.linecorp.armeria.server.encoding.Compression;
+import com.linecorp.armeria.server.encoding.Encoding;
 import com.linecorp.armeria.server.logging.ContentPreview;
 import com.linecorp.armeria.testing.junit5.server.ServerExtension;
 
@@ -95,12 +95,12 @@ class ServerContentOptionsTest {
         @Override
         protected void configure(ServerBuilder sb) {
             sb.option(ServerOptions.CONTENT_PREVIEW, ContentPreview.of(ContentPreviewerFactory.text(100)))
-              .option(ServerOptions.COMPRESSION, Compression.builder()
+              .option(ServerOptions.ENCODING, Encoding.builder()
                       .encoderFactories(StreamEncoderFactories.GZIP).minBytesToForceChunkedEncoding(1).build())
-              .option(ServerOptions.DECOMPRESSION, ImmutableList.of(StreamDecoderFactory.gzip()));
+              .option(ServerOptions.DECODING, ImmutableList.of(StreamDecoderFactory.gzip()));
             for (ExchangeType type : ExchangeType.values()) {
                 sb.route().get("/broken/" + type)
-                  .option(ServerOptions.COMPRESSION, Compression.builder()
+                  .option(ServerOptions.ENCODING, Encoding.builder()
                           .encoderFactories(FAILING_ENCODER).minBytesToForceChunkedEncoding(1).build())
                   .build(new HttpService() {
                       @Override
@@ -163,18 +163,18 @@ class ServerContentOptionsTest {
               .decorator((delegate, ctx, req) -> delegate.serve(ctx, req)
                       .mapData(data -> HttpData.ofUtf8("changed")))
               .build((ctx, req) -> HttpResponse.of("original"));
-            sb.route().get("/compression-failure")
-              .option(ServerOptions.COMPRESSION, Compression.builder()
+            sb.route().get("/encoding-failure")
+              .option(ServerOptions.ENCODING, Encoding.builder()
                       .encodableContentTypes(type -> {
-                          throw new IllegalStateException("compression predicate");
+                          throw new IllegalStateException("encoding predicate");
                       }).build())
               .build((ctx, req) -> HttpResponse.of("original"));
-            sb.route().get("/async-compression-failure")
-              .option(ServerOptions.COMPRESSION, Compression.builder()
+            sb.route().get("/async-encoding-failure")
+              .option(ServerOptions.ENCODING, Encoding.builder()
                       .encodableContentTypes(type -> {
                           throw HttpResponseException.of(HttpResponse.of(
                                   HttpStatus.SERVICE_UNAVAILABLE, MediaType.PLAIN_TEXT_UTF_8,
-                                  "compression failed"));
+                                  "encoding failed"));
                       }).build())
               .build((ctx, req) -> {
                   final ByteBuf buffer = ctx.alloc().buffer()
@@ -193,12 +193,12 @@ class ServerContentOptionsTest {
                 return response;
             });
             sb.route().get("/all-encoders")
-              .option(ServerOptions.COMPRESSION, Compression.builder()
+              .option(ServerOptions.ENCODING, Encoding.builder()
                       .minBytesToForceChunkedEncoding(1).build())
               .build((ctx, req) -> HttpResponse.of(CONTENT));
             sb.route().post("/preview-only")
-              .option(ServerOptions.DECOMPRESSION, ImmutableList.of())
-              .option(ServerOptions.COMPRESSION, Compression.disabled())
+              .option(ServerOptions.DECODING, ImmutableList.of())
+              .option(ServerOptions.ENCODING, Encoding.disabled())
               .build(new HttpService() {
                   @Override
                   public ExchangeType exchangeType(RoutingContext ctx) {
@@ -211,7 +211,7 @@ class ServerContentOptionsTest {
                               HttpResponse.of(agg.contentUtf8())));
                   }
               });
-            sb.route().get("/compression-only")
+            sb.route().get("/encoding-only")
               .option(ServerOptions.CONTENT_PREVIEW, ContentPreview.disabled())
               .build((ctx, req) -> HttpResponse.of(CONTENT));
             sb.service("/vary", (ctx, req) -> {
@@ -240,14 +240,14 @@ class ServerContentOptionsTest {
               .build((ctx, req) -> HttpResponse.of("secret"));
             sb.route().get("/disabled")
               .option(ServerOptions.CONTENT_PREVIEW, ContentPreview.disabled())
-              .option(ServerOptions.COMPRESSION, Compression.disabled())
+              .option(ServerOptions.ENCODING, Encoding.disabled())
               .build((ctx, req) -> HttpResponse.of(CONTENT));
         }
     };
 
     @ParameterizedTest
     @EnumSource(ExchangeType.class)
-    void decompressPreviewAndCompress(ExchangeType type) throws Exception {
+    void decodePreviewAndEncode(ExchangeType type) throws Exception {
         final RequestHeaders headers = RequestHeaders.of(HttpMethod.POST, "/" + type + "/echo",
                 HttpHeaderNames.CONTENT_ENCODING, "gzip", HttpHeaderNames.ACCEPT_ENCODING, "gzip",
                 HttpHeaderNames.CONTENT_TYPE, "text/plain");
@@ -264,7 +264,7 @@ class ServerContentOptionsTest {
 
     @ParameterizedTest
     @EnumSource(ExchangeType.class)
-    void errorResponseIsPreviewedAndCompressed(ExchangeType type) throws Exception {
+    void errorResponseIsPreviewedAndEncoded(ExchangeType type) throws Exception {
         final AggregatedHttpResponse response = server.blockingWebClient().execute(
                 RequestHeaders.of(HttpMethod.POST, "/" + type + "/error",
                                   HttpHeaderNames.CONTENT_ENCODING, "gzip",
@@ -277,7 +277,7 @@ class ServerContentOptionsTest {
 
     @ParameterizedTest
     @EnumSource(ExchangeType.class)
-    void trailersFollowCompressionFooter(ExchangeType type) throws Exception {
+    void trailersFollowGzipFooter(ExchangeType type) throws Exception {
         final AggregatedHttpResponse response = get("/" + type + "/trailers");
         assertThat(gunzip(response)).isEqualTo(CONTENT);
         assertThat(response.trailers().get("x-trailer")).isEqualTo("done");
@@ -322,7 +322,7 @@ class ServerContentOptionsTest {
     }
 
     @Test
-    void decompressedSizeLimit() throws Exception {
+    void decodedSizeLimit() throws Exception {
         final String content = new String(new char[1000]).replace('\0', 'a');
         final byte[] encoded = gzip(content);
         assertThat(encoded.length).isLessThan(100);
@@ -351,8 +351,8 @@ class ServerContentOptionsTest {
     }
 
     @Test
-    void compressionFailureUsesFreshErrorPreview() throws Exception {
-        final AggregatedHttpResponse response = get("/compression-failure");
+    void encodingFailureUsesFreshErrorPreview() throws Exception {
+        final AggregatedHttpResponse response = get("/encoding-failure");
         assertThat(response.status()).isEqualTo(HttpStatus.INTERNAL_SERVER_ERROR);
         assertThat(response.headers().contains(HttpHeaderNames.CONTENT_ENCODING)).isFalse();
         assertThat(nextLog().responseContentPreview()).isEqualTo(response.contentUtf8());
@@ -360,15 +360,15 @@ class ServerContentOptionsTest {
 
     @ParameterizedTest
     @EnumSource(value = SessionProtocol.class, names = { "H1C", "H2C" })
-    void compressionFailureCancelsOriginalResponseAndCompletesReplacement(SessionProtocol protocol)
+    void encodingFailureCancelsOriginalResponseAndCompletesReplacement(SessionProtocol protocol)
             throws Exception {
         final AggregatedHttpResponse response = WebClient.of(server.uri(protocol)).blocking()
-                .get("/async-compression-failure");
+                .get("/async-encoding-failure");
         assertThat(response.status()).isEqualTo(HttpStatus.SERVICE_UNAVAILABLE);
-        assertThat(response.contentUtf8()).isEqualTo("compression failed");
+        assertThat(response.contentUtf8()).isEqualTo("encoding failed");
         final RequestLog log = nextLog();
         assertThat(log.responseCause()).isNull();
-        assertThat(log.responseContentPreview()).isEqualTo("compression failed");
+        assertThat(log.responseContentPreview()).isEqualTo("encoding failed");
         final ByteBuf buffer = log.context().attr(RESPONSE_BUFFER);
         assertThat(buffer).isNotNull();
         assertThat(buffer.refCnt()).isZero();
@@ -431,8 +431,8 @@ class ServerContentOptionsTest {
     }
 
     @Test
-    void compressionWithoutPreview() throws Exception {
-        assertThat(gunzip(get("/compression-only"))).isEqualTo(CONTENT);
+    void encodingWithoutPreview() throws Exception {
+        assertThat(gunzip(get("/encoding-only"))).isEqualTo(CONTENT);
         assertThat(nextLog().responseContentPreview()).isNull();
     }
 

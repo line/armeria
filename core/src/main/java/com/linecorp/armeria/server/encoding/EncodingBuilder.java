@@ -36,10 +36,10 @@ import com.linecorp.armeria.common.annotation.UnstableApi;
 import com.linecorp.armeria.common.encoding.StreamEncoderFactory;
 
 /**
- * Builds an immutable {@link Compression} configuration.
+ * Builds an immutable {@link Encoding} configuration.
  */
 @UnstableApi
-public final class CompressionBuilder {
+public final class EncodingBuilder {
 
     private static final Set<MediaType> defaultEncodableMediaTypsSet =
             ImmutableSet.of(MediaType.ANY_TEXT_TYPE,
@@ -68,7 +68,7 @@ public final class CompressionBuilder {
 
     private int minBytesToForceChunkedAndEncoding = DEFAULT_MIN_BYTES_TO_FORCE_CHUNKED_AND_ENCODING;
 
-    CompressionBuilder() {}
+    EncodingBuilder() {}
 
     /**
      * Sets the {@link StreamEncoderFactory}s to use. If not specified, {@link StreamEncoderFactory#all()}
@@ -82,7 +82,7 @@ public final class CompressionBuilder {
      * </p>
      */
     @UnstableApi
-    public CompressionBuilder encoderFactories(StreamEncoderFactory... encoderFactories) {
+    public EncodingBuilder encoderFactories(StreamEncoderFactory... encoderFactories) {
         requireNonNull(encoderFactories, "encoderFactories");
         return encoderFactories(ImmutableList.copyOf(encoderFactories));
     }
@@ -99,7 +99,7 @@ public final class CompressionBuilder {
      * </p>
      */
     @UnstableApi
-    public CompressionBuilder encoderFactories(Iterable<? extends StreamEncoderFactory> encoderFactories) {
+    public EncodingBuilder encoderFactories(Iterable<? extends StreamEncoderFactory> encoderFactories) {
         requireNonNull(encoderFactories, "encoderFactories");
         this.encoderFactories = ImmutableList.copyOf(encoderFactories);
         return this;
@@ -109,7 +109,7 @@ public final class CompressionBuilder {
      * Sets the specified {@link MediaType}s to evaluate whether the content type of the {@link HttpResponse}
      * is encodable or not. It's encodable when the content type is one of the {@link MediaType}s.
      */
-    public CompressionBuilder encodableContentTypes(MediaType... contentTypes) {
+    public EncodingBuilder encodableContentTypes(MediaType... contentTypes) {
         return encodableContentTypes(ImmutableList.copyOf(requireNonNull(contentTypes, "contentTypes")));
     }
 
@@ -117,7 +117,7 @@ public final class CompressionBuilder {
      * Sets the specified {@link MediaType}s to evaluate whether the content type of the {@link HttpResponse}
      * is encodable or not. It's encodable when the content type is one of the {@link MediaType}s.
      */
-    public CompressionBuilder encodableContentTypes(Iterable<MediaType> contentTypes) {
+    public EncodingBuilder encodableContentTypes(Iterable<MediaType> contentTypes) {
         final List<MediaType> snapshot = ImmutableList.copyOf(requireNonNull(contentTypes, "contentTypes"));
         return encodableContentTypes(mediaType -> snapshot.stream().anyMatch(mediaType::belongsTo));
     }
@@ -126,7 +126,7 @@ public final class CompressionBuilder {
      * Sets the specified {@link Predicate} to evaluate whether the content type of the {@link HttpResponse} is
      * encodable or not.
      */
-    public CompressionBuilder encodableContentTypes(
+    public EncodingBuilder encodableContentTypes(
             Predicate<MediaType> encodableContentTypePredicate) {
         requireNonNull(encodableContentTypePredicate, "encodableContentTypePredicate");
         this.encodableContentTypePredicate = encodableContentTypePredicate;
@@ -138,7 +138,7 @@ public final class CompressionBuilder {
      * {@link HttpRequest} whose {@link RequestHeaders} is the input of the {@link Predicate}
      * is encodable or not.
      */
-    public CompressionBuilder encodableRequestHeaders(
+    public EncodingBuilder encodableRequestHeaders(
             Predicate<? super RequestHeaders> encodableRequestHeadersPredicate) {
         requireNonNull(encodableRequestHeadersPredicate, "encodableRequestHeadersPredicate");
         this.encodableRequestHeadersPredicate = encodableRequestHeadersPredicate;
@@ -151,7 +151,7 @@ public final class CompressionBuilder {
      * {@code "Content-Length"} header, or the length of the content exceeds the specified length.
      * The default is {@value DEFAULT_MIN_BYTES_TO_FORCE_CHUNKED_AND_ENCODING}.
      */
-    public CompressionBuilder minBytesToForceChunkedEncoding(int minBytesToForceChunkedAndEncoding) {
+    public EncodingBuilder minBytesToForceChunkedEncoding(int minBytesToForceChunkedAndEncoding) {
         checkArgument(minBytesToForceChunkedAndEncoding > 0,
                       "minBytesToForceChunkedAndEncoding: %s (expected: > 0)",
                       minBytesToForceChunkedAndEncoding);
@@ -160,10 +160,10 @@ public final class CompressionBuilder {
     }
 
     /**
-     * Returns a newly-created compression configuration.
+     * Returns a newly-created encoding configuration.
      */
-    public Compression build() {
-        return new Compression(encoderFactories, encodableContentTypePredicate,
-                               encodableRequestHeadersPredicate, minBytesToForceChunkedAndEncoding);
+    public Encoding build() {
+        return new Encoding(encoderFactories, encodableContentTypePredicate,
+                            encodableRequestHeadersPredicate, minBytesToForceChunkedAndEncoding);
     }
 }

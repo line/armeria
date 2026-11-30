@@ -40,7 +40,7 @@ import com.linecorp.armeria.common.stream.ClosedStreamException;
 import com.linecorp.armeria.internal.common.CancellationScheduler.CancellationTask;
 import com.linecorp.armeria.internal.logging.HttpContentPreviewer;
 import com.linecorp.armeria.internal.server.DefaultServiceRequestContext;
-import com.linecorp.armeria.server.encoding.Compression;
+import com.linecorp.armeria.server.encoding.Encoding;
 import com.linecorp.armeria.server.logging.ContentPreview;
 
 import io.netty.channel.Channel;
@@ -62,7 +62,7 @@ abstract class AbstractHttpResponseHandler {
     @Nullable
     private HttpContentPreviewer previewer;
     @Nullable
-    private ResponseCompressor compressor;
+    private ResponseContentEncoder contentEncoder;
     private boolean isComplete;
 
     AbstractHttpResponseHandler(ChannelHandlerContext ctx,
@@ -79,9 +79,9 @@ abstract class AbstractHttpResponseHandler {
         } else {
             final ServerOptions options = reqCtx.config().options();
             previewConfig = options.get(ServerOptions.CONTENT_PREVIEW);
-            final Compression compression = options.get(ServerOptions.COMPRESSION);
-            if (!compression.encoderFactories().isEmpty()) {
-                compressor = new ResponseCompressor(compression);
+            final Encoding encoding = options.get(ServerOptions.ENCODING);
+            if (!encoding.encoderFactories().isEmpty()) {
+                contentEncoder = new ResponseContentEncoder(encoding);
             }
         }
     }
@@ -141,8 +141,8 @@ abstract class AbstractHttpResponseHandler {
         } else if (previewConfig.factory() != null) {
             logBuilder().responseContentPreview(null);
         }
-        if (compressor != null) {
-            compressor.release();
+        if (contentEncoder != null) {
+            contentEncoder.release();
         }
         if (cause == null) {
             completionFuture.complete(null);
@@ -243,7 +243,7 @@ abstract class AbstractHttpResponseHandler {
         final boolean trailersEmpty = trailers.isEmpty();
 
         if (reqCtx.sessionProtocol().isMultiplex() && !contentEmpty && headers.contentLength() == -1 &&
-            (compressor == null || !compressor.isEncoding())) {
+            (contentEncoder == null || !contentEncoder.isEncoding())) {
             // If a trailers is set, a content-length is automatically removed by
             // `ArmeriaHttpUtil.setOrRemoveContentLength()` when creating `AggregatedHttpResponse`.
             // However, in HTTP/2, a content-length could be set with a trailers.
@@ -282,24 +282,24 @@ abstract class AbstractHttpResponseHandler {
             previewer = new HttpContentPreviewer(reqCtx, factory, headers, false,
                                                  previewConfig.responsePreviewSanitizer());
         }
-        return compressor != null ? compressor.prepareHeaders(reqCtx, headers, endOfStream) : headers;
+        return contentEncoder != null ? contentEncoder.prepareHeaders(reqCtx, headers, endOfStream) : headers;
     }
 
     final void resetForErrorResponse() {
-        // The replacement response gets its own previewer and bypasses the failed compressor.
+        // The replacement response gets its own previewer and bypasses the failed content encoder.
         previewer = null;
-        if (compressor != null) {
-            compressor.release();
-            compressor = null;
+        if (contentEncoder != null) {
+            contentEncoder.release();
+            contentEncoder = null;
         }
     }
 
     final ChannelFuture writeResponseData(HttpData data, boolean endOfStream) {
-        if (compressor != null && compressor.isEncoding()) {
-            try (HttpData uncompressed = data) {
-                data = compressor.compress(uncompressed, endOfStream);
+        if (contentEncoder != null && contentEncoder.isEncoding()) {
+            try (HttpData originalData = data) {
+                data = contentEncoder.encode(originalData, endOfStream);
                 if (previewer != null) {
-                    previewer.onData(uncompressed);
+                    previewer.onData(originalData);
                 }
             } catch (Exception cause) {
                 return ctx.newFailedFuture(cause);
@@ -312,10 +312,10 @@ abstract class AbstractHttpResponseHandler {
     }
 
     final ChannelFuture writeResponseTrailers(HttpHeaders trailers) {
-        if (compressor != null) {
+        if (contentEncoder != null) {
             final HttpData lastData;
             try {
-                lastData = compressor.finishEncoding();
+                lastData = contentEncoder.finishEncoding();
             } catch (Exception cause) {
                 return ctx.newFailedFuture(cause);
             }
