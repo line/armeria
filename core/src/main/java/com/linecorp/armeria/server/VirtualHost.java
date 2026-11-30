@@ -25,7 +25,6 @@ import java.nio.file.Path;
 import java.util.List;
 import java.util.concurrent.Executor;
 import java.util.concurrent.ScheduledExecutorService;
-import java.util.concurrent.locks.ReentrantLock;
 import java.util.function.Function;
 import java.util.regex.Pattern;
 import java.util.stream.Collectors;
@@ -47,7 +46,6 @@ import com.linecorp.armeria.common.logging.RequestLogBuilder;
 import com.linecorp.armeria.common.metric.MeterIdPrefix;
 import com.linecorp.armeria.common.util.BlockingTaskExecutor;
 import com.linecorp.armeria.common.util.TlsEngineType;
-import com.linecorp.armeria.internal.common.util.ReentrantShortLock;
 import com.linecorp.armeria.server.logging.AccessLogWriter;
 
 import io.micrometer.core.instrument.MeterRegistry;
@@ -85,11 +83,6 @@ public final class VirtualHost {
     private final int port;
     @Nullable
     private final ServerPort serverPort;
-    private final ReentrantLock hostnameCacheLock = new ReentrantShortLock();
-    @Nullable
-    private volatile String cachedDefaultHostname;
-    @Nullable
-    private volatile String cachedHostnamePattern;
     @Nullable
     private final SslContext sslContext;
     @Nullable
@@ -306,21 +299,10 @@ public final class VirtualHost {
      * Returns the name of the default host.
      */
     public String defaultHostname() {
-        if (serverPort != null) {
-            String cached = cachedDefaultHostname;
-            if (cached != null) {
-                return cached;
-            }
-            hostnameCacheLock.lock();
-            try {
-                final int actualPort = serverPort.actualPort();
-                if (actualPort > 0) {
-                    cached = originalDefaultHostname + ':' + actualPort;
-                    cachedDefaultHostname = cached;
-                    return cached;
-                }
-            } finally {
-                hostnameCacheLock.unlock();
+        if (serverPort != null && port == 0) {
+            final int actualPort = serverPort.actualPort();
+            if (actualPort > 0) {
+                return originalDefaultHostname + ':' + actualPort;
             }
         }
         return defaultHostname;
@@ -331,34 +313,13 @@ public final class VirtualHost {
      * <a href="https://datatracker.ietf.org/doc/html/rfc2818#section-3.1">the section 3.1 of RFC2818</a>.
      */
     public String hostnamePattern() {
-        if (serverPort != null) {
-            String cached = cachedHostnamePattern;
-            if (cached != null) {
-                return cached;
-            }
-            hostnameCacheLock.lock();
-            try {
-                final int actualPort = serverPort.actualPort();
-                if (actualPort > 0) {
-                    cached = originalHostnamePattern + ':' + actualPort;
-                    cachedHostnamePattern = cached;
-                    return cached;
-                }
-            } finally {
-                hostnameCacheLock.unlock();
+        if (serverPort != null && port == 0) {
+            final int actualPort = serverPort.actualPort();
+            if (actualPort > 0) {
+                return originalHostnamePattern + ':' + actualPort;
             }
         }
         return hostnamePattern;
-    }
-
-    void resetCachedHostnames() {
-        hostnameCacheLock.lock();
-        try {
-            cachedDefaultHostname = null;
-            cachedHostnamePattern = null;
-        } finally {
-            hostnameCacheLock.unlock();
-        }
     }
 
     /**
