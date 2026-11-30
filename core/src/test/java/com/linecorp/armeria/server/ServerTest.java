@@ -20,6 +20,7 @@ import static java.util.Objects.requireNonNull;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.assertj.core.api.Assumptions.assumeThat;
+import static org.awaitility.Awaitility.await;
 
 import java.io.BufferedReader;
 import java.io.IOException;
@@ -246,11 +247,14 @@ class ServerTest {
                 .hasRootCauseInstanceOf(IOException.class);
 
         // A failed bind attempt must not leave a dangling boss group thread.
-        final long numBossThreads =
-                Arrays.stream(ManagementFactory.getThreadMXBean().dumpAllThreads(false, false))
-                      .filter(predicate)
-                      .count();
-        assertThat(numBossThreads).isEqualTo(oldNumBossThreads);
+        // Netty completes the termination future before the boss thread exits, so wait for it.
+        await().untilAsserted(() -> {
+            final long numBossThreads =
+                    Arrays.stream(ManagementFactory.getThreadMXBean().dumpAllThreads(false, false))
+                          .filter(predicate)
+                          .count();
+            assertThat(numBossThreads).isEqualTo(oldNumBossThreads);
+        });
     }
 
     @ParameterizedTest
