@@ -144,8 +144,9 @@ public final class ContentPreviewingClient extends SimpleDecoratingHttpClient {
             return unwrap().execute(ctx, req);
         }
         ctx.setAttr(SETTING_CONTENT_PREVIEW, true);
-        final HttpRequest previewingReq =
-                setUpRequestContentPreviewer(ctx, req, contentPreviewerFactory, requestPreviewSanitizer);
+        final HttpRequest previewingReq = setUpRequestContentPreviewer(ctx, req,
+                                                                       contentPreviewerFactory,
+                                                                       requestPreviewSanitizer);
         if (previewingReq != req) {
             ctx.updateRequest(previewingReq);
         }
