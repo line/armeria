@@ -147,8 +147,7 @@ public final class ContentPreviewingService extends SimpleDecoratingHttpService 
 
     @Override
     public HttpResponse serve(ServiceRequestContext ctx, HttpRequest req) throws Exception {
-        if (ctx.config().options().get(ServerOptions.CONTENT_PREVIEW)
-               .factory() != null) {
+        if (ctx.config().options().get(ServerOptions.CONTENT_PREVIEW).factory() != null) {
             return unwrap().serve(ctx, req);
         }
         final Boolean settingContentPreview = ctx.attr(SETTING_CONTENT_PREVIEW);

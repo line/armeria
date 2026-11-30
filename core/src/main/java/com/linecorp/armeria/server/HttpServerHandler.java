@@ -565,8 +565,8 @@ final class HttpServerHandler extends ChannelInboundHandlerAdapter implements Ht
         if (factory == null || isHttp1WebSocket || req.headers().contains(HttpHeaderNames.CONTENT_ENCODING)) {
             return req;
         }
-        final HttpRequest previewingReq =
-                setUpRequestContentPreviewer(ctx, req, factory, preview.requestPreviewSanitizer());
+        final HttpRequest previewingReq = setUpRequestContentPreviewer(ctx, req, factory,
+                                                                       preview.requestPreviewSanitizer());
         if (previewingReq != req) {
             ctx.updateRequest(previewingReq);
         }
