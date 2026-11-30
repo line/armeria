@@ -24,6 +24,7 @@ import static com.linecorp.armeria.common.SessionProtocol.H2C;
 import static com.linecorp.armeria.internal.client.ClosedStreamExceptionUtil.newClosedSessionException;
 import static com.linecorp.armeria.internal.common.HttpHeadersUtil.CLOSE_STRING;
 import static com.linecorp.armeria.internal.common.RequestContextUtil.NOOP_CONTEXT_HOOK;
+import static com.linecorp.armeria.internal.logging.ContentPreviewingUtil.setUpRequestContentPreviewer;
 import static com.linecorp.armeria.server.AccessLogWriterUtil.maybeWriteAccessLog;
 import static com.linecorp.armeria.server.ServerPortMetric.SERVER_PORT_METRIC;
 import static io.netty.handler.codec.http2.Http2CodecUtil.DEFAULT_WINDOW_SIZE;
@@ -59,7 +60,7 @@ import com.linecorp.armeria.common.ResponseHeadersBuilder;
 import com.linecorp.armeria.common.SessionProtocol;
 import com.linecorp.armeria.common.ShuttingDownException;
 import com.linecorp.armeria.common.annotation.Nullable;
-import com.linecorp.armeria.common.encoding.StreamDecoderFactory;
+import com.linecorp.armeria.common.logging.ContentPreviewerFactory;
 import com.linecorp.armeria.common.logging.RequestLogBuilder;
 import com.linecorp.armeria.common.metric.NoopMeterRegistry;
 import com.linecorp.armeria.common.stream.ClosedStreamException;
@@ -72,6 +73,7 @@ import com.linecorp.armeria.internal.common.Http1ObjectEncoder;
 import com.linecorp.armeria.internal.common.RequestContextUtil;
 import com.linecorp.armeria.internal.common.RequestTargetCache;
 import com.linecorp.armeria.internal.server.DefaultServiceRequestContext;
+import com.linecorp.armeria.server.logging.ContentPreview;
 
 import io.netty.buffer.Unpooled;
 import io.netty.channel.Channel;
@@ -542,21 +544,15 @@ final class HttpServerHandler extends ChannelInboundHandlerAdapter implements Ht
             try {
                 decreasePendingRequests();
                 increaseActiveRequests(isHttp1WebSocket);
-                if (!isHttp1WebSocket) {
-                    final StreamDecoderFactory decoderFactory =
-                            ServerRequestContent.decoderFactory(reqCtx.config().options(), req.headers());
-                    req = ServerRequestContent.prepare(reqCtx, req, decoderFactory);
-                    if (decoderFactory != null && !reqCtx.exchangeType().isRequestStreaming()) {
-                        return HttpResponse.of(req.aggregate(reqCtx.eventLoop()).thenApply(aggregated -> {
-                            final HttpRequest aggregatedRequest = aggregated.toHttpRequest();
-                            reqCtx.updateRequest(aggregatedRequest);
-                            try (SafeCloseable ignored0 = reqCtx.push()) {
-                                return service.serve(reqCtx, aggregatedRequest);
-                            } catch (Exception cause) {
-                                aggregatedRequest.abort(cause);
-                                return HttpResponse.ofFailure(cause);
-                            }
-                        }));
+                final ContentPreview preview = reqCtx.config().options().get(ServerOptions.CONTENT_PREVIEW);
+                final ContentPreviewerFactory factory = preview.factory();
+                if (factory != null && !isHttp1WebSocket &&
+                    !req.headers().contains(HttpHeaderNames.CONTENT_ENCODING)) {
+                    final HttpRequest previewingReq = setUpRequestContentPreviewer(
+                            reqCtx, req, factory, preview.requestPreviewSanitizer());
+                    if (previewingReq != req) {
+                        req = previewingReq;
+                        reqCtx.updateRequest(req);
                     }
                 }
                 return service.serve(reqCtx, req);

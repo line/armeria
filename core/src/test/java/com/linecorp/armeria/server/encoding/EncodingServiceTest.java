@@ -17,7 +17,6 @@
 package com.linecorp.armeria.server.encoding;
 
 import static org.assertj.core.api.Assertions.assertThat;
-import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.Mockito.atLeastOnce;
 import static org.mockito.Mockito.mock;
@@ -48,17 +47,6 @@ import io.netty.buffer.ByteBufOutputStream;
 class EncodingServiceTest {
 
     @Test
-    void rejectsDuplicateEncodings() {
-        assertThatThrownBy(() -> Encoding.builder()
-                .encoderFactories(StreamEncoderFactories.GZIP, StreamEncoderFactories.GZIP).build())
-                .isInstanceOf(IllegalArgumentException.class);
-        assertThatThrownBy(() -> EncodingService.builder()
-                .encoderFactories(StreamEncoderFactories.GZIP, StreamEncoderFactories.GZIP)
-                .build((ctx, req) -> HttpResponse.of("content")))
-                .isInstanceOf(IllegalArgumentException.class);
-    }
-
-    @Test
     void exchangeType() {
         final EncodingService encodingService = EncodingService.newDecorator().apply(new HttpService() {
             @Override
@@ -74,7 +62,7 @@ class EncodingServiceTest {
 
         final ExchangeType exchangeType = encodingService.exchangeType(null);
 
-        // Should not return ExchangeType.UNARY to avoid aggregation and preserve the encoded chunks.
+        // Should not return ExchangeType.UNARY to avoid aggregation and preserve the compressed chunks.
         assertThat(exchangeType).isEqualTo(ExchangeType.BIDI_STREAMING);
     }
 

@@ -17,36 +17,17 @@
 package com.linecorp.armeria.server;
 
 import static org.assertj.core.api.Assertions.assertThat;
-import static org.assertj.core.api.Assertions.assertThatThrownBy;
-
-import java.util.ArrayList;
-import java.util.List;
 
 import org.junit.jupiter.api.Test;
 
-import com.google.common.collect.ImmutableList;
-
 import com.linecorp.armeria.common.HttpResponse;
-import com.linecorp.armeria.common.encoding.StreamDecoderFactory;
 import com.linecorp.armeria.common.logging.ContentPreviewerFactory;
 import com.linecorp.armeria.server.logging.ContentPreview;
 
 class ServerOptionsTest {
     @Test
-    void defaultsAndSnapshot() {
+    void previewDisabledByDefault() {
         assertThat(ServerOptions.of().get(ServerOptions.CONTENT_PREVIEW).factory()).isNull();
-        assertThat(ServerOptions.of().get(ServerOptions.ENCODING).encoderFactories()).isEmpty();
-        assertThat(ServerOptions.of().get(ServerOptions.DECODING)).isEmpty();
-        final List<StreamDecoderFactory> factories = new ArrayList<>();
-        factories.add(StreamDecoderFactory.gzip());
-        final ServerOptions options = ServerOptions.of(ServerOptions.DECODING.newValue(factories));
-        factories.clear();
-        assertThat(options.get(ServerOptions.DECODING)).containsExactly(StreamDecoderFactory.gzip());
-        assertThatThrownBy(() -> options.get(ServerOptions.DECODING).clear())
-                .isInstanceOf(UnsupportedOperationException.class);
-        assertThatThrownBy(() -> ServerOptions.DECODING.newValue(
-                ImmutableList.of(StreamDecoderFactory.gzip(), StreamDecoderFactory.gzip())))
-                .isInstanceOf(IllegalArgumentException.class);
     }
 
     @Test
@@ -55,8 +36,7 @@ class ServerOptionsTest {
         final ContentPreview hostPreview = ContentPreview.of(ContentPreviewerFactory.text(20));
         final ContentPreview servicePreview = ContentPreview.of(ContentPreviewerFactory.text(30));
         final ServerBuilder sb = Server.builder()
-                .option(ServerOptions.CONTENT_PREVIEW, serverPreview)
-                .option(ServerOptions.DECODING, StreamDecoderFactory.all());
+                .option(ServerOptions.CONTENT_PREVIEW, serverPreview);
         sb.service("/", (ctx, req) -> HttpResponse.of("default"));
         sb.virtualHost("example.com")
           .option(ServerOptions.CONTENT_PREVIEW, hostPreview)
@@ -64,7 +44,6 @@ class ServerOptionsTest {
           .route().get("/service")
           .option(ServerOptions.CONTENT_PREVIEW, ContentPreview.disabled())
           .option(ServerOptions.CONTENT_PREVIEW, servicePreview)
-          .option(ServerOptions.DECODING, ImmutableList.of())
           .build((ctx, req) -> HttpResponse.of("service"))
           .route().get("/disabled")
           .option(ServerOptions.CONTENT_PREVIEW, ContentPreview.disabled())
@@ -77,18 +56,14 @@ class ServerOptionsTest {
                              .options().get(ServerOptions.CONTENT_PREVIEW)).isSameAs(serverPreview);
             final VirtualHost host = server.config().findVirtualHost("example.com", -1);
             assertThat(host.options().get(ServerOptions.CONTENT_PREVIEW)).isSameAs(hostPreview);
-            assertThat(host.options().get(ServerOptions.DECODING))
-                    .containsExactlyElementsOf(StreamDecoderFactory.all());
             for (ServiceConfig config : host.serviceConfigs()) {
                 if (config.route().patternString().equals("/service")) {
                     assertThat(config.options().get(ServerOptions.CONTENT_PREVIEW)).isSameAs(servicePreview);
-                    assertThat(config.options().get(ServerOptions.DECODING)).isEmpty();
                 } else if (config.route().patternString().equals("/disabled")) {
                     assertThat(config.options().get(ServerOptions.CONTENT_PREVIEW))
                             .isSameAs(ContentPreview.disabled());
                 } else {
                     assertThat(config.options().get(ServerOptions.CONTENT_PREVIEW)).isSameAs(hostPreview);
-                    assertThat(config.options().get(ServerOptions.DECODING)).isNotEmpty();
                 }
             }
         } finally {

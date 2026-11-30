@@ -34,7 +34,6 @@ import com.linecorp.armeria.common.HttpRequest;
 import com.linecorp.armeria.common.HttpResponse;
 import com.linecorp.armeria.common.RequestHeaders;
 import com.linecorp.armeria.common.encoding.StreamDecoderFactory;
-import com.linecorp.armeria.internal.server.HttpDecodedRequest;
 import com.linecorp.armeria.server.DecoratingService;
 import com.linecorp.armeria.server.HttpService;
 import com.linecorp.armeria.server.ServiceRequestContext;
@@ -106,7 +105,8 @@ public final class DecodingService extends SimpleDecoratingHttpService {
             return unwrap().serve(ctx, req);
         }
 
-        // Content-Encoding and Content-Length describe the encoded request body.
+        // As the compressed content should be decoded, Content-Encoding and Content-Length header
+        // are no longer valid.
         final RequestHeaders newHeaders = headers.toBuilder()
                                                  .removeAndThen(HttpHeaderNames.CONTENT_ENCODING)
                                                  .removeAndThen(HttpHeaderNames.CONTENT_LENGTH)

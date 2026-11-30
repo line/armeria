@@ -40,7 +40,6 @@ import com.linecorp.armeria.common.stream.ClosedStreamException;
 import com.linecorp.armeria.internal.common.CancellationScheduler.CancellationTask;
 import com.linecorp.armeria.internal.logging.HttpContentPreviewer;
 import com.linecorp.armeria.internal.server.DefaultServiceRequestContext;
-import com.linecorp.armeria.server.encoding.Encoding;
 import com.linecorp.armeria.server.logging.ContentPreview;
 
 import io.netty.channel.Channel;
@@ -61,8 +60,6 @@ abstract class AbstractHttpResponseHandler {
     private final ContentPreview previewConfig;
     @Nullable
     private HttpContentPreviewer previewer;
-    @Nullable
-    private ResponseContentEncoder contentEncoder;
     private boolean isComplete;
 
     AbstractHttpResponseHandler(ChannelHandlerContext ctx,
@@ -74,16 +71,8 @@ abstract class AbstractHttpResponseHandler {
         this.reqCtx = reqCtx;
         this.req = req;
         this.completionFuture = completionFuture;
-        if (req.isHttp1WebSocket()) {
-            previewConfig = ContentPreview.disabled();
-        } else {
-            final ServerOptions options = reqCtx.config().options();
-            previewConfig = options.get(ServerOptions.CONTENT_PREVIEW);
-            final Encoding encoding = options.get(ServerOptions.ENCODING);
-            if (!encoding.encoderFactories().isEmpty()) {
-                contentEncoder = new ResponseContentEncoder(encoding);
-            }
-        }
+        previewConfig = req.isHttp1WebSocket() ? ContentPreview.disabled()
+                                               : reqCtx.config().options().get(ServerOptions.CONTENT_PREVIEW);
     }
 
     /**
@@ -140,9 +129,6 @@ abstract class AbstractHttpResponseHandler {
             previewer.finish();
         } else if (previewConfig.factory() != null) {
             logBuilder().responseContentPreview(null);
-        }
-        if (contentEncoder != null) {
-            contentEncoder.release();
         }
         if (cause == null) {
             completionFuture.complete(null);
@@ -210,15 +196,6 @@ abstract class AbstractHttpResponseHandler {
                                                        reqCtx.config().defaultHeaders(),
                                                        config.isServerHeaderEnabled(),
                                                        config.isDateHeaderEnabled());
-        try {
-            headers = prepareResponseHeaders(headers,
-                                             res.content().isEmpty() || req.method() == HttpMethod.HEAD);
-        } catch (Exception cause) {
-            res.content().close();
-            resetForErrorResponse();
-            logBuilder().responseCause(cause);
-            return writeAggregatedHttpResponse(internalServerErrorResponse);
-        }
         final String connectionOption = headers.get(HttpHeaderNames.CONNECTION);
         if (CLOSE_STRING.equalsIgnoreCase(connectionOption)) {
             disconnectWhenFinished();
@@ -242,8 +219,7 @@ abstract class AbstractHttpResponseHandler {
         final HttpHeaders trailers = mergeTrailers(res.trailers(), reqCtx.additionalResponseTrailers());
         final boolean trailersEmpty = trailers.isEmpty();
 
-        if (reqCtx.sessionProtocol().isMultiplex() && !contentEmpty && headers.contentLength() == -1 &&
-            (contentEncoder == null || !contentEncoder.isEncoding())) {
+        if (reqCtx.sessionProtocol().isMultiplex() && !contentEmpty && headers.contentLength() == -1) {
             // If a trailers is set, a content-length is automatically removed by
             // `ArmeriaHttpUtil.setOrRemoveContentLength()` when creating `AggregatedHttpResponse`.
             // However, in HTTP/2, a content-length could be set with a trailers.
@@ -259,78 +235,35 @@ abstract class AbstractHttpResponseHandler {
                                              false, trailersEmpty, method);
             }
         }
-        logBuilder().responseHeaders(headers);
+        logResponseHeaders(headers);
         ChannelFuture future =
                 responseEncoder.writeHeaders(id, streamId, headers, contentEmpty && trailersEmpty,
                                              trailersEmpty, method);
         if (!contentEmpty) {
-            future = writeResponseData(content, trailersEmpty);
-            if (future.isDone() && !future.isSuccess()) {
-                return future;
-            }
+            logResponseData(content);
+            future = responseEncoder.writeData(id, streamId, content, trailersEmpty);
         }
         if (!trailersEmpty) {
             logBuilder().responseTrailers(trailers);
-            future = writeResponseTrailers(trailers);
+            future = responseEncoder.writeTrailers(id, streamId, trailers);
         }
         return future;
     }
 
-    final ResponseHeaders prepareResponseHeaders(ResponseHeaders headers, boolean endOfStream) {
+    final void logResponseHeaders(ResponseHeaders headers) {
         final ContentPreviewerFactory factory = previewConfig.factory();
         if (factory != null && !headers.contains(HttpHeaderNames.CONTENT_ENCODING)) {
             previewer = new HttpContentPreviewer(reqCtx, factory, headers, false,
                                                  previewConfig.responsePreviewSanitizer());
         }
-        return contentEncoder != null ? contentEncoder.prepareHeaders(reqCtx, headers, endOfStream) : headers;
+        logBuilder().responseHeaders(headers);
     }
 
-    final void resetForErrorResponse() {
-        // The replacement response gets its own previewer and bypasses the failed content encoder.
-        previewer = null;
-        if (contentEncoder != null) {
-            contentEncoder.release();
-            contentEncoder = null;
-        }
-    }
-
-    final ChannelFuture writeResponseData(HttpData data, boolean endOfStream) {
-        if (contentEncoder != null && contentEncoder.isEncoding()) {
-            try (HttpData originalData = data) {
-                data = contentEncoder.encode(originalData, endOfStream);
-                if (previewer != null) {
-                    previewer.onData(originalData);
-                }
-            } catch (Exception cause) {
-                return ctx.newFailedFuture(cause);
-            }
-        } else if (previewer != null) {
+    final void logResponseData(HttpData data) {
+        if (previewer != null) {
             previewer.onData(data);
         }
         logBuilder().increaseResponseLength(data);
-        return responseEncoder.writeData(req.id(), req.streamId(), data, endOfStream);
-    }
-
-    final ChannelFuture writeResponseTrailers(HttpHeaders trailers) {
-        if (contentEncoder != null) {
-            final HttpData lastData;
-            try {
-                lastData = contentEncoder.finishEncoding();
-            } catch (Exception cause) {
-                return ctx.newFailedFuture(cause);
-            }
-            if (!lastData.isEmpty()) {
-                logBuilder().increaseResponseLength(lastData);
-                final ChannelFuture future =
-                        responseEncoder.writeData(req.id(), req.streamId(), lastData, false);
-                if (future.isDone() && !future.isSuccess()) {
-                    return future;
-                }
-            } else {
-                lastData.close();
-            }
-        }
-        return responseEncoder.writeTrailers(req.id(), req.streamId(), trailers);
     }
 
     final CompletableFuture<AggregatedHttpResponse> toAggregatedHttpResponse(HttpResponseException cause) {

@@ -171,30 +171,28 @@ abstract class AbstractHttpResponseSubscriber extends AbstractHttpResponseHandle
 
                     final HttpHeaders merged = mergeTrailers(trailers, reqCtx.additionalResponseTrailers());
                     logBuilder().responseTrailers(merged);
-                    writeResponseTrailers(merged)
-                            .addListener(writeHeadersFutureListener(true));
+                    responseEncoder.writeTrailers(req.id(), req.streamId(), merged)
+                                   .addListener(writeHeadersFutureListener(true));
                 } else {
                     final boolean endOfStream = o.isEndOfStream();
                     final HttpData data = (HttpData) o;
                     data.touch(reqCtx);
                     final boolean wroteEmptyData = data.isEmpty();
+                    logResponseData(data);
                     if (endOfStream) {
                         setDone(false);
                     }
 
                     final HttpHeaders additionalTrailers = reqCtx.additionalResponseTrailers();
                     if (endOfStream && !additionalTrailers.isEmpty()) { // Last DATA frame
-                        final ChannelFuture future = writeResponseData(data, false);
-                        future.addListener(writeDataFutureListener(false, wroteEmptyData));
-                        if (future.isDone() && !future.isSuccess()) {
-                            return;
-                        }
+                        responseEncoder.writeData(req.id(), req.streamId(), data, false)
+                                       .addListener(writeDataFutureListener(false, wroteEmptyData));
                         logBuilder().responseTrailers(additionalTrailers);
-                        writeResponseTrailers(additionalTrailers)
-                                .addListener(writeHeadersFutureListener(true));
+                        responseEncoder.writeTrailers(req.id(), req.streamId(), additionalTrailers)
+                                       .addListener(writeHeadersFutureListener(true));
                     } else {
-                        writeResponseData(data, endOfStream)
-                                .addListener(writeDataFutureListener(endOfStream, wroteEmptyData));
+                        responseEncoder.writeData(req.id(), req.streamId(), data, endOfStream)
+                                       .addListener(writeDataFutureListener(endOfStream, wroteEmptyData));
                     }
                 }
                 break;
@@ -210,11 +208,12 @@ abstract class AbstractHttpResponseSubscriber extends AbstractHttpResponseHandle
                 final HttpData data = (HttpData) o;
                 data.touch(reqCtx);
                 final boolean wroteEmptyData = data.isEmpty();
+                logResponseData(data);
                 if (endOfStream) {
                     setDone(false);
                 }
-                writeResponseData(data, endOfStream)
-                        .addListener(writeDataFutureListener(endOfStream, wroteEmptyData));
+                responseEncoder.writeData(req.id(), req.streamId(), data, endOfStream)
+                               .addListener(writeDataFutureListener(endOfStream, wroteEmptyData));
                 break;
             }
             case DONE:
@@ -240,20 +239,14 @@ abstract class AbstractHttpResponseSubscriber extends AbstractHttpResponseHandle
     }
 
     State setDone(boolean cancel) {
-        if (cancel) {
-            cancelSubscription();
+        if (cancel && subscription != null && !isSubscriptionCompleted) {
+            isSubscriptionCompleted = true;
+            subscription.cancel();
         }
         clearTimeout();
         final State oldState = state;
         state = State.DONE;
         return oldState;
-    }
-
-    final void cancelSubscription() {
-        if (subscription != null && !isSubscriptionCompleted) {
-            isSubscriptionCompleted = true;
-            subscription.cancel();
-        }
     }
 
     @Override
@@ -318,13 +311,13 @@ abstract class AbstractHttpResponseSubscriber extends AbstractHttpResponseHandle
             final HttpHeaders additionalTrailers = reqCtx.additionalResponseTrailers();
             if (!additionalTrailers.isEmpty()) {
                 logBuilder().responseTrailers(additionalTrailers);
-                writeResponseTrailers(additionalTrailers)
-                        .addListener(writeHeadersFutureListener(true));
+                responseEncoder.writeTrailers(req.id(), req.streamId(), additionalTrailers)
+                               .addListener(writeHeadersFutureListener(true));
                 ctx.flush();
             } else {
                 if (isWritable()) {
-                    writeResponseData(HttpData.empty(), true)
-                            .addListener(writeDataFutureListener(true, true));
+                    responseEncoder.writeData(req.id(), req.streamId(), HttpData.empty(), true)
+                                   .addListener(writeDataFutureListener(true, true));
                     ctx.flush();
                 } else {
                     if (!reqCtx.sessionProtocol().isMultiplex()) {

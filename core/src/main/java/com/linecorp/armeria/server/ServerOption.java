@@ -30,11 +30,7 @@ import com.linecorp.armeria.common.util.AbstractOption;
 public final class ServerOption<T> extends AbstractOption<ServerOption<T>, ServerOptionValue<T>, T> {
 
     static <T> ServerOption<T> define(String name, T defaultValue) {
-        return define(name, defaultValue, Function.identity());
-    }
-
-    static <T> ServerOption<T> define(String name, T defaultValue, Function<T, T> validator) {
-        return define(ServerOption.class, name, defaultValue, ServerOption::new, validator,
+        return define(ServerOption.class, name, defaultValue, ServerOption::new, Function.identity(),
                       (oldValue, newValue) -> newValue);
     }
 

@@ -54,9 +54,7 @@ interface DecodedHttpRequest extends HttpRequest {
             } else {
                 // A request that expects '100 Continue' is not aggregated. Otherwise, the service would never
                 // be invoked because the client waits for '100 Continue' before sending the content.
-                // Request decoding also needs a stream before aggregation.
-                if (exchangeType.isRequestStreaming() || expectContinueHandler != null ||
-                    ServerRequestContent.decoderFactory(config.options(), headers) != null) {
+                if (exchangeType.isRequestStreaming() || expectContinueHandler != null) {
                     return new StreamingDecodedHttpRequest(
                             eventLoop, id, streamId, headers, keepAlive, inboundTrafficController,
                             config.maxRequestLength(), routingCtx, exchangeType,
