@@ -198,6 +198,7 @@ class ServerContentOptionsTest {
               .build((ctx, req) -> HttpResponse.of(CONTENT));
             sb.route().post("/preview-only")
               .option(ServerOptions.DECOMPRESSION, ImmutableList.of())
+              .option(ServerOptions.COMPRESSION, Compression.disabled())
               .build(new HttpService() {
                   @Override
                   public ExchangeType exchangeType(RoutingContext ctx) {
@@ -210,6 +211,9 @@ class ServerContentOptionsTest {
                               HttpResponse.of(agg.contentUtf8())));
                   }
               });
+            sb.route().get("/compression-only")
+              .option(ServerOptions.CONTENT_PREVIEW, ContentPreview.disabled())
+              .build((ctx, req) -> HttpResponse.of(CONTENT));
             sb.service("/vary", (ctx, req) -> {
                 ctx.addAdditionalResponseHeader(HttpHeaderNames.VARY, "Origin");
                 return HttpResponse.of(CONTENT);
@@ -414,12 +418,22 @@ class ServerContentOptionsTest {
 
     @Test
     void previewOnlyAggregatedRequest() throws Exception {
-        server.blockingWebClient().execute(RequestHeaders.of(HttpMethod.POST, "/preview-only",
-                                                             HttpHeaderNames.CONTENT_TYPE, "text/plain"),
-                                            HttpData.ofUtf8(CONTENT));
+        final RequestHeaders headers = RequestHeaders.of(HttpMethod.POST, "/preview-only",
+                                                         HttpHeaderNames.CONTENT_TYPE, "text/plain",
+                                                         HttpHeaderNames.ACCEPT_ENCODING, "gzip");
+        final AggregatedHttpResponse response =
+                server.blockingWebClient().execute(headers, HttpData.ofUtf8(CONTENT));
+        assertThat(response.headers().contains(HttpHeaderNames.CONTENT_ENCODING)).isFalse();
+        assertThat(response.contentUtf8()).isEqualTo(CONTENT);
         final RequestLog log = nextLog();
         assertThat(log.requestContentPreview()).isEqualTo(CONTENT);
         assertThat(log.responseContentPreview()).isEqualTo(CONTENT);
+    }
+
+    @Test
+    void compressionWithoutPreview() throws Exception {
+        assertThat(gunzip(get("/compression-only"))).isEqualTo(CONTENT);
+        assertThat(nextLog().responseContentPreview()).isNull();
     }
 
     @ParameterizedTest
@@ -428,7 +442,9 @@ class ServerContentOptionsTest {
         assertThatThrownBy(() -> server.blockingWebClient().execute(RequestHeaders.of(
                 HttpMethod.GET, "/broken/" + type, HttpHeaderNames.ACCEPT_ENCODING, "broken")))
                 .isInstanceOf(Exception.class);
-        assertThat(nextLog().responseCause()).isInstanceOf(IOException.class);
+        final RequestLog log = nextLog();
+        assertThat(log.responseCause()).isInstanceOf(IOException.class);
+        assertThat(log.responseContentPreview()).isEmpty();
     }
 
     private static AggregatedHttpResponse get(String path) {

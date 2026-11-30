@@ -62,7 +62,7 @@ final class HttpResponseSubscriber extends AbstractHttpResponseSubscriber {
                                              config.isServerHeaderEnabled(), config.isDateHeaderEnabled()),
                         endOfStream);
             } catch (Exception cause) {
-                disableResponseCompression();
+                resetForErrorResponse();
                 cancelSubscription();
                 onError(cause);
                 return;

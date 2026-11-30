@@ -29,46 +29,31 @@ import com.linecorp.armeria.common.ResponseHeaders;
 import com.linecorp.armeria.common.ResponseHeadersBuilder;
 import com.linecorp.armeria.common.annotation.Nullable;
 import com.linecorp.armeria.common.encoding.StreamEncoderFactory;
-import com.linecorp.armeria.common.logging.ContentPreviewerFactory;
-import com.linecorp.armeria.internal.logging.HttpContentPreviewer;
 import com.linecorp.armeria.internal.server.HttpEncoders;
 import com.linecorp.armeria.server.encoding.Compression;
-import com.linecorp.armeria.server.logging.ContentPreview;
 
 import io.netty.buffer.ByteBuf;
 import io.netty.buffer.ByteBufOutputStream;
 import io.netty.buffer.ByteBufUtil;
 
 /**
- * Processes the response selected by the HTTP writer, including replacement error responses.
+ * Compresses the response selected by the HTTP writer.
  */
-final class ServerResponseContent {
-    private final ServiceRequestContext ctx;
-    private final ContentPreview previewConfig;
+final class ResponseCompressor {
     private final Compression compression;
-    @Nullable
-    private HttpContentPreviewer previewer;
     @Nullable
     private ByteBufOutputStream encoded;
     @Nullable
     private OutputStream encoder;
-    private boolean compressionDisabled;
 
-    ServerResponseContent(ServiceRequestContext ctx) {
-        this.ctx = ctx;
-        previewConfig = ctx.config().options().get(ServerOptions.CONTENT_PREVIEW);
-        compression = ctx.config().options().get(ServerOptions.COMPRESSION);
+    ResponseCompressor(Compression compression) {
+        this.compression = compression;
     }
 
-    ResponseHeaders prepareHeaders(ResponseHeaders headers, boolean endOfStream) {
-        final ContentPreviewerFactory previewerFactory = previewConfig.factory();
-        if (previewerFactory != null && !headers.contains(HttpHeaderNames.CONTENT_ENCODING)) {
-            previewer = new HttpContentPreviewer(ctx, previewerFactory, headers, false,
-                                                previewConfig.responsePreviewSanitizer());
-        }
-        if (compressionDisabled || endOfStream || ctx.method() == HttpMethod.HEAD ||
+    ResponseHeaders prepareHeaders(ServiceRequestContext ctx, ResponseHeaders headers, boolean endOfStream) {
+        if (endOfStream || ctx.method() == HttpMethod.HEAD ||
             headers.status().isContentAlwaysEmpty() || headers.status().code() == 206 ||
-            headers.contains(HttpHeaderNames.CONTENT_ENCODING) || compression.encoderFactories().isEmpty()) {
+            headers.contains(HttpHeaderNames.CONTENT_ENCODING)) {
             return headers;
         }
         final MediaType contentType;
@@ -94,8 +79,9 @@ final class ServerResponseContent {
         encoded = new ByteBufOutputStream(ctx.alloc().buffer());
         encoder = requireNonNull(factory.newEncoder(encoded), "encoder");
         final ResponseHeadersBuilder builder = headers.toBuilder()
-                .removeAndThen(HttpHeaderNames.CONTENT_LENGTH)
-                .set(HttpHeaderNames.CONTENT_ENCODING, factory.encodingHeaderValue());
+                                                      .removeAndThen(HttpHeaderNames.CONTENT_LENGTH)
+                                                      .set(HttpHeaderNames.CONTENT_ENCODING,
+                                                           factory.encodingHeaderValue());
         boolean variesByEncoding = false;
         for (String vary : headers.getAll(HttpHeaderNames.VARY)) {
             for (String name : vary.split(",")) {
@@ -114,28 +100,14 @@ final class ServerResponseContent {
         return encoder != null;
     }
 
-    HttpData process(HttpData data, boolean endOfStream) throws IOException {
-        if (encoder == null) {
-            if (previewer != null) {
-                previewer.onData(data);
-            }
-            return data;
+    HttpData compress(HttpData data, boolean endOfStream) throws IOException {
+        assert encoder != null;
+        encoder.write(data.array());
+        if (endOfStream) {
+            return finishEncoding();
         }
-        try {
-            encoder.write(data.array());
-            if (endOfStream) {
-                encoder.close();
-                encoder = null;
-            } else {
-                encoder.flush();
-            }
-            if (previewer != null) {
-                previewer.onData(data);
-            }
-            return drain();
-        } finally {
-            data.close();
-        }
+        encoder.flush();
+        return drain();
     }
 
     HttpData finishEncoding() throws IOException {
@@ -155,23 +127,7 @@ final class ServerResponseContent {
         return data;
     }
 
-    void disableCompression() {
-        releaseEncoder();
-        compressionDisabled = true;
-        // No headers have been written; the replacement response gets its own previewer.
-        previewer = null;
-    }
-
-    void finish() {
-        if (previewer != null) {
-            previewer.finish();
-        } else if (previewConfig.factory() != null) {
-            ctx.logBuilder().responseContentPreview(null);
-        }
-        releaseEncoder();
-    }
-
-    private void releaseEncoder() {
+    void release() {
         if (encoder != null) {
             try {
                 encoder.close();
