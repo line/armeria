@@ -88,6 +88,12 @@ class ContentPreviewingUtilTest {
                 when(factory.requestContentPreviewer(any(), any())).thenThrow(cause);
                 when(factory.responseContentPreviewer(any(), any())).thenThrow(cause);
                 break;
+            case BECOMES_DISABLED:
+                when(previewer.isDisabled()).thenReturn(false, true);
+                break;
+            case CHECK_DISABLED:
+                when(previewer.isDisabled()).thenReturn(false).thenThrow(cause);
+                break;
             case COLLECT:
                 doThrow(cause).when(previewer).onData(any());
                 break;
@@ -98,8 +104,8 @@ class ContentPreviewingUtilTest {
         final HttpRequest req = HttpRequest.of(RequestHeaders.of(HttpMethod.POST, "/"),
                                                 HttpData.ofUtf8("request"));
         final ServiceRequestContext ctx = ServiceRequestContext.of(req);
-        assertThat(setUpRequestContentPreviewer(ctx, req, factory, Functions.second())
-                           .aggregate().join().contentUtf8()).isEqualTo("request");
+        final HttpRequest previewingReq = setUpRequestContentPreviewer(ctx, req, factory, Functions.second());
+        assertThat(previewingReq.aggregate().join().contentUtf8()).isEqualTo("request");
         assertThat(setUpResponseContentPreviewer(factory, ctx, HttpResponse.of("response"), Functions.second())
                            .aggregate().join().contentUtf8()).isEqualTo("response");
         ctx.logBuilder().endRequest();
@@ -107,6 +113,10 @@ class ContentPreviewingUtilTest {
         final RequestLog log = ctx.log().whenComplete().join();
         assertThat(log.requestContentPreview()).isNull();
         assertThat(log.responseContentPreview()).isNull();
+        if (failure == PreviewerFailure.BECOMES_DISABLED || failure == PreviewerFailure.CHECK_DISABLED) {
+            assertThat(previewingReq).isNotSameAs(req);
+            verify(previewer, never()).onData(any());
+        }
         if (failure != PreviewerFailure.PRODUCE) {
             verify(previewer, never()).produce();
         }
@@ -114,6 +124,8 @@ class ContentPreviewingUtilTest {
 
     private enum PreviewerFailure {
         FACTORY,
+        BECOMES_DISABLED,
+        CHECK_DISABLED,
         COLLECT,
         PRODUCE
     }

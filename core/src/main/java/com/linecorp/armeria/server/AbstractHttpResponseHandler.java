@@ -251,8 +251,8 @@ abstract class AbstractHttpResponseHandler {
         final ContentPreview previewConfig = previewConfig();
         final ContentPreviewerFactory factory = previewConfig.factory();
         if (factory != null && !headers.contains(HttpHeaderNames.CONTENT_ENCODING)) {
-            previewer = new HttpContentPreviewer(reqCtx, factory, headers, false,
-                                                 previewConfig.responsePreviewSanitizer());
+            previewer = HttpContentPreviewer.setUp(reqCtx, factory, headers, false,
+                                                   previewConfig.responsePreviewSanitizer());
         }
         logBuilder().responseHeaders(headers);
     }

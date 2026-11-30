@@ -38,47 +38,47 @@ public final class HttpContentPreviewer {
 
     private static final Logger logger = LoggerFactory.getLogger(HttpContentPreviewer.class);
 
-    private final RequestContext ctx;
-    private final BiFunction<? super RequestContext, String, ? extends @Nullable Object> sanitizer;
-    private final boolean request;
     @Nullable
-    private ContentPreviewer previewer;
-    private boolean finished;
-
-    public HttpContentPreviewer(
+    public static HttpContentPreviewer setUp(
             RequestContext ctx, ContentPreviewerFactory factory, HttpHeaders headers, boolean request,
             BiFunction<? super RequestContext, String, ? extends @Nullable Object> sanitizer) {
-        this.ctx = ctx;
-        this.sanitizer = sanitizer;
-        this.request = request;
         ctx.logBuilder().defer(request ? RequestLogProperty.REQUEST_CONTENT_PREVIEW
                                        : RequestLogProperty.RESPONSE_CONTENT_PREVIEW);
         try {
-            previewer = request ? factory.requestContentPreviewer(ctx, (RequestHeaders) headers)
-                                : factory.responseContentPreviewer(ctx, (ResponseHeaders) headers);
-            if (previewer.isDisabled()) {
-                previewer = null;
+            final ContentPreviewer previewer =
+                    request ? factory.requestContentPreviewer(ctx, (RequestHeaders) headers)
+                            : factory.responseContentPreviewer(ctx, (ResponseHeaders) headers);
+            if (!previewer.isDisabled()) {
+                return new HttpContentPreviewer(ctx, previewer, request, sanitizer);
             }
         } catch (Exception cause) {
-            previewer = null;
             logger.warn("Failed to create a content previewer", cause);
         }
+        return null;
     }
 
-    public boolean isDisabled() {
-        return previewer == null;
+    private final RequestContext ctx;
+    private final BiFunction<? super RequestContext, String, ? extends @Nullable Object> sanitizer;
+    private final boolean request;
+    private ContentPreviewer previewer;
+    private boolean finished;
+
+    private HttpContentPreviewer(
+            RequestContext ctx, ContentPreviewer previewer, boolean request,
+            BiFunction<? super RequestContext, String, ? extends @Nullable Object> sanitizer) {
+        this.ctx = ctx;
+        this.previewer = previewer;
+        this.request = request;
+        this.sanitizer = sanitizer;
     }
 
     public void onData(HttpData data) {
-        if (previewer == null) {
-            return;
-        }
         try {
             if (!previewer.isDisabled()) {
                 previewer.onData(data);
             }
         } catch (Exception cause) {
-            previewer = null;
+            previewer = ContentPreviewer.disabled();
             logger.warn("Failed to collect a content preview", cause);
         }
     }
@@ -90,12 +90,10 @@ public final class HttpContentPreviewer {
         finished = true;
         String preview = null;
         try {
-            if (previewer != null && !previewer.isDisabled()) {
-                final String produced = previewer.produce();
-                if (produced != null) {
-                    final Object sanitized = sanitizer.apply(ctx, produced);
-                    preview = sanitized != null ? sanitized.toString() : "<sanitized>";
-                }
+            final String produced = previewer.isDisabled() ? null : previewer.produce();
+            if (produced != null) {
+                final Object sanitized = sanitizer.apply(ctx, produced);
+                preview = sanitized != null ? sanitized.toString() : "<sanitized>";
             }
         } catch (Exception cause) {
             // Never publish the unsanitized value when the sanitizer fails.

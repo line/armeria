@@ -52,10 +52,10 @@ public final class ContentPreviewingUtil {
             ctx.logBuilder().requestContentPreview("");
             return req;
         }
-        final HttpContentPreviewer previewer =
-                new HttpContentPreviewer(ctx, factory, req.headers(), true, contentSanitizer);
-        if (previewer.isDisabled()) {
-            previewer.onComplete();
+        final HttpContentPreviewer previewer = HttpContentPreviewer.setUp(ctx, factory, req.headers(),
+                                                                          true, contentSanitizer);
+        if (previewer == null) {
+            ctx.logBuilder().requestContentPreview(null);
             return req;
         }
 
@@ -124,8 +124,8 @@ public final class ContentPreviewingUtil {
                 if (ArmeriaHttpUtil.isInformational(status)) {
                     return obj;
                 }
-                responseContentPreviewer =
-                        new HttpContentPreviewer(ctx, factory, resHeaders, false, contentSanitizer);
+                responseContentPreviewer = HttpContentPreviewer.setUp(ctx, factory, resHeaders,
+                                                                      false, contentSanitizer);
             } else if (obj instanceof HttpData) {
                 if (responseContentPreviewer != null) {
                     responseContentPreviewer.onData((HttpData) obj);
