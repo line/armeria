@@ -17,11 +17,6 @@
 package com.linecorp.armeria.client.logging;
 
 import static org.assertj.core.api.Assertions.assertThat;
-import static org.mockito.AdditionalAnswers.delegatesTo;
-import static org.mockito.ArgumentMatchers.any;
-import static org.mockito.Mockito.mock;
-import static org.mockito.Mockito.never;
-import static org.mockito.Mockito.verify;
 
 import java.io.ByteArrayInputStream;
 import java.io.InputStream;
@@ -49,7 +44,6 @@ import com.linecorp.armeria.common.HttpData;
 import com.linecorp.armeria.common.HttpHeaderNames;
 import com.linecorp.armeria.common.HttpHeaders;
 import com.linecorp.armeria.common.HttpMethod;
-import com.linecorp.armeria.common.HttpRequest;
 import com.linecorp.armeria.common.HttpResponse;
 import com.linecorp.armeria.common.HttpStatus;
 import com.linecorp.armeria.common.MediaType;
@@ -99,15 +93,19 @@ class ContentPreviewingClientTest {
     };
 
     @Test
-    void emptyRequestDoesNotUpdateContext() throws Exception {
-        final ClientRequestContext ctx = mock(ClientRequestContext.class, delegatesTo(
-                ClientRequestContext.of(HttpRequest.of(HttpMethod.GET, "/"))));
-        final HttpClient delegate = (context, req) -> HttpResponse.of(HttpStatus.NO_CONTENT);
-        final HttpClient client = ContentPreviewingClient.newDecorator(100).apply(delegate);
+    void emptyRequestPreservesFragment() {
+        final BlockingWebClient client = WebClient.builder(server.httpUri())
+                                                  .decorator(ContentPreviewingClient.newDecorator(100))
+                                                  .build()
+                                                  .blocking();
+        try (ClientRequestContextCaptor captor = Clients.newContextCaptor()) {
+            assertThat(client.get("/#section").status()).isEqualTo(HttpStatus.OK);
 
-        client.execute(ctx, ctx.request()).aggregate().join();
-        verify(ctx, never()).updateRequest(any());
-        assertThat(ctx.log().partial().requestContentPreview()).isEmpty();
+            final ClientRequestContext ctx = captor.get();
+            // The request sent to the server contains only the path and query.
+            assertThat(ctx.fragment()).isEqualTo("section");
+            assertThat(ctx.log().whenComplete().join().requestContentPreview()).isEmpty();
+        }
     }
 
     @Test

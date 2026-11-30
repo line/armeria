@@ -21,6 +21,7 @@ import static com.linecorp.armeria.internal.logging.ContentPreviewingUtil.setUpR
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.fail;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.Mockito.atLeast;
 import static org.mockito.Mockito.doThrow;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
@@ -28,9 +29,9 @@ import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
 import org.junit.jupiter.api.Test;
-import org.junit.jupiter.params.ParameterizedTest;
-import org.junit.jupiter.params.provider.EnumSource;
 
+import com.linecorp.armeria.common.AggregatedHttpRequest;
+import com.linecorp.armeria.common.AggregatedHttpResponse;
 import com.linecorp.armeria.common.HttpData;
 import com.linecorp.armeria.common.HttpMethod;
 import com.linecorp.armeria.common.HttpRequest;
@@ -46,6 +47,36 @@ import com.linecorp.armeria.common.util.Functions;
 import com.linecorp.armeria.server.ServiceRequestContext;
 
 class ContentPreviewingUtilTest {
+
+    private final ContentPreviewer requestPreviewer = mock(ContentPreviewer.class);
+    private final ContentPreviewer responsePreviewer = mock(ContentPreviewer.class);
+
+    private static void assertStoppedBeforeCollecting(ContentPreviewer previewer) {
+        // The previewer was enabled at setup and checked again before collecting data.
+        verify(previewer, atLeast(2)).isDisabled();
+        verify(previewer, never()).onData(any());
+        verify(previewer, never()).produce();
+    }
+
+    private static void assertBodiesUnchanged(ContentPreviewerFactory factory) {
+        final HttpRequest req = HttpRequest.of(RequestHeaders.of(HttpMethod.POST, "/"),
+                                               HttpData.ofUtf8("request"));
+        final ServiceRequestContext ctx = ServiceRequestContext.of(req);
+        final HttpRequest previewingReq = setUpRequestContentPreviewer(ctx, req, factory, Functions.second());
+        final AggregatedHttpRequest aggregatedReq = previewingReq.aggregate().join();
+        final HttpResponse previewingRes = setUpResponseContentPreviewer(factory, ctx,
+                                                                         HttpResponse.of("response"),
+                                                                         Functions.second());
+        final AggregatedHttpResponse aggregatedRes = previewingRes.aggregate().join();
+        ctx.logBuilder().endRequest();
+        ctx.logBuilder().endResponse();
+
+        assertThat(aggregatedReq.contentUtf8()).isEqualTo("request");
+        assertThat(aggregatedRes.contentUtf8()).isEqualTo("response");
+        final RequestLog log = ctx.log().whenComplete().join();
+        assertThat(log.requestContentPreview()).isNull();
+        assertThat(log.responseContentPreview()).isNull();
+    }
 
     @Test
     void abortedRequestShouldAlsoBeCompleted() {
@@ -75,58 +106,64 @@ class ContentPreviewingUtilTest {
         assertThat(log.requestContentPreview()).isEmpty();
     }
 
-    @ParameterizedTest
-    @EnumSource(PreviewerFailure.class)
-    void previewerFailureDoesNotAffectContent(PreviewerFailure failure) {
+    @Test
+    void factoryFailureDoesNotAffectContent() {
         final ContentPreviewerFactory factory = mock(ContentPreviewerFactory.class);
-        final ContentPreviewer previewer = mock(ContentPreviewer.class);
-        when(factory.requestContentPreviewer(any(), any())).thenReturn(previewer);
-        when(factory.responseContentPreviewer(any(), any())).thenReturn(previewer);
-        final IllegalStateException cause = new IllegalStateException("preview failed");
-        switch (failure) {
-            case FACTORY:
-                when(factory.requestContentPreviewer(any(), any())).thenThrow(cause);
-                when(factory.responseContentPreviewer(any(), any())).thenThrow(cause);
-                break;
-            case BECOMES_DISABLED:
-                when(previewer.isDisabled()).thenReturn(false, true);
-                break;
-            case CHECK_DISABLED:
-                when(previewer.isDisabled()).thenReturn(false).thenThrow(cause);
-                break;
-            case COLLECT:
-                doThrow(cause).when(previewer).onData(any());
-                break;
-            case PRODUCE:
-                when(previewer.produce()).thenThrow(cause);
-                break;
-        }
-        final HttpRequest req = HttpRequest.of(RequestHeaders.of(HttpMethod.POST, "/"),
-                                                HttpData.ofUtf8("request"));
-        final ServiceRequestContext ctx = ServiceRequestContext.of(req);
-        final HttpRequest previewingReq = setUpRequestContentPreviewer(ctx, req, factory, Functions.second());
-        assertThat(previewingReq.aggregate().join().contentUtf8()).isEqualTo("request");
-        assertThat(setUpResponseContentPreviewer(factory, ctx, HttpResponse.of("response"), Functions.second())
-                           .aggregate().join().contentUtf8()).isEqualTo("response");
-        ctx.logBuilder().endRequest();
-        ctx.logBuilder().endResponse();
-        final RequestLog log = ctx.log().whenComplete().join();
-        assertThat(log.requestContentPreview()).isNull();
-        assertThat(log.responseContentPreview()).isNull();
-        if (failure == PreviewerFailure.BECOMES_DISABLED || failure == PreviewerFailure.CHECK_DISABLED) {
-            assertThat(previewingReq).isNotSameAs(req);
-            verify(previewer, never()).onData(any());
-        }
-        if (failure != PreviewerFailure.PRODUCE) {
-            verify(previewer, never()).produce();
-        }
+        final IllegalStateException cause = new IllegalStateException("factory failed");
+        when(factory.requestContentPreviewer(any(), any())).thenThrow(cause);
+        when(factory.responseContentPreviewer(any(), any())).thenThrow(cause);
+
+        assertBodiesUnchanged(factory);
     }
 
-    private enum PreviewerFailure {
-        FACTORY,
-        BECOMES_DISABLED,
-        CHECK_DISABLED,
-        COLLECT,
-        PRODUCE
+    @Test
+    void previewerBecomesDisabled() {
+        when(requestPreviewer.isDisabled()).thenReturn(false, true);
+        when(responsePreviewer.isDisabled()).thenReturn(false, true);
+
+        assertBodiesUnchanged(previewerFactory());
+
+        assertStoppedBeforeCollecting(requestPreviewer);
+        assertStoppedBeforeCollecting(responsePreviewer);
+    }
+
+    @Test
+    void checkingDisabledFails() {
+        final IllegalStateException cause = new IllegalStateException("isDisabled failed");
+        when(requestPreviewer.isDisabled()).thenReturn(false).thenThrow(cause);
+        when(responsePreviewer.isDisabled()).thenReturn(false).thenThrow(cause);
+
+        assertBodiesUnchanged(previewerFactory());
+
+        assertStoppedBeforeCollecting(requestPreviewer);
+        assertStoppedBeforeCollecting(responsePreviewer);
+    }
+
+    @Test
+    void collectingDataFails() {
+        final IllegalStateException cause = new IllegalStateException("onData failed");
+        doThrow(cause).when(requestPreviewer).onData(any());
+        doThrow(cause).when(responsePreviewer).onData(any());
+
+        assertBodiesUnchanged(previewerFactory());
+
+        verify(requestPreviewer, never()).produce();
+        verify(responsePreviewer, never()).produce();
+    }
+
+    @Test
+    void producingPreviewFails() {
+        final IllegalStateException cause = new IllegalStateException("produce failed");
+        when(requestPreviewer.produce()).thenThrow(cause);
+        when(responsePreviewer.produce()).thenThrow(cause);
+
+        assertBodiesUnchanged(previewerFactory());
+    }
+
+    private ContentPreviewerFactory previewerFactory() {
+        final ContentPreviewerFactory factory = mock(ContentPreviewerFactory.class);
+        when(factory.requestContentPreviewer(any(), any())).thenReturn(requestPreviewer);
+        when(factory.responseContentPreviewer(any(), any())).thenReturn(responsePreviewer);
+        return factory;
     }
 }
