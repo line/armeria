@@ -25,6 +25,7 @@ import com.linecorp.armeria.common.logging.ContentPreviewerFactory;
 import com.linecorp.armeria.server.logging.ContentPreview;
 
 class ServerOptionsTest {
+
     @Test
     void previewDisabledByDefault() {
         assertThat(ServerOptions.of().get(ServerOptions.CONTENT_PREVIEW).factory()).isNull();
@@ -36,7 +37,7 @@ class ServerOptionsTest {
         final ContentPreview hostPreview = ContentPreview.of(ContentPreviewerFactory.text(20));
         final ContentPreview servicePreview = ContentPreview.of(ContentPreviewerFactory.text(30));
         final ServerBuilder sb = Server.builder()
-                .option(ServerOptions.CONTENT_PREVIEW, serverPreview);
+                                       .option(ServerOptions.CONTENT_PREVIEW, serverPreview);
         sb.service("/", (ctx, req) -> HttpResponse.of("default"));
         sb.virtualHost("example.com")
           .option(ServerOptions.CONTENT_PREVIEW, hostPreview)

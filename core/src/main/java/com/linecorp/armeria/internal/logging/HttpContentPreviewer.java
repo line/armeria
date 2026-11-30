@@ -35,6 +35,7 @@ import com.linecorp.armeria.common.logging.RequestLogProperty;
  * Collects a preview without allowing observer failures to affect an exchange.
  */
 public final class HttpContentPreviewer {
+
     private static final Logger logger = LoggerFactory.getLogger(HttpContentPreviewer.class);
 
     private final RequestContext ctx;

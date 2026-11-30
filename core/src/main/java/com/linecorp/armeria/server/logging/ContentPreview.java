@@ -31,8 +31,10 @@ import com.linecorp.armeria.common.util.Functions;
  */
 @UnstableApi
 public final class ContentPreview {
-    private static final ContentPreview DISABLED =
-            new ContentPreview(null, Functions.second(), Functions.second());
+
+    private static final ContentPreview DISABLED = new ContentPreview(null,
+                                                                      Functions.second(),
+                                                                      Functions.second());
 
     /**
      * Returns a configuration that uses the specified factory without sanitization.

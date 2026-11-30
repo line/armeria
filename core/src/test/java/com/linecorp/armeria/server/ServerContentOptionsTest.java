@@ -48,7 +48,6 @@ import com.linecorp.armeria.server.logging.ContentPreview;
 import com.linecorp.armeria.testing.junit5.server.ServerExtension;
 
 class ServerContentOptionsTest {
-    private static final String CONTENT = "hello server content preview";
 
     @RegisterExtension
     static final ServerExtension server = new ServerExtension() {
@@ -84,7 +83,8 @@ class ServerContentOptionsTest {
                             return HttpResponse.of(CONTENT);
                         }
                         return HttpResponse.of(req.aggregate().thenApply(aggregated ->
-                                HttpResponse.of(aggregated.contentUtf8())));
+                                                                                 HttpResponse.of(
+                                                                                         aggregated.contentUtf8())));
                     }
                 });
             }
@@ -94,9 +94,10 @@ class ServerContentOptionsTest {
               .build((ctx, req) -> HttpResponse.streaming());
             sb.route().get("/decorated")
               .decorator((delegate, ctx, req) -> delegate.serve(ctx, req)
-                      .mapHeaders(headers -> headers.withMutations(
-                              builder -> builder.remove(HttpHeaderNames.CONTENT_LENGTH)))
-                      .mapData(data -> HttpData.ofUtf8("changed")))
+                                                         .mapHeaders(headers -> headers.withMutations(
+                                                                 builder -> builder.remove(
+                                                                         HttpHeaderNames.CONTENT_LENGTH)))
+                                                         .mapData(data -> HttpData.ofUtf8("changed")))
               .build((ctx, req) -> HttpResponse.of("original"));
             sb.service("/body-failure", (ctx, req) -> {
                 final HttpResponseWriter response = HttpResponse.streaming();
@@ -111,20 +112,24 @@ class ServerContentOptionsTest {
                         HttpStatus.OK, HttpHeaderNames.CONTENT_ENCODING, "custom",
                         HttpHeaderNames.CONTENT_TYPE, "text/plain");
                 return HttpResponse.of(req.aggregate().thenApply(agg ->
-                        HttpResponse.of(headers, agg.content())));
+                                                                         HttpResponse.of(headers,
+                                                                                         agg.content())));
             });
             sb.route().get("/fallback").errorHandler((ctx, cause) -> HttpResponse.ofFailure(cause))
               .build((ctx, req) -> HttpResponse.ofFailure(new IllegalStateException("fallback")));
             sb.route().get("/sanitized")
               .option(ServerOptions.CONTENT_PREVIEW, ContentPreview.builder(ContentPreviewerFactory.text(100))
-                      .responsePreviewSanitizer((ctx, preview) -> "redacted").build())
+                                                                   .responsePreviewSanitizer(
+                                                                           (ctx, preview) -> "redacted")
+                                                                   .build())
               .build((ctx, req) -> HttpResponse.of("secret"));
             sb.route().get("/sanitizer-failure")
               .option(ServerOptions.CONTENT_PREVIEW, ContentPreview.builder(ContentPreviewerFactory.text(100))
-                      .responsePreviewSanitizer((ctx, preview) -> {
-                          throw new IllegalStateException("sanitize");
-                      })
-                      .build())
+                                                                   .responsePreviewSanitizer((ctx, preview) -> {
+                                                                       throw new IllegalStateException(
+                                                                               "sanitize");
+                                                                   })
+                                                                   .build())
               .build((ctx, req) -> HttpResponse.of("secret"));
             sb.route().get("/disabled")
               .option(ServerOptions.CONTENT_PREVIEW, ContentPreview.disabled())
@@ -132,11 +137,18 @@ class ServerContentOptionsTest {
         }
     };
 
+    private static final String CONTENT = "hello server content preview";
+
+    private static RequestLog nextLog() throws Exception {
+        return server.requestContextCaptor().poll().log().whenComplete().get(10, TimeUnit.SECONDS);
+    }
+
     @ParameterizedTest
     @EnumSource(ExchangeType.class)
     void previewsRequestAndResponse(ExchangeType type) throws Exception {
         final RequestHeaders headers = RequestHeaders.of(HttpMethod.POST, "/" + type + "/echo",
-                HttpHeaderNames.ACCEPT_ENCODING, "gzip", HttpHeaderNames.CONTENT_TYPE, "text/plain");
+                                                         HttpHeaderNames.ACCEPT_ENCODING, "gzip",
+                                                         HttpHeaderNames.CONTENT_TYPE, "text/plain");
         final AggregatedHttpResponse response = server.blockingWebClient().execute(headers, CONTENT);
         assertThat(response.status()).isEqualTo(HttpStatus.OK);
         assertThat(response.headers().contains(HttpHeaderNames.CONTENT_ENCODING)).isFalse();
@@ -236,9 +248,5 @@ class ServerContentOptionsTest {
         assertThat(log.responseHeaders().status()).isEqualTo(HttpStatus.OK);
         assertThat(log.responseContentPreview()).isEqualTo("partial");
         assertThat(log.responseCause()).isNotNull();
-    }
-
-    private static RequestLog nextLog() throws Exception {
-        return server.requestContextCaptor().poll().log().whenComplete().get(10, TimeUnit.SECONDS);
     }
 }
