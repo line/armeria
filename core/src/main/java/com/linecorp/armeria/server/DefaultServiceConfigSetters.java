@@ -54,6 +54,7 @@ import io.netty.channel.EventLoopGroup;
  */
 final class DefaultServiceConfigSetters implements ServiceConfigSetters<DefaultServiceConfigSetters> {
 
+    private ServerOptions serverOptions = ServerOptions.of();
     @Nullable
     private String defaultServiceName;
     @Nullable
@@ -89,7 +90,6 @@ final class DefaultServiceConfigSetters implements ServiceConfigSetters<DefaultS
     private final HttpHeadersBuilder defaultHeaders = HttpHeaders.builder();
     @Nullable
     private Function<? super RoutingContext, ? extends RequestId> requestIdGenerator;
-    private ServerOptions serverOptions = ServerOptions.of();
 
     @Override
     public <T> DefaultServiceConfigSetters option(ServerOption<T> option, T value) {

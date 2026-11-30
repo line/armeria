@@ -165,14 +165,6 @@ public final class ServiceConfig {
         handlesCorsPreflight = service.as(CorsService.class) != null;
     }
 
-    /**
-     * Returns the effective HTTP content processing options for this service.
-     */
-    @UnstableApi
-    public ServerOptions options() {
-        return options;
-    }
-
     private static Set<TransientServiceOption> extractTransientServiceOptions(HttpService service) {
         @SuppressWarnings("rawtypes")
         final TransientService transientService = service.as(TransientService.class);
@@ -499,6 +491,14 @@ public final class ServiceConfig {
     @UnstableApi
     public HttpHeaders defaultHeaders() {
         return defaultHeaders;
+    }
+
+    /**
+     * Returns the effective HTTP content processing options for this service.
+     */
+    @UnstableApi
+    public ServerOptions options() {
+        return options;
     }
 
     @Override

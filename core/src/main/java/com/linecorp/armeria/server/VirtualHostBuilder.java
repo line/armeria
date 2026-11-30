@@ -119,6 +119,7 @@ public final class VirtualHostBuilder implements TlsSetters, ServiceConfigsBuild
     private final HttpHeadersBuilder defaultHeaders = HttpHeaders.builder();
     private final VirtualHostTlsSetter virtualHostTlsSetter = VirtualHostTlsSetter.newInstance();
 
+    private ServerOptions serverOptions = ServerOptions.of();
     @Nullable
     private String defaultHostname;
     @Nullable
@@ -143,7 +144,6 @@ public final class VirtualHostBuilder implements TlsSetters, ServiceConfigsBuild
     private ServiceNaming defaultServiceNaming;
     @Nullable
     private String defaultLogName;
-    private ServerOptions serverOptions = ServerOptions.of();
 
     @Nullable
     private Long requestTimeoutMillis;
@@ -223,6 +223,15 @@ public final class VirtualHostBuilder implements TlsSetters, ServiceConfigsBuild
      */
     public ServerBuilder and() {
         return serverBuilder;
+    }
+
+    /**
+     * Sets an HTTP content processing option, overriding the server's value.
+     */
+    @UnstableApi
+    public <T> VirtualHostBuilder option(ServerOption<T> option, T value) {
+        serverOptions = ServerOptions.of(serverOptions, option.newValue(value));
+        return this;
     }
 
     /**
@@ -1078,15 +1087,6 @@ public final class VirtualHostBuilder implements TlsSetters, ServiceConfigsBuild
         for (Entry<? extends CharSequence, ?> header : headers) {
             ensureNoPseudoHeader(header.getKey());
         }
-    }
-
-    /**
-     * Sets an HTTP content processing option, overriding the server's value.
-     */
-    @UnstableApi
-    public <T> VirtualHostBuilder option(ServerOption<T> option, T value) {
-        serverOptions = ServerOptions.of(serverOptions, option.newValue(value));
-        return this;
     }
 
     /**

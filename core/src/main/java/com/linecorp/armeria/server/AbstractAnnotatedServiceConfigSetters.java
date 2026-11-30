@@ -80,6 +80,12 @@ abstract class AbstractAnnotatedServiceConfigSetters<SELF extends AbstractAnnota
     }
 
     @Override
+    public <T> SELF option(ServerOption<T> option, T value) {
+        defaultServiceConfigSetters.option(option, value);
+        return self();
+    }
+
+    @Override
     public SELF pathPrefix(String pathPrefix) {
         this.pathPrefix = requireNonNull(pathPrefix, "pathPrefix");
         return self();
@@ -176,12 +182,6 @@ abstract class AbstractAnnotatedServiceConfigSetters<SELF extends AbstractAnnota
     public SELF decorators(
             Iterable<? extends Function<? super HttpService, ? extends HttpService>> decorators) {
         defaultServiceConfigSetters.decorators(decorators);
-        return self();
-    }
-
-    @Override
-    public <T> SELF option(ServerOption<T> option, T value) {
-        defaultServiceConfigSetters.option(option, value);
         return self();
     }
 
