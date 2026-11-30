@@ -31,6 +31,7 @@ final class ContentPreviewServerErrorHandler implements DecoratingServerErrorHan
         final HttpResponse res = delegate.onServiceException(ctx, cause);
 
         if (ctx.config().options().get(ServerOptions.CONTENT_PREVIEW).factory() != null) {
+            // The server previews the error response when it writes it to the channel.
             return res;
         }
 
@@ -45,7 +46,7 @@ final class ContentPreviewServerErrorHandler implements DecoratingServerErrorHan
                                                  ctx, res,
                                                  contentPreviewingService.responsePreviewSanitizer());
         }
-        // Call requestContentPreview(null) to make sure that the log is complete.
+        // Complete the deferred response preview when the delegate returns no response.
         ctx.logBuilder().responseContentPreview(null);
         return res;
     }

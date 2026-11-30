@@ -83,7 +83,7 @@ public final class HttpContentPreviewer {
         }
     }
 
-    public void finish() {
+    public void onComplete() {
         if (finished) {
             return;
         }

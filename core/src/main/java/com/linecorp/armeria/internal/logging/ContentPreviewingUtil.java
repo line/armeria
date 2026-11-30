@@ -55,7 +55,7 @@ public final class ContentPreviewingUtil {
         final HttpContentPreviewer previewer =
                 new HttpContentPreviewer(ctx, factory, req.headers(), true, contentSanitizer);
         if (previewer.isDisabled()) {
-            previewer.finish();
+            previewer.onComplete();
             return req;
         }
 
@@ -69,7 +69,7 @@ public final class ContentPreviewingUtil {
             }
         };
         filteredHttpRequest.whenComplete().handle((unused, cause) -> {
-            previewer.finish();
+            previewer.onComplete();
             return null;
         });
         return filteredHttpRequest;
@@ -109,7 +109,7 @@ public final class ContentPreviewingUtil {
                     ctx.logBuilder().responseContentPreview(null);
                     return null;
                 }
-                responseContentPreviewer.finish();
+                responseContentPreviewer.onComplete();
                 return null;
             });
         }

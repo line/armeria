@@ -544,17 +544,7 @@ final class HttpServerHandler extends ChannelInboundHandlerAdapter implements Ht
             try {
                 decreasePendingRequests();
                 increaseActiveRequests(isHttp1WebSocket);
-                final ContentPreview preview = reqCtx.config().options().get(ServerOptions.CONTENT_PREVIEW);
-                final ContentPreviewerFactory factory = preview.factory();
-                if (factory != null && !isHttp1WebSocket &&
-                    !req.headers().contains(HttpHeaderNames.CONTENT_ENCODING)) {
-                    final HttpRequest previewingReq = setUpRequestContentPreviewer(
-                            reqCtx, req, factory, preview.requestPreviewSanitizer());
-                    if (previewingReq != req) {
-                        req = previewingReq;
-                        reqCtx.updateRequest(req);
-                    }
-                }
+                req = maybePreviewRequest(reqCtx, req, isHttp1WebSocket);
                 return service.serve(reqCtx, req);
             } catch (Throwable cause) {
                 // No need to consume further since the response is ready.
@@ -566,6 +556,21 @@ final class HttpServerHandler extends ChannelInboundHandlerAdapter implements Ht
                 return HttpResponse.ofFailure(cause);
             }
         }
+    }
+
+    private static HttpRequest maybePreviewRequest(ServiceRequestContext ctx, HttpRequest req,
+                                                   boolean isHttp1WebSocket) {
+        final ContentPreview preview = ctx.config().options().get(ServerOptions.CONTENT_PREVIEW);
+        final ContentPreviewerFactory factory = preview.factory();
+        if (factory == null || isHttp1WebSocket || req.headers().contains(HttpHeaderNames.CONTENT_ENCODING)) {
+            return req;
+        }
+        final HttpRequest previewingReq =
+                setUpRequestContentPreviewer(ctx, req, factory, preview.requestPreviewSanitizer());
+        if (previewingReq != req) {
+            ctx.updateRequest(previewingReq);
+        }
+        return previewingReq;
     }
 
     private HttpResponse serveInServiceEventLoop(DecodedHttpRequest req,

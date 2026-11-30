@@ -57,7 +57,6 @@ abstract class AbstractHttpResponseHandler {
     final DecodedHttpRequest req;
 
     private final CompletableFuture<Void> completionFuture;
-    private final ContentPreview previewConfig;
     @Nullable
     private HttpContentPreviewer previewer;
     private boolean isComplete;
@@ -71,8 +70,6 @@ abstract class AbstractHttpResponseHandler {
         this.reqCtx = reqCtx;
         this.req = req;
         this.completionFuture = completionFuture;
-        previewConfig = req.isHttp1WebSocket() ? ContentPreview.disabled()
-                                               : reqCtx.config().options().get(ServerOptions.CONTENT_PREVIEW);
     }
 
     /**
@@ -126,8 +123,8 @@ abstract class AbstractHttpResponseHandler {
         }
         isComplete = true;
         if (previewer != null) {
-            previewer.finish();
-        } else if (previewConfig.factory() != null) {
+            previewer.onComplete();
+        } else if (previewConfig().factory() != null) {
             logBuilder().responseContentPreview(null);
         }
         if (cause == null) {
@@ -251,12 +248,18 @@ abstract class AbstractHttpResponseHandler {
     }
 
     final void logResponseHeaders(ResponseHeaders headers) {
+        final ContentPreview previewConfig = previewConfig();
         final ContentPreviewerFactory factory = previewConfig.factory();
         if (factory != null && !headers.contains(HttpHeaderNames.CONTENT_ENCODING)) {
             previewer = new HttpContentPreviewer(reqCtx, factory, headers, false,
                                                  previewConfig.responsePreviewSanitizer());
         }
         logBuilder().responseHeaders(headers);
+    }
+
+    private ContentPreview previewConfig() {
+        return req.isHttp1WebSocket() ? ContentPreview.disabled()
+                                      : reqCtx.config().options().get(ServerOptions.CONTENT_PREVIEW);
     }
 
     final void logResponseData(HttpData data) {

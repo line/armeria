@@ -144,12 +144,15 @@ public final class ContentPreviewingClient extends SimpleDecoratingHttpClient {
             return unwrap().execute(ctx, req);
         }
         ctx.setAttr(SETTING_CONTENT_PREVIEW, true);
-        req = setUpRequestContentPreviewer(ctx, req, contentPreviewerFactory, requestPreviewSanitizer);
-        ctx.updateRequest(req);
+        final HttpRequest previewingReq =
+                setUpRequestContentPreviewer(ctx, req, contentPreviewerFactory, requestPreviewSanitizer);
+        if (previewingReq != req) {
+            ctx.updateRequest(previewingReq);
+        }
 
         try {
             ctx.logBuilder().defer(RequestLogProperty.RESPONSE_CONTENT_PREVIEW);
-            final HttpResponse res = unwrap().execute(ctx, req);
+            final HttpResponse res = unwrap().execute(ctx, previewingReq);
             return setUpResponseContentPreviewer(contentPreviewerFactory, ctx, res, responsePreviewSanitizer);
         } catch (Throwable e) {
             ctx.logBuilder().responseContentPreview(null);
