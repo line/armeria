@@ -1104,16 +1104,6 @@ public final class ClientFactoryBuilder implements TlsSetters {
             final Map<ChannelOption<?>, Object> channelOptions =
                     (Map<ChannelOption<?>, Object>) optionValue.value();
             channelOptions(channelOptions);
-        } else if (ClientFactoryOptions.MAX_CONNECTION_AGE_CONFIG == optionValue.option()) {
-            maxConnectionAgeConfig = (MaxConnectionAgeConfig) optionValue.value();
-        } else if (ClientFactoryOptions.MAX_CONNECTION_AGE_MILLIS == optionValue.option()) {
-            final long maxConnectionAgeMillis = (Long) optionValue.value();
-            // options(ClientFactoryOptions) adds the values in no particular order, so a max age that matches
-            // the current config must keep the config's other settings.
-            if (maxConnectionAgeConfig == null ||
-                maxConnectionAgeConfig.maxConnectionAgeMillis() != maxConnectionAgeMillis) {
-                maxConnectionAgeConfig = new MaxConnectionAgeConfig(maxConnectionAgeMillis, 0);
-            }
         } else {
             options.put(optionValue.option(), optionValue);
         }
@@ -1127,6 +1117,29 @@ public final class ClientFactoryBuilder implements TlsSetters {
         requireNonNull(options, "options");
         options.forEach(this::option);
         return this;
+    }
+
+    /**
+     * Returns the max connection age settings to apply, or {@code null} to keep the defaults. Like
+     * {@link #tlsProvider(TlsProvider)}, a value set with a setter wins over the raw option values.
+     * Without a setter, {@link ClientFactoryOptions#MAX_CONNECTION_AGE_CONFIG} wins over
+     * {@link ClientFactoryOptions#MAX_CONNECTION_AGE_MILLIS}, so that options copied from another factory
+     * stay consistent.
+     */
+    @Nullable
+    private MaxConnectionAgeConfig effectiveMaxConnectionAgeConfig() {
+        if (maxConnectionAgeConfig != null) {
+            return maxConnectionAgeConfig;
+        }
+        final ClientFactoryOptionValue<?> config = options.get(ClientFactoryOptions.MAX_CONNECTION_AGE_CONFIG);
+        if (config != null) {
+            return (MaxConnectionAgeConfig) config.value();
+        }
+        final ClientFactoryOptionValue<?> millis = options.get(ClientFactoryOptions.MAX_CONNECTION_AGE_MILLIS);
+        if (millis != null) {
+            return new MaxConnectionAgeConfig((Long) millis.value(), 0);
+        }
+        return null;
     }
 
     private ClientFactoryOptions buildOptions() {
@@ -1173,12 +1186,13 @@ public final class ClientFactoryBuilder implements TlsSetters {
             }
         }
 
-        if (maxConnectionAgeConfig != null) {
+        final MaxConnectionAgeConfig ageConfig = effectiveMaxConnectionAgeConfig();
+        if (ageConfig != null) {
             options.put(ClientFactoryOptions.MAX_CONNECTION_AGE_MILLIS,
                         ClientFactoryOptions.MAX_CONNECTION_AGE_MILLIS.newValue(
-                                maxConnectionAgeConfig.maxConnectionAgeMillis()));
+                                ageConfig.maxConnectionAgeMillis()));
             options.put(ClientFactoryOptions.MAX_CONNECTION_AGE_CONFIG,
-                        ClientFactoryOptions.MAX_CONNECTION_AGE_CONFIG.newValue(maxConnectionAgeConfig));
+                        ClientFactoryOptions.MAX_CONNECTION_AGE_CONFIG.newValue(ageConfig));
         }
 
         final ClientFactoryOptions newOptions = ClientFactoryOptions.of(options.values());

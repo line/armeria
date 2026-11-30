@@ -16,6 +16,8 @@
 
 package com.linecorp.armeria.client;
 
+import static com.linecorp.armeria.client.ClientFactoryOptions.MAX_CONNECTION_AGE_CONFIG;
+import static com.linecorp.armeria.client.ClientFactoryOptions.MAX_CONNECTION_AGE_MILLIS;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
@@ -104,16 +106,55 @@ class MaxConnectionAgeConfigTest {
     }
 
     @Test
-    void maxAgeOptionOverridesTheConfig() {
+    void setterWinsOverRawOptions() {
         final MaxConnectionAgeConfig config = MaxConnectionAgeConfig.builder(60_000)
                                                                     .replacementLeadTimeMillis(10_000)
                                                                     .build();
         try (ClientFactory factory = ClientFactory.builder()
                                                   .maxConnectionAge(config)
-                                                  .option(ClientFactoryOptions.MAX_CONNECTION_AGE_MILLIS, 5000L)
+                                                  .option(MAX_CONNECTION_AGE_MILLIS, 5000L)
+                                                  .build()) {
+            assertThat(factory.options().maxConnectionAgeMillis()).isEqualTo(60_000);
+            assertThat(factory.options().maxConnectionAgeConfig()).isEqualTo(config);
+        }
+        try (ClientFactory factory = ClientFactory.builder()
+                                                  .option(MAX_CONNECTION_AGE_CONFIG, config)
+                                                  .maxConnectionAgeMillis(5000)
                                                   .build()) {
             assertThat(factory.options().maxConnectionAgeMillis()).isEqualTo(5000);
-            assertThat(factory.options().maxConnectionAgeConfig().replacementLeadTimeMillis()).isZero();
+            assertThat(factory.options().maxConnectionAgeConfig())
+                    .isEqualTo(MaxConnectionAgeConfig.builder(5000).build());
+        }
+    }
+
+    @Test
+    void rawConfigSetsTheMaxAge() {
+        final MaxConnectionAgeConfig config = MaxConnectionAgeConfig.builder(60_000)
+                                                                    .replacementLeadTimeMillis(10_000)
+                                                                    .build();
+        try (ClientFactory factory = ClientFactory.builder()
+                                                  .option(MAX_CONNECTION_AGE_CONFIG, config)
+                                                  .build()) {
+            assertThat(factory.options().maxConnectionAgeMillis()).isEqualTo(60_000);
+            assertThat(factory.options().maxConnectionAgeConfig()).isEqualTo(config);
+        }
+        // Without a setter, the config wins over a raw max age.
+        try (ClientFactory factory = ClientFactory.builder()
+                                                  .option(MAX_CONNECTION_AGE_CONFIG, config)
+                                                  .option(MAX_CONNECTION_AGE_MILLIS, 5000L)
+                                                  .build()) {
+            assertThat(factory.options().maxConnectionAgeMillis()).isEqualTo(60_000);
+        }
+    }
+
+    @Test
+    void rawMaxAgeAloneDisablesTheReplacement() {
+        try (ClientFactory factory = ClientFactory.builder()
+                                                  .option(MAX_CONNECTION_AGE_MILLIS, 5000L)
+                                                  .build()) {
+            assertThat(factory.options().maxConnectionAgeMillis()).isEqualTo(5000);
+            assertThat(factory.options().maxConnectionAgeConfig())
+                    .isEqualTo(MaxConnectionAgeConfig.builder(5000).build());
         }
     }
 
