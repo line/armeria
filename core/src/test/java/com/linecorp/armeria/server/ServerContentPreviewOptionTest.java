@@ -173,6 +173,20 @@ class ServerContentPreviewOptionTest {
     }
 
     @ParameterizedTest
+    @EnumSource(value = SessionProtocol.class, names = { "H1C", "H2C" })
+    void completesLogWhenRequestBodyIsNotConsumed(SessionProtocol protocol) throws Exception {
+        final RequestHeaders headers = RequestHeaders.of(HttpMethod.POST, "/UNARY/trailers",
+                                                         HttpHeaderNames.CONTENT_TYPE, "text/plain");
+        final BlockingWebClient client = WebClient.of(server.uri(protocol)).blocking();
+        final AggregatedHttpResponse res = client.execute(headers, CONTENT);
+        assertThat(res.status()).isEqualTo(HttpStatus.OK);
+
+        final RequestLog log = nextLog();
+        assertThat(log.requestLength()).isEqualTo(CONTENT.length());
+        assertThat(log.requestContentPreview()).isNull();
+    }
+
+    @ParameterizedTest
     @EnumSource(ExchangeType.class)
     void errorResponseIsPreviewed(ExchangeType type) throws Exception {
         final AggregatedHttpResponse res = server.blockingWebClient().post("/" + type + "/error", CONTENT);
