@@ -30,7 +30,6 @@ import java.util.Map.Entry;
 import java.util.Objects;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.TimeUnit;
-import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicIntegerFieldUpdater;
 import java.util.concurrent.atomic.AtomicReferenceFieldUpdater;
 import java.util.function.Consumer;
@@ -51,6 +50,7 @@ import com.linecorp.armeria.client.RequestOptions;
 import com.linecorp.armeria.client.ResponseTimeoutMode;
 import com.linecorp.armeria.client.UnprocessedRequestException;
 import com.linecorp.armeria.client.endpoint.EndpointGroup;
+import com.linecorp.armeria.client.endpoint.EndpointSelectionStats;
 import com.linecorp.armeria.common.AttributesGetters;
 import com.linecorp.armeria.common.ContextAwareEventLoop;
 import com.linecorp.armeria.common.ExchangeType;
@@ -80,7 +80,7 @@ import com.linecorp.armeria.common.util.SystemInfo;
 import com.linecorp.armeria.common.util.TextFormatter;
 import com.linecorp.armeria.common.util.TimeoutMode;
 import com.linecorp.armeria.common.util.UnmodifiableFuture;
-import com.linecorp.armeria.internal.client.endpoint.ActiveRequestTracker;
+import com.linecorp.armeria.internal.client.endpoint.DefaultEndpointSelectionStats;
 import com.linecorp.armeria.internal.common.CancellationScheduler;
 import com.linecorp.armeria.internal.common.CancellationScheduler.CancellationTask;
 import com.linecorp.armeria.internal.common.HeaderOverridingHttpRequest;
@@ -630,15 +630,16 @@ public final class DefaultClientRequestContext
 
     @Override
     public void trackActiveRequest() {
-        final ActiveRequestTracker<Endpoint> tracker = ActiveRequestTracker.find(endpointGroup);
         final Endpoint endpoint = this.endpoint;
-        if (tracker == null || endpoint == null) {
-            return;
-        }
-        final AtomicInteger counter = tracker.counter(endpoint);
-        if (counter != null) {
-            counter.incrementAndGet();
-            log.whenAvailable(RequestLogProperty.RESPONSE_END_TIME).thenRun(counter::decrementAndGet);
+        if (endpoint != null) {
+            final EndpointSelectionStats stats = endpointGroup.selectionStats();
+            final DefaultEndpointSelectionStats tracker;
+            if (stats instanceof DefaultEndpointSelectionStats) {
+                tracker = (DefaultEndpointSelectionStats) stats;
+            } else {
+                tracker = DefaultEndpointSelectionStats.of(endpointGroup);
+            }
+            tracker.recordRequest(endpoint, log);
         }
     }
 

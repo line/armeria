@@ -18,11 +18,14 @@ package com.linecorp.armeria.client.endpoint;
 
 import static com.linecorp.armeria.client.endpoint.EndpointSelectionStrategy.p2cLeastRequest;
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.awaitility.Awaitility.await;
 
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CompletionStage;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicInteger;
 
+import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.ValueSource;
 
@@ -30,8 +33,12 @@ import com.google.common.collect.ImmutableList;
 
 import com.linecorp.armeria.client.Endpoint;
 import com.linecorp.armeria.client.WebClient;
+import com.linecorp.armeria.client.retry.Backoff;
+import com.linecorp.armeria.client.retry.RetryRule;
+import com.linecorp.armeria.client.retry.RetryingClient;
 import com.linecorp.armeria.common.AggregatedHttpResponse;
 import com.linecorp.armeria.common.HttpResponse;
+import com.linecorp.armeria.common.HttpStatus;
 import com.linecorp.armeria.common.SessionProtocol;
 import com.linecorp.armeria.server.HttpService;
 import com.linecorp.armeria.server.Server;
@@ -64,20 +71,71 @@ class P2CLeastRequestStrategyTest {
 
             try (EndpointGroup clientGroup = useFallbackGroup ? group.orElse(secondEndpoint) : group) {
                 final WebClient client = WebClient.builder(SessionProtocol.HTTP, clientGroup).build();
+                final EndpointSelectionStats stats = clientGroup.selectionStats();
                 final CompletableFuture<AggregatedHttpResponse> pendingResponse =
                         client.get("/hold").aggregate();
                 requestReceived.get(10, TimeUnit.SECONDS);
+                assertThat(stats.numActiveRequests(firstEndpoint)).isOne();
 
                 group.setEndpoints(ImmutableList.of(firstEndpoint, secondEndpoint));
                 assertThat(client.get("/").aggregate().join().contentUtf8()).isEqualTo("second");
 
                 heldResponse.toCompletableFuture().complete(HttpResponse.of("completed"));
                 assertThat(pendingResponse.join().contentUtf8()).isEqualTo("completed");
+                await().untilAsserted(() -> {
+                    assertThat(stats.numActiveRequests(firstEndpoint)).isZero();
+                    assertThat(stats.numCompletedRequests(firstEndpoint)).isOne();
+                    assertThat(stats.numCompletedRequests(secondEndpoint)).isOne();
+                });
             }
         } finally {
             heldResponse.toCompletableFuture().complete(HttpResponse.of("completed"));
             first.stop().join();
             second.stop().join();
+        }
+    }
+
+    @Test
+    void countsEachRetryAttempt() throws Exception {
+        final AtomicInteger received = new AtomicInteger();
+        final CompletableFuture<Void> retryReceived = new CompletableFuture<>();
+        final CompletableFuture<HttpResponse> heldResponse = new CompletableFuture<>();
+        final Server server = Server.builder()
+                                    .http(0)
+                                    .service("/", (HttpService) (ctx, req) -> {
+                                        if (received.incrementAndGet() == 1) {
+                                            return HttpResponse.of(HttpStatus.SERVICE_UNAVAILABLE);
+                                        }
+                                        retryReceived.complete(null);
+                                        return HttpResponse.of(heldResponse);
+                                    })
+                                    .build();
+        server.start().join();
+        try {
+            final Endpoint endpoint = Endpoint.of("127.0.0.1", server.activeLocalPort());
+            final EndpointSelectionStats stats = endpoint.selectionStats();
+            final RetryRule retryRule = RetryRule.builder()
+                                                .onServerErrorStatus()
+                                                .thenBackoff(Backoff.withoutDelay());
+            final WebClient client = WebClient.builder(SessionProtocol.HTTP, endpoint)
+                                              .decorator(RetryingClient.newDecorator(retryRule, 2))
+                                              .build();
+            final CompletableFuture<AggregatedHttpResponse> response = client.get("/").aggregate();
+            retryReceived.get(10, TimeUnit.SECONDS);
+            await().untilAsserted(() -> {
+                assertThat(stats.numActiveRequests(endpoint)).isOne();
+                assertThat(stats.numCompletedRequests(endpoint)).isOne();
+            });
+
+            heldResponse.complete(HttpResponse.of("completed"));
+            assertThat(response.join().contentUtf8()).isEqualTo("completed");
+            await().untilAsserted(() -> {
+                assertThat(stats.numActiveRequests(endpoint)).isZero();
+                assertThat(stats.numCompletedRequests(endpoint)).isEqualTo(2);
+            });
+        } finally {
+            heldResponse.complete(HttpResponse.of("completed"));
+            server.stop().join();
         }
     }
 }

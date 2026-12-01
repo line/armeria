@@ -16,9 +16,7 @@
 
 package com.linecorp.armeria.client.endpoint;
 
-import com.linecorp.armeria.client.Endpoint;
 import com.linecorp.armeria.common.loadbalancer.LoadBalancer;
-import com.linecorp.armeria.internal.client.endpoint.ActiveRequestTracker;
 
 enum P2CLeastRequestStrategy implements EndpointSelectionStrategy {
 
@@ -26,10 +24,8 @@ enum P2CLeastRequestStrategy implements EndpointSelectionStrategy {
 
     @Override
     public EndpointSelector newSelector(EndpointGroup endpointGroup) {
-        final ActiveRequestTracker<Endpoint> tracker = ActiveRequestTracker.getOrCreate(endpointGroup);
-        return new DefaultEndpointSelector<>(endpointGroup, (oldLoadBalancer, candidates) -> {
-            tracker.updateCandidates(candidates);
-            return LoadBalancer.ofP2CLeastRequest(candidates, tracker::numActiveRequests);
-        });
+        final EndpointSelectionStats stats = endpointGroup.selectionStats();
+        return new DefaultEndpointSelector<>(endpointGroup, (oldLoadBalancer, candidates) ->
+                LoadBalancer.ofP2CLeastRequest(candidates, stats::numActiveRequests));
     }
 }

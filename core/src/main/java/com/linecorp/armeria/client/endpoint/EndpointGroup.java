@@ -34,6 +34,7 @@ import com.linecorp.armeria.common.annotation.Nullable;
 import com.linecorp.armeria.common.annotation.UnstableApi;
 import com.linecorp.armeria.common.util.AsyncCloseable;
 import com.linecorp.armeria.common.util.Listenable;
+import com.linecorp.armeria.internal.client.endpoint.DefaultEndpointSelectionStats;
 import com.linecorp.armeria.internal.client.endpoint.StaticEndpointGroup;
 import com.linecorp.armeria.internal.client.endpoint.UndefinedEndpointGroup;
 
@@ -138,6 +139,14 @@ public interface EndpointGroup extends Listenable<List<Endpoint>>, EndpointSelec
      * Returns the {@link EndpointSelectionStrategy} of this {@link EndpointGroup}.
      */
     EndpointSelectionStrategy selectionStrategy();
+
+    /**
+     * Returns the live request attempt statistics for this group.
+     */
+    @UnstableApi
+    default EndpointSelectionStats selectionStats() {
+        return DefaultEndpointSelectionStats.of(this);
+    }
 
     /**
      * Selects an {@link Endpoint} from this {@link EndpointGroup}.
