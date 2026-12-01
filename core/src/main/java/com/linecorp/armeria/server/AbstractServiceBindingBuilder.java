@@ -32,6 +32,7 @@ import com.google.common.collect.ImmutableSet;
 
 import com.linecorp.armeria.common.RequestId;
 import com.linecorp.armeria.common.SuccessFunction;
+import com.linecorp.armeria.common.annotation.UnstableApi;
 import com.linecorp.armeria.common.util.BlockingTaskExecutor;
 import com.linecorp.armeria.server.logging.AccessLogWriter;
 
@@ -59,6 +60,7 @@ abstract class AbstractServiceBindingBuilder<SELF extends AbstractServiceBinding
     }
 
     @Override
+    @UnstableApi
     public <T> SELF option(ServerOption<T> option, T value) {
         defaultServiceConfigSetters.option(option, value);
         return self();
