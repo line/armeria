@@ -81,8 +81,11 @@ public abstract class AbstractKeepAliveHandler implements KeepAliveHandler {
     @Nullable
     private ScheduledFuture<?> replacementFuture;
     private final long replacementLeadTimeNanos;
-    private boolean hasSentRequest;
-    private long lastRequestTimeNanos;
+    // Set when the connection reaches its lead time, so that the next request opens the replacement.
+    private boolean replacementDue;
+    private boolean replacementStarted;
+    @Nullable
+    private ChannelHandlerContext ctx;
 
     private boolean isInitialized;
     private boolean closed;
@@ -140,6 +143,7 @@ public abstract class AbstractKeepAliveHandler implements KeepAliveHandler {
             return;
         }
         isInitialized = true;
+        this.ctx = ctx;
 
         final long connectionStartTimeNanos = System.nanoTime();
         ctx.channel().closeFuture().addListener(unused -> {
@@ -253,9 +257,9 @@ public abstract class AbstractKeepAliveHandler implements KeepAliveHandler {
 
     @Override
     public final void increaseNumRequests() {
-        if (replacementLeadTimeNanos > 0) {
-            hasSentRequest = true;
-            lastRequestTimeNanos = System.nanoTime();
+        if (replacementDue && !replacementStarted) {
+            replacementStarted = true;
+            connectReplacement();
         }
         if (maxNumRequestsPerConnection == 0) {
             return;
@@ -270,10 +274,23 @@ public abstract class AbstractKeepAliveHandler implements KeepAliveHandler {
     protected abstract boolean hasRequestsInProgress(ChannelHandlerContext ctx);
 
     /**
-     * Invoked when this connection is {@code replacementLeadTimeMillis} away from its max age and is still in
-     * use, so that a replacement connection can be opened before this one retires.
+     * Invoked by the first request this connection receives once it is {@code replacementLeadTimeMillis} away
+     * from its max age, so that a replacement connection can be opened before this one retires. The request
+     * has resolved and selected its endpoint, so the replacement goes to an endpoint that is still in use.
      */
     protected void onMaxConnectionAgeApproaching(ChannelHandlerContext ctx) {}
+
+    private void connectReplacement() {
+        final ChannelHandlerContext ctx = this.ctx;
+        if (ctx == null || isMaxConnectionAgeExceeded) {
+            return;
+        }
+        try {
+            onMaxConnectionAgeApproaching(ctx);
+        } catch (Exception e) {
+            logger.warn("Unexpected error occurred while replacing a connection approaching the max age", e);
+        }
+    }
 
     @Nullable
     protected final Future<?> shutdownFuture() {
@@ -516,31 +533,10 @@ public abstract class AbstractKeepAliveHandler implements KeepAliveHandler {
         @Override
         protected void run(ChannelHandlerContext ctx) {
             replacementFuture = null;
-            if (!isInUse(ctx)) {
-                // Leave an idle connection to close at its max age, so that an endpoint without traffic
-                // is not kept connected forever.
-                return;
-            }
-            try {
-                onMaxConnectionAgeApproaching(ctx);
-            } catch (Exception e) {
-                logger.warn("Unexpected error occurred while replacing a connection approaching the max age",
-                            e);
-            }
-        }
-
-        private boolean isInUse(ChannelHandlerContext ctx) {
-            if (hasRequestsInProgress(ctx)) {
-                return true;
-            }
-            // A replacement that never serves a request is not replaced, which bounds the extra connections
-            // for an endpoint without traffic. PINGs do not count, so a connection kept open only by PINGs
-            // is not replaced either.
-            if (!hasSentRequest) {
-                return false;
-            }
-            return connectionIdleTimeNanos == 0 ||
-                   System.nanoTime() - lastRequestTimeNanos <= connectionIdleTimeNanos;
+            // Wait for a request instead of connecting now. A request resolves DNS and selects its endpoint
+            // before it reaches this connection, so a connection whose endpoint changed or that has no
+            // traffic is not replaced and closes at its max age.
+            replacementDue = true;
         }
     }
 }
