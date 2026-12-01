@@ -59,10 +59,10 @@ public final class MaxConnectionAgeConfigBuilder {
      *
      * <p>The replacement is best effort:
      * <ul>
-     *   <li>Only a connection that has a request in progress, or sent a request within the idle timeout
-     *       (at any time if the idle timeout is disabled), is replaced. An idle connection, including one kept
-     *       open only by PINGs, and a replacement that never served a request are left to close at their max
-     *       age.</li>
+     *   <li>The first request that uses the connection after its lead time opens the replacement. That
+     *       request has resolved DNS and selected its endpoint, so the replacement follows DNS changes and
+     *       endpoint selection. A connection that no request selects after its lead time, for example because
+     *       it is idle or its endpoint was removed, is left to close at its max age.</li>
      *   <li>For HTTP/2, a connection attempt already in progress for the same endpoint is shared instead of
      *       opening another connection.</li>
      *   <li>If the replacement is not connected by the max age, the old connection still closes, and
