@@ -175,9 +175,7 @@ public interface ServerConfig {
      * @see ServerBuilder#maxConnectionAgeJitterRate(double)
      */
     @UnstableApi
-    default double maxConnectionAgeJitterRate() {
-        return 0.0;
-    }
+    double maxConnectionAgeJitterRate();
 
     /**
      * Returns the graceful connection shutdown drain duration.

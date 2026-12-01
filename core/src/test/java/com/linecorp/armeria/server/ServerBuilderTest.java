@@ -698,13 +698,15 @@ class ServerBuilderTest {
     }
 
     @Test
-    void maxConnectionAgeJitterRateDefaultsToZero() {
+    void maxConnectionAgeJitterRateDefaultsToFlag() {
         final ServerConfig config = Server.builder()
                                           .service("/", (ctx, req) -> HttpResponse.of(HttpStatus.OK))
                                           .build()
                                           .config();
 
-        assertThat(config.maxConnectionAgeJitterRate()).isZero();
+        assertThat(config.maxConnectionAgeJitterRate())
+                .isEqualTo(Flags.defaultMaxServerConnectionAgeJitterRate())
+                .isEqualTo(0.1);
     }
 
     @Test

@@ -23,7 +23,14 @@ import java.util.concurrent.TimeUnit;
 
 public final class KeepAliveHandlerUtil {
 
-    private static final long MIN_JITTERED_MAX_CONNECTION_AGE_NANOS = TimeUnit.SECONDS.toNanos(1);
+    /**
+     * The minimum allowed max connection age in milliseconds. A jittered max connection age is never shorter
+     * than this either.
+     */
+    public static final long MIN_MAX_CONNECTION_AGE_MILLIS = 1_000L;
+
+    private static final long MIN_JITTERED_MAX_CONNECTION_AGE_NANOS =
+            TimeUnit.MILLISECONDS.toNanos(MIN_MAX_CONNECTION_AGE_MILLIS);
 
     public static boolean needsKeepAliveHandler(long idleTimeoutMillis, long pingIntervalMillis,
                                                 long maxConnectionAgeMillis, int maxNumRequestsPerConnection) {

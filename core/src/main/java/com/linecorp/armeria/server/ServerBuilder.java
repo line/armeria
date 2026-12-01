@@ -187,7 +187,8 @@ public final class ServerBuilder implements ConnectionLevelSetters, TlsSetters,
 
     @VisibleForTesting
     static final long MIN_PING_INTERVAL_MILLIS = 1000L;
-    private static final long MIN_MAX_CONNECTION_AGE_MILLIS = 1_000L;
+    private static final long MIN_MAX_CONNECTION_AGE_MILLIS =
+            KeepAliveHandlerUtil.MIN_MAX_CONNECTION_AGE_MILLIS;
     private static final ExecutorService START_STOP_EXECUTOR = Executors.newSingleThreadExecutor(
             ThreadFactories.newThreadFactory("startstop-support", true));
 
@@ -214,7 +215,7 @@ public final class ServerBuilder implements ConnectionLevelSetters, TlsSetters,
     private boolean keepAliveOnPing = Flags.defaultServerKeepAliveOnPing();
     private long pingIntervalMillis = Flags.defaultPingIntervalMillis();
     private long maxConnectionAgeMillis = Flags.defaultMaxServerConnectionAgeMillis();
-    private double maxConnectionAgeJitterRate;
+    private double maxConnectionAgeJitterRate = Flags.defaultMaxServerConnectionAgeJitterRate();
     private long connectionDrainDurationMicros = Flags.defaultServerConnectionDrainDurationMicros();
     private int maxNumRequestsPerConnection = Flags.defaultMaxServerNumRequestsPerConnection();
     private int http2InitialConnectionWindowSize = Flags.defaultHttp2InitialConnectionWindowSize();
@@ -801,8 +802,9 @@ public final class ServerBuilder implements ConnectionLevelSetters, TlsSetters,
      * so it never exceeds {@code maxConnectionAge}. A {@code maxConnectionAge} of 1 second is not jittered.
      * A connection that reaches its effective max connection age is handled in the same way as a connection
      * that reaches {@code maxConnectionAge} without jitter.
-     * The default is {@code 0.0}, which disables jitter. This option has no effect when the max connection
-     * age is disabled.
+     * The default is {@code 0.1}, which can be overridden with
+     * {@link Flags#defaultMaxServerConnectionAgeJitterRate()}. {@code 0.0} disables jitter.
+     * This option has no effect when the max connection age is disabled.
      *
      * @param maxConnectionAgeJitterRate the jitter rate between {@code 0.0} and {@code 1.0}, inclusive
      * @throws IllegalArgumentException if the specified {@code maxConnectionAgeJitterRate} is less than

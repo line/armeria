@@ -79,6 +79,9 @@ final class DefaultFlagsProvider implements FlagsProvider {
     static final int DEFAULT_MAX_CLIENT_NUM_REQUESTS_PER_CONNECTION = 0; // Disabled
     static final long DEFAULT_MAX_SERVER_CONNECTION_AGE_MILLIS = 0; // Disabled
     static final long DEFAULT_MAX_CLIENT_CONNECTION_AGE_MILLIS = 0; // Disabled
+    // Spreads out reconnects of connections opened together. See gRFC A9.
+    static final double DEFAULT_MAX_SERVER_CONNECTION_AGE_JITTER_RATE = 0.1;
+    static final double DEFAULT_MAX_CLIENT_CONNECTION_AGE_JITTER_RATE = 0.1;
     static final long DEFAULT_SERVER_CONNECTION_DRAIN_DURATION_MICROS = 1000000;
     // Same as server connection drain duration
     static final long DEFAULT_CLIENT_HTTP2_GRACEFUL_SHUTDOWN_TIMEOUT_MILLIS = 1000;
@@ -313,6 +316,16 @@ final class DefaultFlagsProvider implements FlagsProvider {
     @Override
     public Long defaultMaxClientConnectionAgeMillis() {
         return DEFAULT_MAX_CLIENT_CONNECTION_AGE_MILLIS;
+    }
+
+    @Override
+    public Double defaultMaxServerConnectionAgeJitterRate() {
+        return DEFAULT_MAX_SERVER_CONNECTION_AGE_JITTER_RATE;
+    }
+
+    @Override
+    public Double defaultMaxClientConnectionAgeJitterRate() {
+        return DEFAULT_MAX_CLIENT_CONNECTION_AGE_JITTER_RATE;
     }
 
     @Override

@@ -274,9 +274,11 @@ class ClientFactoryBuilderTest {
     }
 
     @Test
-    void maxConnectionAgeJitterRateDefaultsToZero() {
+    void maxConnectionAgeJitterRateDefaultsToFlag() {
         try (ClientFactory factory = ClientFactory.builder().build()) {
-            assertThat(factory.options().maxConnectionAgeJitterRate()).isZero();
+            assertThat(factory.options().maxConnectionAgeJitterRate())
+                    .isEqualTo(Flags.defaultMaxClientConnectionAgeJitterRate())
+                    .isEqualTo(0.1);
         }
     }
 

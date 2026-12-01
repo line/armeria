@@ -246,13 +246,15 @@ public final class ClientFactoryOptions
             ClientFactoryOption.define("MAX_CONNECTION_AGE_MILLIS", clampedDefaultMaxClientConnectionAge());
 
     /**
-     * The jitter rate applied to the client-side max connection age. This option is disabled by default.
+     * The jitter rate applied to the client-side max connection age. The default is
+     * {@link Flags#defaultMaxClientConnectionAgeJitterRate()}.
      *
      * @see ClientFactoryBuilder#maxConnectionAgeJitterRate(double)
      */
     @UnstableApi
     public static final ClientFactoryOption<Double> MAX_CONNECTION_AGE_JITTER_RATE =
-            ClientFactoryOption.define("MAX_CONNECTION_AGE_JITTER_RATE", 0.0,
+            ClientFactoryOption.define("MAX_CONNECTION_AGE_JITTER_RATE",
+                                       Flags.defaultMaxClientConnectionAgeJitterRate(),
                                        KeepAliveHandlerUtil::validateMaxConnectionAgeJitterRate,
                                        (oldValue, newValue) -> newValue);
 
