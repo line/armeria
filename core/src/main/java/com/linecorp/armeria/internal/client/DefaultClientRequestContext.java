@@ -30,6 +30,7 @@ import java.util.Map.Entry;
 import java.util.Objects;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicIntegerFieldUpdater;
 import java.util.concurrent.atomic.AtomicReferenceFieldUpdater;
 import java.util.function.Consumer;
@@ -79,6 +80,7 @@ import com.linecorp.armeria.common.util.SystemInfo;
 import com.linecorp.armeria.common.util.TextFormatter;
 import com.linecorp.armeria.common.util.TimeoutMode;
 import com.linecorp.armeria.common.util.UnmodifiableFuture;
+import com.linecorp.armeria.internal.client.endpoint.ActiveRequestTracker;
 import com.linecorp.armeria.internal.common.CancellationScheduler;
 import com.linecorp.armeria.internal.common.CancellationScheduler.CancellationTask;
 import com.linecorp.armeria.internal.common.HeaderOverridingHttpRequest;
@@ -181,6 +183,7 @@ public final class DefaultClientRequestContext
 
     private final ResponseTimeoutMode responseTimeoutMode;
     private Function<HttpClient, HttpClient> httpClientCustomizer = Function.identity();
+
     @Nullable
     private ClientTlsSpec clientTlsSpec;
     @Nullable
@@ -622,6 +625,20 @@ public final class DefaultClientRequestContext
             } catch (Throwable t) {
                 cancel(UnprocessedRequestException.of(t));
             }
+        }
+    }
+
+    @Override
+    public void trackActiveRequest() {
+        final ActiveRequestTracker<Endpoint> tracker = ActiveRequestTracker.find(endpointGroup);
+        final Endpoint endpoint = this.endpoint;
+        if (tracker == null || endpoint == null) {
+            return;
+        }
+        final AtomicInteger counter = tracker.counter(endpoint);
+        if (counter != null) {
+            counter.incrementAndGet();
+            log.whenAvailable(RequestLogProperty.RESPONSE_END_TIME).thenRun(counter::decrementAndGet);
         }
     }
 

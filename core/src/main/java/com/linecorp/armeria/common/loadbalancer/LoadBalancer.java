@@ -40,6 +40,17 @@ import com.linecorp.armeria.common.util.SafeCloseable;
 public interface LoadBalancer<T, C> extends SafeCloseable {
 
     /**
+     * Returns a {@link LoadBalancer} that samples two distinct candidates at random and selects the
+     * one with fewer active requests, as reported by {@code numActiveRequests}.
+     */
+    static <T, C> LoadBalancer<T, C> ofP2CLeastRequest(
+            Iterable<? extends T> candidates, ToIntFunction<? super T> numActiveRequests) {
+        requireNonNull(candidates, "candidates");
+        requireNonNull(numActiveRequests, "numActiveRequests");
+        return new P2CLeastRequestLoadBalancer<>(candidates, numActiveRequests);
+    }
+
+    /**
      * Returns a {@link LoadBalancer} that selects a candidate using the round-robin strategy.
      */
     static <T> SimpleLoadBalancer<T> ofRoundRobin(Iterable<? extends T> candidates) {
