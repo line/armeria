@@ -110,7 +110,7 @@ public final class MetricCollectingService extends SimpleDecoratingHttpService {
     }
 
     private boolean shouldRecordMetrics(ServiceRequestContext ctx) {
-        if (!ctx.config().transientServiceOptions().contains(TransientServiceOption.WITH_METRIC_COLLECTION)) {
+        if (!ctx.transientServiceOptions().contains(TransientServiceOption.WITH_METRIC_COLLECTION)) {
             return false;
         }
 

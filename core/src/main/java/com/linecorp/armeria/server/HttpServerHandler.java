@@ -468,8 +468,7 @@ final class HttpServerHandler extends ChannelInboundHandlerAdapter implements Ht
 
         // Keep track of the number of unfinished requests and
         // clean up the request stream when response stream ends.
-        final boolean isTransientService =
-                serviceCfg.service().as(TransientService.class) != null;
+        final boolean isTransientService = reqCtx.findService(TransientService.class) != null;
         if (!isTransientService) {
             gracefulShutdownSupport.inc();
         }
