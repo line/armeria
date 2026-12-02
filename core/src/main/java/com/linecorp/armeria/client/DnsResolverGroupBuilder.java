@@ -19,7 +19,9 @@ package com.linecorp.armeria.client;
 import static com.google.common.base.Preconditions.checkArgument;
 import static java.util.Objects.requireNonNull;
 
+import java.net.InetSocketAddress;
 import java.time.Duration;
+import java.util.function.Function;
 import java.util.function.ToLongFunction;
 
 import com.linecorp.armeria.client.retry.Backoff;
@@ -27,6 +29,7 @@ import com.linecorp.armeria.common.annotation.Nullable;
 import com.linecorp.armeria.common.annotation.UnstableApi;
 
 import io.micrometer.core.instrument.MeterRegistry;
+import io.netty.channel.EventLoop;
 import io.netty.channel.EventLoopGroup;
 import io.netty.handler.codec.dns.DnsQuery;
 import io.netty.handler.codec.dns.DnsRecord;
@@ -58,7 +61,11 @@ public final class DnsResolverGroupBuilder extends AbstractDnsResolverBuilder<Dn
     @Nullable
     private ToLongFunction<String> autoRefreshTimeoutFunction;
 
-    DnsResolverGroupBuilder() {}
+    /**
+     * Creates a new instance with the default options.
+     */
+    @UnstableApi
+    public DnsResolverGroupBuilder() {}
 
     /**
      * Sets {@link Backoff} which is used when the {@link DnsNameResolver} fails to update the cache.
@@ -177,7 +184,22 @@ public final class DnsResolverGroupBuilder extends AbstractDnsResolverBuilder<Dn
         return meterRegistry();
     }
 
-    RefreshingAddressResolverGroup build(EventLoopGroup eventLoopGroup) {
+    /**
+     * Returns a new {@link AddressResolverGroup} which creates refreshing {@link AddressResolver}s with the
+     * options set to this builder. The returned group can be specified when building a {@link ClientFactory}
+     * using {@link ClientFactoryBuilder#addressResolverGroupFactory(Function)}.
+     *
+     * <p>Note that the caller is responsible for closing the returned {@link AddressResolverGroup}.
+     * Closing it also releases the DNS cache shared by the {@link AddressResolver}s of the group.
+     *
+     * @param eventLoopGroup the {@link EventLoopGroup} whose {@link EventLoop}s run the DNS queries
+     */
+    @UnstableApi
+    public AddressResolverGroup<InetSocketAddress> build(EventLoopGroup eventLoopGroup) {
+        return buildRefreshing(eventLoopGroup);
+    }
+
+    RefreshingAddressResolverGroup buildRefreshing(EventLoopGroup eventLoopGroup) {
         ToLongFunction<String> autoRefreshTimeoutFunction = this.autoRefreshTimeoutFunction;
         Backoff autoRefreshBackoff = this.autoRefreshBackoff;
         if (!autoRefresh && (autoRefreshTimeoutFunction != null || autoRefreshBackoff != null)) {
