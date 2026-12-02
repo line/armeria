@@ -196,6 +196,7 @@ public final class DnsResolverGroupBuilder extends AbstractDnsResolverBuilder<Dn
      */
     @UnstableApi
     public AddressResolverGroup<InetSocketAddress> build(EventLoopGroup eventLoopGroup) {
+        requireNonNull(eventLoopGroup, "eventLoopGroup");
         return buildRefreshing(eventLoopGroup);
     }
 

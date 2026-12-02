@@ -316,6 +316,13 @@ class RefreshingAddressResolverTest {
     }
 
     @Test
+    void buildWithNullEventLoopGroup() {
+        assertThat(catchThrowable(() -> new DnsResolverGroupBuilder().build(null)))
+                .isInstanceOf(NullPointerException.class)
+                .hasMessageContaining("eventLoopGroup");
+    }
+
+    @Test
     void useBuiltAddressResolverGroupInClientFactory() {
         final Server server = Server.builder()
                                     .http(0)
