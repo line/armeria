@@ -126,7 +126,7 @@ class HttpClientFactoryTest {
     void execute_dnsTimeout_clientRequestContext_isTimedOut() {
         try (TestDnsServer dnsServer = new TestDnsServer(ImmutableMap.of(), new AlwaysTimeoutHandler())) {
             try (RefreshingAddressResolverGroup group = dnsTimeoutBuilder(dnsServer)
-                    .build(CommonPools.workerGroup().next())) {
+                    .buildRefreshing(CommonPools.workerGroup().next())) {
                 final ClientFactory clientFactory = ClientFactory
                         .builder()
                         .addressResolverGroupFactory(eventExecutors -> group)
