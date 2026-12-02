@@ -19,7 +19,7 @@ import static com.linecorp.armeria.server.saml.SamlHttpParameterNames.RELAY_STAT
 import static com.linecorp.armeria.server.saml.SamlHttpParameterNames.SIGNATURE;
 import static com.linecorp.armeria.server.saml.SamlHttpParameterNames.SIGNATURE_ALGORITHM;
 import static java.util.Objects.requireNonNull;
-import static net.shibboleth.utilities.java.support.xml.SerializeSupport.nodeToString;
+import static net.shibboleth.shared.xml.SerializeSupport.nodeToString;
 
 import java.io.ByteArrayInputStream;
 import java.io.ByteArrayOutputStream;
@@ -254,8 +254,7 @@ final class HttpRedirectBindingUtil {
      * Converts an {@link AggregatedHttpRequest} which is received from the remote entity to
      * a {@link SAMLObject}.
      */
-    @SuppressWarnings("unchecked")
-    static <T extends SAMLObject> MessageContext<T> toSamlObject(
+    static /*<T extends SAMLObject>*/ MessageContext/*<T>*/ toSamlObject(
             AggregatedHttpRequest req, String name,
             Map<String, SamlIdentityProviderConfig> idpConfigs,
             @Nullable SamlIdentityProviderConfig defaultIdpConfig,
@@ -266,10 +265,10 @@ final class HttpRedirectBindingUtil {
         requireNonNull(idpConfigs, "idpConfigs");
 
         final SamlParameters parameters = new SamlParameters(req);
-        final T message = (T) fromDeflatedBase64(parameters.getFirstValue(name), maxInflatedMessageLength);
+        final SAMLObject message =
+                (SAMLObject) fromDeflatedBase64(parameters.getFirstValue(name), maxInflatedMessageLength);
 
-        final MessageContext<T> messageContext = new MessageContext<>();
-        messageContext.setMessage(message);
+        final MessageContext/*<T>*/ messageContext = SamlVersionSupport.newMessageContext(message);
 
         final Issuer issuer;
         if (message instanceof RequestAbstractType) {
