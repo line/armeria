@@ -26,12 +26,8 @@ import org.junit.jupiter.api.Timeout.ThreadMode;
 
 import com.google.common.collect.ImmutableList;
 
-import com.linecorp.armeria.client.ClientRequestContext;
 import com.linecorp.armeria.client.Endpoint;
-import com.linecorp.armeria.client.endpoint.EndpointSelectionStats;
-import com.linecorp.armeria.common.HttpMethod;
-import com.linecorp.armeria.common.HttpRequest;
-import com.linecorp.armeria.internal.client.ClientRequestContextExtension;
+import com.linecorp.armeria.internal.client.endpoint.AbstractEndpointSelectionStats;
 
 class P2CLeastRequestLoadBalancerTest {
 
@@ -54,29 +50,19 @@ class P2CLeastRequestLoadBalancerTest {
 
     @Test
     void picksIdleCandidateAfterUpdate() {
-        final Endpoint busy = Endpoint.parse("localhost:1234");
-        final Endpoint idle = Endpoint.parse("localhost:2345");
-        final ClientRequestContext first = ClientRequestContext.builder(HttpRequest.of(HttpMethod.GET, "/"))
-                                                               .endpointGroup(busy)
-                                                               .build();
-        final ClientRequestContext second = ClientRequestContext.of(HttpRequest.of(HttpMethod.GET, "/"));
-        final EndpointSelectionStats stats = first.endpointGroup().selectionStats();
-        final ImmutableList<Endpoint> initial = ImmutableList.of(busy);
-        final LoadBalancer<Endpoint, ClientRequestContext> before =
-                LoadBalancer.ofP2CLeastRequest(initial, stats::numActiveRequests);
-        assertThat(before.pick(first)).isEqualTo(busy);
-        final ClientRequestContextExtension extension = first.as(ClientRequestContextExtension.class);
-        assertThat(extension).isNotNull();
-        extension.trackActiveRequest();
+        final Endpoint busy = Endpoint.of("localhost", 1234);
+        final Endpoint idle = Endpoint.of("localhost", 2345);
+        final AbstractEndpointSelectionStats stats = (AbstractEndpointSelectionStats) busy.selectionStats();
+        final LoadBalancer<Endpoint, Object> before =
+                LoadBalancer.ofP2CLeastRequest(ImmutableList.of(busy), stats::numActiveSelections);
+        assertThat(before.pick(context)).isEqualTo(busy);
+        assertThat(stats.increase(busy)).isTrue();
 
         final ImmutableList<Endpoint> updated = ImmutableList.of(busy.withWeight(2000), idle);
-        final LoadBalancer<Endpoint, ClientRequestContext> after =
-                LoadBalancer.ofP2CLeastRequest(updated, stats::numActiveRequests);
-        assertThat(after.pick(second)).isEqualTo(idle);
-
-        first.logBuilder().endRequest();
-        first.logBuilder().endResponse();
-        second.logBuilder().endResponse();
+        final LoadBalancer<Endpoint, Object> after =
+                LoadBalancer.ofP2CLeastRequest(updated, stats::numActiveSelections);
+        assertThat(after.pick(context)).isEqualTo(idle);
+        stats.decrease(busy);
     }
 
     @Test

@@ -16,12 +16,18 @@
 
 package com.linecorp.armeria.client.endpoint;
 
+import java.util.List;
+import java.util.function.Function;
+
+import com.google.common.collect.ImmutableList;
+
 import com.linecorp.armeria.client.Endpoint;
 import com.linecorp.armeria.common.annotation.UnstableApi;
+import com.linecorp.armeria.common.metric.CloseableMeterBinder;
 import com.linecorp.armeria.common.metric.MeterIdPrefix;
-import com.linecorp.armeria.common.util.SafeCloseable;
+import com.linecorp.armeria.internal.client.endpoint.AbstractEndpointSelectionStats;
 
-import io.micrometer.core.instrument.MeterRegistry;
+import io.micrometer.core.instrument.Tag;
 
 /**
  * Live statistics for the request attempts made through an {@link EndpointGroup}.
@@ -30,25 +36,51 @@ import io.micrometer.core.instrument.MeterRegistry;
 public interface EndpointSelectionStats {
 
     /**
-     * Returns the number of in-flight request attempts for the specified {@link Endpoint}.
-     * An attempt stays active until its request log completes.
+     * Creates statistics for an {@link EndpointGroup} whose endpoint methods are ready to use.
+     * Store the returned instance and return it from {@link EndpointGroup#selectionStats()}.
      */
-    int numActiveRequests(Endpoint endpoint);
+    static EndpointSelectionStats of(EndpointGroup group) {
+        return AbstractEndpointSelectionStats.of(group);
+    }
 
     /**
-     * Returns the number of request attempts that have completed for the specified {@link Endpoint},
-     * including attempts that failed or were cancelled. An endpoint's count is retained for one hour
-     * after removal from the group, or until its last attempt completes if that happens later.
-     * Closing a dynamic group discards its statistics.
+     * Returns disabled statistics whose query and binding methods throw
+     * {@link UnsupportedOperationException}.
      */
-    long numCompletedRequests(Endpoint endpoint);
+    static EndpointSelectionStats noop() {
+        return NoopEndpointSelectionStats.INSTANCE;
+    }
 
     /**
-     * Registers an {@code active.requests} gauge and a {@code completed.requests} counter per endpoint.
+     * Returns the number of active selections for the specified {@link Endpoint}.
+     * A selection is active from the start of its request attempt until its request log completes.
+     */
+    int numActiveSelections(Endpoint endpoint);
+
+    /**
+     * Returns the total number of request attempts started for the specified {@link Endpoint}.
+     * Counts are kept for the lifetime of the group.
+     */
+    long numTotalSelections(Endpoint endpoint);
+
+    /**
+     * Returns a new {@link CloseableMeterBinder} that registers an {@code endpoint.active.selections}
+     * gauge and a {@code endpoint.total.selections} counter for each endpoint.
      * Each meter has {@code authority} and {@code ip} tags. The supplied {@link MeterIdPrefix} must
-     * identify this group uniquely within the registry.
-     * The returned handle removes the meters when closed. Binding again with the same registry and
-     * prefix returns the existing handle.
+     * identify this group uniquely within each registry. Closing the binder removes its meters.
      */
-    SafeCloseable bindTo(MeterRegistry registry, MeterIdPrefix idPrefix);
+    default CloseableMeterBinder newMeterBinder(MeterIdPrefix idPrefix) {
+        return newMeterBinder(idPrefix, endpoint -> {
+            final String ipAddr = endpoint.ipAddr();
+            return ImmutableList.of(Tag.of("authority", endpoint.authority()),
+                                    Tag.of("ip", ipAddr != null ? ipAddr : ""));
+        });
+    }
+
+    /**
+     * Returns a new {@link CloseableMeterBinder} with tags provided by the specified function.
+     * The function is called when an endpoint is first registered. Its tags are combined with the
+     * {@link MeterIdPrefix} tags. Endpoints with the same tags contribute to the same gauge and counter.
+     */
+    CloseableMeterBinder newMeterBinder(MeterIdPrefix idPrefix, Function<Endpoint, List<Tag>> tagCustomizer);
 }

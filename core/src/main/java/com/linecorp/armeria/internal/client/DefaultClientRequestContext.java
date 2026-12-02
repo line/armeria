@@ -50,7 +50,6 @@ import com.linecorp.armeria.client.RequestOptions;
 import com.linecorp.armeria.client.ResponseTimeoutMode;
 import com.linecorp.armeria.client.UnprocessedRequestException;
 import com.linecorp.armeria.client.endpoint.EndpointGroup;
-import com.linecorp.armeria.client.endpoint.EndpointSelectionStats;
 import com.linecorp.armeria.common.AttributesGetters;
 import com.linecorp.armeria.common.ContextAwareEventLoop;
 import com.linecorp.armeria.common.ExchangeType;
@@ -80,7 +79,6 @@ import com.linecorp.armeria.common.util.SystemInfo;
 import com.linecorp.armeria.common.util.TextFormatter;
 import com.linecorp.armeria.common.util.TimeoutMode;
 import com.linecorp.armeria.common.util.UnmodifiableFuture;
-import com.linecorp.armeria.internal.client.endpoint.DefaultEndpointSelectionStats;
 import com.linecorp.armeria.internal.common.CancellationScheduler;
 import com.linecorp.armeria.internal.common.CancellationScheduler.CancellationTask;
 import com.linecorp.armeria.internal.common.HeaderOverridingHttpRequest;
@@ -625,21 +623,6 @@ public final class DefaultClientRequestContext
             } catch (Throwable t) {
                 cancel(UnprocessedRequestException.of(t));
             }
-        }
-    }
-
-    @Override
-    public void trackActiveRequest() {
-        final Endpoint endpoint = this.endpoint;
-        if (endpoint != null) {
-            final EndpointSelectionStats stats = endpointGroup.selectionStats();
-            final DefaultEndpointSelectionStats tracker;
-            if (stats instanceof DefaultEndpointSelectionStats) {
-                tracker = (DefaultEndpointSelectionStats) stats;
-            } else {
-                tracker = DefaultEndpointSelectionStats.of(endpointGroup);
-            }
-            tracker.recordRequest(endpoint, log);
         }
     }
 

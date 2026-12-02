@@ -113,9 +113,4 @@ public interface ClientRequestContextExtension extends ClientRequestContext, Req
     void httpClientCustomizer(Function<HttpClient, HttpClient> customizer);
 
     Function<HttpClient, HttpClient> httpClientCustomizer();
-
-    /**
-     * Records the start of an HTTP attempt and releases its counter when the response ends.
-     */
-    void trackActiveRequest();
 }

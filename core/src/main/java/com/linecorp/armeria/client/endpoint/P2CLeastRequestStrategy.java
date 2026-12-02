@@ -16,6 +16,9 @@
 
 package com.linecorp.armeria.client.endpoint;
 
+import java.util.function.ToIntFunction;
+
+import com.linecorp.armeria.client.Endpoint;
 import com.linecorp.armeria.common.loadbalancer.LoadBalancer;
 
 enum P2CLeastRequestStrategy implements EndpointSelectionStrategy {
@@ -25,7 +28,9 @@ enum P2CLeastRequestStrategy implements EndpointSelectionStrategy {
     @Override
     public EndpointSelector newSelector(EndpointGroup endpointGroup) {
         final EndpointSelectionStats stats = endpointGroup.selectionStats();
+        final ToIntFunction<Endpoint> numActiveSelections =
+                stats == EndpointSelectionStats.noop() ? unused -> 0 : stats::numActiveSelections;
         return new DefaultEndpointSelector<>(endpointGroup, (oldLoadBalancer, candidates) ->
-                LoadBalancer.ofP2CLeastRequest(candidates, stats::numActiveRequests));
+                LoadBalancer.ofP2CLeastRequest(candidates, numActiveSelections));
     }
 }

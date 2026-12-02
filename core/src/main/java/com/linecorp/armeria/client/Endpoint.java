@@ -47,6 +47,7 @@ import com.google.common.collect.ImmutableList;
 import com.google.common.net.InternetDomainName;
 
 import com.linecorp.armeria.client.endpoint.EndpointGroup;
+import com.linecorp.armeria.client.endpoint.EndpointSelectionStats;
 import com.linecorp.armeria.client.endpoint.EndpointSelectionStrategy;
 import com.linecorp.armeria.common.Attributes;
 import com.linecorp.armeria.common.AttributesBuilder;
@@ -235,6 +236,9 @@ public final class Endpoint implements Comparable<Endpoint>, EndpointGroup, Weig
     private final String authority;
 
     @Nullable
+    private volatile EndpointSelectionStats selectionStats;
+
+    @Nullable
     private final Attributes attributes;
 
     @Nullable
@@ -300,6 +304,21 @@ public final class Endpoint implements Comparable<Endpoint>, EndpointGroup, Weig
             // Endpoint will notify only once when a listener is attached.
             listener.accept(endpoints);
         }
+    }
+
+    @Override
+    public EndpointSelectionStats selectionStats() {
+        final EndpointSelectionStats stats = selectionStats;
+        return stats != null ? stats : initializeSelectionStats();
+    }
+
+    private synchronized EndpointSelectionStats initializeSelectionStats() {
+        EndpointSelectionStats stats = selectionStats;
+        if (stats == null) {
+            stats = EndpointSelectionStats.of(this);
+            selectionStats = stats;
+        }
+        return stats;
     }
 
     @Override

@@ -18,6 +18,7 @@ package com.linecorp.armeria.client.endpoint;
 
 import static com.linecorp.armeria.client.endpoint.EndpointSelectionStrategy.p2cLeastRequest;
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.awaitility.Awaitility.await;
 
 import java.util.concurrent.CompletableFuture;
@@ -75,7 +76,8 @@ class P2CLeastRequestStrategyTest {
                 final CompletableFuture<AggregatedHttpResponse> pendingResponse =
                         client.get("/hold").aggregate();
                 requestReceived.get(10, TimeUnit.SECONDS);
-                assertThat(stats.numActiveRequests(firstEndpoint)).isOne();
+                assertThat(stats.numActiveSelections(firstEndpoint)).isOne();
+                assertThat(stats.numTotalSelections(firstEndpoint)).isOne();
 
                 group.setEndpoints(ImmutableList.of(firstEndpoint, secondEndpoint));
                 assertThat(client.get("/").aggregate().join().contentUtf8()).isEqualTo("second");
@@ -83,15 +85,43 @@ class P2CLeastRequestStrategyTest {
                 heldResponse.toCompletableFuture().complete(HttpResponse.of("completed"));
                 assertThat(pendingResponse.join().contentUtf8()).isEqualTo("completed");
                 await().untilAsserted(() -> {
-                    assertThat(stats.numActiveRequests(firstEndpoint)).isZero();
-                    assertThat(stats.numCompletedRequests(firstEndpoint)).isOne();
-                    assertThat(stats.numCompletedRequests(secondEndpoint)).isOne();
+                    assertThat(stats.numActiveSelections(firstEndpoint)).isZero();
+                    assertThat(stats.numTotalSelections(firstEndpoint)).isOne();
+                    assertThat(stats.numTotalSelections(secondEndpoint)).isOne();
                 });
             }
         } finally {
             heldResponse.toCompletableFuture().complete(HttpResponse.of("completed"));
             first.stop().join();
             second.stop().join();
+        }
+    }
+
+    @Test
+    void selectsAndSendsRequestsWithNoopStats() throws Exception {
+        final Server server = Server.builder()
+                                    .http(0)
+                                    .service("/", (HttpService) (ctx, req) -> HttpResponse.of("ok"))
+                                    .build();
+        server.start().join();
+        try (DynamicEndpointGroup group = new DynamicEndpointGroup(p2cLeastRequest()) {
+            @Override
+            public EndpointSelectionStats selectionStats() {
+                return EndpointSelectionStats.noop();
+            }
+        }) {
+            final int port = server.activeLocalPort();
+            final Endpoint first = Endpoint.of("127.0.0.1", port);
+            final Endpoint second = Endpoint.of("localhost", port).withIpAddr("127.0.0.1");
+            group.setEndpoints(ImmutableList.of(first, second));
+
+            final WebClient client = WebClient.builder(SessionProtocol.HTTP, group).build();
+            final AggregatedHttpResponse response = client.get("/").aggregate().get(10, TimeUnit.SECONDS);
+            assertThat(response.contentUtf8()).isEqualTo("ok");
+            assertThatThrownBy(() -> group.selectionStats().numActiveSelections(first))
+                    .isInstanceOf(UnsupportedOperationException.class);
+        } finally {
+            server.stop().join();
         }
     }
 
@@ -123,15 +153,15 @@ class P2CLeastRequestStrategyTest {
             final CompletableFuture<AggregatedHttpResponse> response = client.get("/").aggregate();
             retryReceived.get(10, TimeUnit.SECONDS);
             await().untilAsserted(() -> {
-                assertThat(stats.numActiveRequests(endpoint)).isOne();
-                assertThat(stats.numCompletedRequests(endpoint)).isOne();
+                assertThat(stats.numActiveSelections(endpoint)).isOne();
+                assertThat(stats.numTotalSelections(endpoint)).isEqualTo(2);
             });
 
             heldResponse.complete(HttpResponse.of("completed"));
             assertThat(response.join().contentUtf8()).isEqualTo("completed");
             await().untilAsserted(() -> {
-                assertThat(stats.numActiveRequests(endpoint)).isZero();
-                assertThat(stats.numCompletedRequests(endpoint)).isEqualTo(2);
+                assertThat(stats.numActiveSelections(endpoint)).isZero();
+                assertThat(stats.numTotalSelections(endpoint)).isEqualTo(2);
             });
         } finally {
             heldResponse.complete(HttpResponse.of("completed"));

@@ -31,6 +31,7 @@ import com.linecorp.armeria.client.ClientRequestContext;
 import com.linecorp.armeria.client.Endpoint;
 import com.linecorp.armeria.client.endpoint.AbstractEndpointSelector;
 import com.linecorp.armeria.client.endpoint.EndpointGroup;
+import com.linecorp.armeria.client.endpoint.EndpointSelectionStats;
 import com.linecorp.armeria.client.endpoint.EndpointSelectionStrategy;
 import com.linecorp.armeria.client.endpoint.EndpointSelector;
 import com.linecorp.armeria.common.Flags;
@@ -107,6 +108,7 @@ public final class XdsEndpointGroup extends AbstractListenable<List<Endpoint>>
     @Nullable
     private final ListenerRoot listenerRoot;
     private final long selectionTimeoutMillis;
+    private final EndpointSelectionStats selectionStats;
     private List<Endpoint> endpoints = UNINITIALIZED_ENDPOINTS;
 
     XdsEndpointGroup(String listenerName, XdsBootstrap xdsBootstrap, boolean allowEmptyEndpoints) {
@@ -114,6 +116,7 @@ public final class XdsEndpointGroup extends AbstractListenable<List<Endpoint>>
         selectionStrategy = new XdsEndpointSelectionStrategy();
         selector = selectionStrategy.newSelector(this);
         listenerRoot = xdsBootstrap.listenerRoot(listenerName);
+        selectionStats = EndpointSelectionStats.of(this);
         listenerRoot.addSnapshotWatcher(this);
         selectionTimeoutMillis = Flags.defaultConnectTimeoutMillis();
     }
@@ -125,6 +128,7 @@ public final class XdsEndpointGroup extends AbstractListenable<List<Endpoint>>
         listenerRoot = null;
         this.loadBalancer = loadBalancer;
         endpoints = loadBalancer.allEndpoints();
+        selectionStats = EndpointSelectionStats.of(this);
         initialEndpointsFuture.complete(endpoints);
         selectionTimeoutMillis = 0;
     }
@@ -178,6 +182,11 @@ public final class XdsEndpointGroup extends AbstractListenable<List<Endpoint>>
     @Override
     public List<Endpoint> endpoints() {
         return endpoints;
+    }
+
+    @Override
+    public EndpointSelectionStats selectionStats() {
+        return selectionStats;
     }
 
     @Override
