@@ -17,7 +17,6 @@
 package com.linecorp.armeria.server;
 
 import com.linecorp.armeria.common.util.SafeCloseable;
-import com.linecorp.armeria.internal.server.TransientServiceUtil;
 import com.linecorp.armeria.server.logging.AccessLogWriter;
 
 /**
@@ -47,8 +46,7 @@ final class AccessLogWriterUtil {
      */
     private static boolean shouldWriteAccessLog(ServiceRequestContext reqCtx, ServiceConfig config) {
         return config.accessLogWriter() != AccessLogWriter.disabled() &&
-               TransientServiceUtil.transientServiceOptions(reqCtx)
-                                   .contains(TransientServiceOption.WITH_ACCESS_LOGGING);
+               reqCtx.transientServiceOptions().contains(TransientServiceOption.WITH_ACCESS_LOGGING);
     }
 
     private AccessLogWriterUtil() {}

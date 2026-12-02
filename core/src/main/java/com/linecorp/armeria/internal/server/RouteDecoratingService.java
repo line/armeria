@@ -190,13 +190,6 @@ public final class RouteDecoratingService implements HttpService {
             this.hasTransientServiceDecorator = hasTransientServiceDecorator;
         }
 
-        /**
-         * Returns {@code true} if any of the route decorators is a {@link TransientService}.
-         */
-        public boolean hasTransientServiceDecorator() {
-            return hasTransientServiceDecorator;
-        }
-
         @Override
         public void serviceAdded(ServiceConfig cfg) throws Exception {
             super.serviceAdded(cfg);
@@ -226,9 +219,7 @@ public final class RouteDecoratingService implements HttpService {
 
         /**
          * Finds the service of the specified type from the route decorators matching the request first,
-         * and then from the decorated service. Unlike {@link ServiceRequestContext#findService(Class)},
-         * this method is not limited to {@link HttpService} so that it can also look up a non-HTTP
-         * interface such as {@code TransientService}.
+         * and then from the decorated service.
          */
         @Nullable
         public <T> T findService(ServiceRequestContext ctx, Class<? extends T> serviceClass) {
@@ -244,6 +235,11 @@ public final class RouteDecoratingService implements HttpService {
          */
         @Nullable
         public <T> T findRouteDecorator(ServiceRequestContext ctx, Class<? extends T> serviceClass) {
+            if (!hasTransientServiceDecorator && TransientService.class.isAssignableFrom(serviceClass)) {
+                // None of the route decorators is a TransientService, so none of them can be
+                // the specified type. Skip the lookup which is otherwise done for every request.
+                return null;
+            }
             for (Routed<RouteDecoratingService> routed : router.findAll(ctx.routingContext())) {
                 if (routed.isPresent()) {
                     final T service = routed.value().decorator().as(serviceClass);

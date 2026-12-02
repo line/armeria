@@ -22,8 +22,10 @@ import static org.awaitility.Awaitility.await;
 
 import java.time.Duration;
 import java.util.Set;
+import java.util.concurrent.BlockingQueue;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.LinkedBlockingQueue;
 import java.util.concurrent.atomic.AtomicBoolean;
 
 import org.junit.jupiter.api.BeforeEach;
@@ -34,6 +36,7 @@ import org.junit.jupiter.params.provider.CsvSource;
 
 import com.google.common.collect.ImmutableSet;
 
+import com.linecorp.armeria.client.BlockingWebClient;
 import com.linecorp.armeria.client.WebClient;
 import com.linecorp.armeria.common.AggregatedHttpResponse;
 import com.linecorp.armeria.common.HttpRequest;
@@ -46,6 +49,7 @@ import com.linecorp.armeria.common.logging.RequestOnlyLog;
 import com.linecorp.armeria.common.metric.MeterIdPrefix;
 import com.linecorp.armeria.common.metric.MeterIdPrefixFunction;
 import com.linecorp.armeria.internal.common.metric.MicrometerUtil;
+import com.linecorp.armeria.internal.server.RouteDecoratingService;
 import com.linecorp.armeria.server.healthcheck.HealthCheckService;
 import com.linecorp.armeria.server.logging.LoggingService;
 import com.linecorp.armeria.server.metric.MetricCollectingService;
@@ -217,6 +221,69 @@ class TransientServiceRouteDecoratorTest {
             assertThat(serviceLoggedPaths.contains(path)).as("service logging").isEqualTo(serviceLogging);
             assertThat(observedPaths.contains(path)).as("observation").isEqualTo(observation);
         });
+    }
+
+    @CsvSource({
+            "/non-transient,                          false, ALL",
+            "/binding-transient,                      true,  NONE",
+            "/route-transient,                        true,  NONE",
+            "/binding-with-access-logging-route-none, true,  NONE",
+            "/binding-none-route-with-access-logging, true,  WITH_ACCESS_LOGGING",
+            "/outer-with-access-logging/a,            true,  WITH_ACCESS_LOGGING",
+            "/route-transient-non-matching,           false, ALL",
+            "/changing-options,                       true,  WITH_ACCESS_LOGGING",
+    })
+    @ParameterizedTest
+    void requestContext(String path, boolean transientService, String options) throws Exception {
+        assertThat(server.blockingWebClient().get(path).status().code()).isEqualTo(200);
+        final ServiceRequestContext ctx = server.requestContextCaptor().take();
+        assertThat(ctx.findService(TransientService.class) != null).isEqualTo(transientService);
+        final Set<TransientServiceOption> expected;
+        switch (options) {
+            case "ALL":
+                expected = TransientServiceOption.allOf();
+                break;
+            case "NONE":
+                expected = ImmutableSet.of();
+                break;
+            default:
+                expected = ImmutableSet.of(TransientServiceOption.valueOf(options));
+        }
+        assertThat(ctx.transientServiceOptions()).isEqualTo(expected);
+    }
+
+    @Test
+    void requestContextWithoutTransientRouteDecorator() throws Exception {
+        final BlockingQueue<ServiceRequestContext> contexts = new LinkedBlockingQueue<>();
+        // A route decorator which is not a TransientService.
+        final Server plainServer = Server.builder()
+                                         .service("/health", HealthCheckService.of())
+                                         .service("/foo", fooService)
+                                         .decorator((delegate, ctx, req) -> {
+                                             contexts.add(ctx);
+                                             return delegate.serve(ctx, req);
+                                         })
+                                         .build();
+        plainServer.start().join();
+        try {
+            final BlockingWebClient client =
+                    WebClient.of("http://127.0.0.1:" + plainServer.activeLocalPort()).blocking();
+
+            assertThat(client.get("/health").status().code()).isEqualTo(200);
+            final ServiceRequestContext healthCtx = contexts.take();
+            assertThat(healthCtx.config().service())
+                    .isInstanceOf(RouteDecoratingService.InitialDispatcherService.class);
+            assertThat(healthCtx.findService(TransientService.class)).isNotNull();
+            assertThat(healthCtx.findService(TransientHttpService.class)).isNotNull();
+            assertThat(healthCtx.transientServiceOptions()).isEmpty();
+
+            assertThat(client.get("/foo").status().code()).isEqualTo(200);
+            final ServiceRequestContext fooCtx = contexts.take();
+            assertThat(fooCtx.findService(TransientService.class)).isNull();
+            assertThat(fooCtx.transientServiceOptions()).isEqualTo(TransientServiceOption.allOf());
+        } finally {
+            plainServer.stop().join();
+        }
     }
 
     private static boolean hasMetrics(String path) {

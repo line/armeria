@@ -25,6 +25,7 @@ import java.net.URI;
 import java.time.Duration;
 import java.util.Map;
 import java.util.Objects;
+import java.util.Set;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicReferenceFieldUpdater;
@@ -69,6 +70,8 @@ import com.linecorp.armeria.server.RoutingContext;
 import com.linecorp.armeria.server.RoutingResult;
 import com.linecorp.armeria.server.ServiceConfig;
 import com.linecorp.armeria.server.ServiceRequestContext;
+import com.linecorp.armeria.server.TransientService;
+import com.linecorp.armeria.server.TransientServiceOption;
 
 import io.micrometer.core.instrument.MeterRegistry;
 import io.netty.buffer.ByteBufAllocator;
@@ -119,6 +122,9 @@ public final class DefaultServiceRequestContext
     private volatile HttpHeaders additionalResponseHeaders;
     @SuppressWarnings("FieldMayBeFinal") // Updated via `additionalResponseTrailersUpdater`
     private volatile HttpHeaders additionalResponseTrailers;
+
+    @Nullable
+    private Set<TransientServiceOption> transientServiceOptions;
 
     @Nullable
     private String strVal;
@@ -255,7 +261,7 @@ public final class DefaultServiceRequestContext
 
     @Nullable
     @Override
-    public <T extends HttpService> T findService(Class<? extends T> serviceClass) {
+    public <T> T findService(Class<? extends T> serviceClass) {
         requireNonNull(serviceClass, "serviceClass");
         final HttpService service = config().service();
         if (service instanceof InitialDispatcherService) {
@@ -263,6 +269,33 @@ public final class DefaultServiceRequestContext
         } else {
             return service.as(serviceClass);
         }
+    }
+
+    @Override
+    public Set<TransientServiceOption> transientServiceOptions() {
+        Set<TransientServiceOption> transientServiceOptions = this.transientServiceOptions;
+        if (transientServiceOptions == null) {
+            transientServiceOptions = transientServiceOptions0();
+            // The result is always the same for the same request, so it is fine to overwrite the value
+            // computed concurrently by another thread.
+            this.transientServiceOptions = transientServiceOptions;
+        }
+        return transientServiceOptions;
+    }
+
+    private Set<TransientServiceOption> transientServiceOptions0() {
+        final HttpService service = config().service();
+        if (service instanceof InitialDispatcherService) {
+            // Only the route decorators are looked up because the options of the service were stored in
+            // the ServiceConfig in advance.
+            final TransientService<?, ?> transientService =
+                    ((InitialDispatcherService) service).findRouteDecorator(this, TransientService.class);
+            if (transientService != null) {
+                return requireNonNull(transientService.transientServiceOptions(),
+                                      "transientServiceOptions() returned null by " + transientService);
+            }
+        }
+        return config().transientServiceOptions();
     }
 
     @Override

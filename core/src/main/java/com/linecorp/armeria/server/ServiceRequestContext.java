@@ -27,6 +27,7 @@ import java.net.URI;
 import java.time.Duration;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.TimeUnit;
 import java.util.function.Consumer;
@@ -265,17 +266,30 @@ public interface ServiceRequestContext extends RequestContext {
     ServiceConfig config();
 
     /**
-     * Finds the {@link HttpService} of the specified {@link Class} within the decorators or the service
+     * Finds the service of the specified {@link Class} within the decorators or the service
      * handling the current {@link Request}. This method is particularly useful when attempting to finding a
      * dynamic decorator set using {@link ServerBuilder#decorator(DecoratingHttpServiceFunction)} or
      * {@link ServerBuilder#decorator(Route, DecoratingHttpServiceFunction)}.
+     * The specified {@link Class} does not need to be an {@link HttpService}. For example,
+     * {@code findService(TransientService.class)} finds the {@link TransientService} handling
+     * the current {@link Request}.
      *
      * <p>Note that {@link HttpService#as(Class)} by itself cannot find a dynamic decorator added directly
      * to a {@link ServerBuilder}.
      */
     @UnstableApi
     @Nullable
-    <T extends HttpService> T findService(Class<? extends T> serviceClass);
+    <T> T findService(Class<? extends T> serviceClass);
+
+    /**
+     * Returns the {@link Set} of {@link TransientServiceOption}s that are enabled for the current
+     * {@link Request}. The {@link TransientServiceOption}s of the first {@link TransientService} found from
+     * the route decorators matching the current {@link Request}, in the same order as
+     * {@link #findService(Class)}, are returned. If none of them is a {@link TransientService},
+     * {@link ServiceConfig#transientServiceOptions()} is returned.
+     */
+    @UnstableApi
+    Set<TransientServiceOption> transientServiceOptions();
 
     /**
      * Returns the {@link RoutingContext} used to find the {@link Service}.
