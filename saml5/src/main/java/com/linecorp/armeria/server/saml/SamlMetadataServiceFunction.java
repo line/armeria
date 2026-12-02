@@ -193,7 +193,7 @@ final class SamlMetadataServiceFunction implements SamlServiceFunction {
         final Collection<NameIDFormat> formats = new ArrayList<>();
         for (final String value : nameIds) {
             final NameIDFormat nameIdFormat = builder.buildObject();
-            nameIdFormat.setURI(value);
+            SamlVersionSupport.setNameIdFormatUri(nameIdFormat, value);
             formats.add(nameIdFormat);
         }
         return formats;

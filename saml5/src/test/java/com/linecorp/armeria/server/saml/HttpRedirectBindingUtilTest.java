@@ -29,7 +29,6 @@ import java.io.EOFException;
 import java.nio.ByteBuffer;
 import java.nio.ByteOrder;
 import java.nio.charset.StandardCharsets;
-import java.time.Instant;
 import java.util.Base64;
 import java.util.zip.Deflater;
 
@@ -143,7 +142,7 @@ class HttpRedirectBindingUtilTest {
     private static LogoutRequest newLogoutRequest() {
         final LogoutRequest logoutRequest = build(LogoutRequest.DEFAULT_ELEMENT_NAME);
         logoutRequest.setID("test-logout-id");
-        logoutRequest.setIssueInstant(Instant.now());
+        logoutRequest.setIssueInstant(SamlVersionSupport.toSamlTime(SamlVersionSupport.now()));
 
         final Issuer issuer = build(Issuer.DEFAULT_ELEMENT_NAME);
         issuer.setValue("http://idp.example.com/redirect");

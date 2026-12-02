@@ -97,7 +97,7 @@ final class SamlAssertionConsumerFunction implements SamlServiceFunction {
     @Override
     public HttpResponse serve(ServiceRequestContext ctx, AggregatedHttpRequest req,
                               String defaultHostname, SamlPortConfig portConfig) {
-        MessageContext messageContext = null;
+        MessageContext/*<Response>*/ messageContext = null;
 
         try {
             final SamlBindingProtocol bindingProtocol = cfg.endpoint().bindingProtocol();
@@ -112,7 +112,8 @@ final class SamlAssertionConsumerFunction implements SamlServiceFunction {
 
             final String endpointUri = cfg.endpoint().toUriString(portConfig.scheme().uriText(),
                                                                   defaultHostname, portConfig.port());
-            final Response response = messageContext.ensureMessage(Response.class);
+            final Response response = SamlVersionSupport.message(messageContext, Response.class);
+            assert response != null;
 
             final Assertion assertion = getValidatedAssertion(bindingProtocol, response, endpointUri);
 
@@ -124,7 +125,7 @@ final class SamlAssertionConsumerFunction implements SamlServiceFunction {
             final String replayKey = issuer.getValue() + ':' + assertionId;
             final CompletableFuture<Boolean> replayCheckFuture = assertionIdCache.tryConsume(replayKey);
 
-            final MessageContext finalMessageContext = messageContext;
+            final MessageContext/*<Response>*/ finalMessageContext = messageContext;
             return HttpResponse.of(replayCheckFuture.thenApply(consumed -> {
                 if (!consumed) {
                     throw new InvalidSamlRequestException(
@@ -176,16 +177,16 @@ final class SamlAssertionConsumerFunction implements SamlServiceFunction {
                                                   " (expected: " + StatusCode.SUCCESS + ')');
         }
 
-        final Instant now = Instant.now();
-        final Instant issueInstant = response.getIssueInstant();
-        if (issueInstant == null) {
+        final Instant now = SamlVersionSupport.now();
+        if (response.getIssueInstant() == null) {
             throw new InvalidSamlRequestException("failed to get IssueInstant attribute");
         }
-        if (Math.abs(now.toEpochMilli() - issueInstant.toEpochMilli()) > MILLIS_IN_MINUTE) {
+        final long issueInstantMillis = SamlVersionSupport.toEpochMilli(response.getIssueInstant());
+        if (Math.abs(now.toEpochMilli() - issueInstantMillis) > MILLIS_IN_MINUTE) {
             // Allow if 'issueInstant' is in [now - 60s, now + 60s] because there might be the
             // time difference between SP's timer and IdP's timer.
-            throw new InvalidSamlRequestException("invalid IssueInstant: " + issueInstant +
-                                                  " (now: " + now + ')');
+            throw new InvalidSamlRequestException("invalid IssueInstant: " + response.getIssueInstant() +
+                                                  " (now: " + SamlVersionSupport.toSamlTime(now) + ')');
         }
 
         final List<Assertion> assertions;
@@ -280,7 +281,7 @@ final class SamlAssertionConsumerFunction implements SamlServiceFunction {
                             "recipient is not matched: " + recipient +
                             " (expected: " + endpointUri + ')');
                 }
-                if (now.isAfter(data.getNotOnOrAfter())) {
+                if (SamlVersionSupport.isAfter(now, data.getNotOnOrAfter())) {
                     throw new InvalidSamlRequestException(
                             "response has been expired: " + data.getNotOnOrAfter());
                 }
@@ -306,7 +307,7 @@ final class SamlAssertionConsumerFunction implements SamlServiceFunction {
                         conditions.getAudienceRestrictions().stream()
                                   .flatMap(r -> r.getAudiences().stream())
                                   .filter(audience0 -> entityId
-                                          .equals(audience0.getURI()))
+                                          .equals(SamlVersionSupport.audienceUri(audience0)))
                                   .findAny();
                 if (!audience.isPresent()) {
                     throw new InvalidSamlRequestException("no audience found from the assertion");

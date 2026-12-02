@@ -102,7 +102,8 @@ final class HttpPostBindingUtil {
      * Converts an {@link AggregatedHttpRequest} which is received from the remote entity to
      * a {@link SAMLObject}.
      */
-    static <T extends SAMLObject> MessageContext toSamlObject(AggregatedHttpRequest req, String name) {
+    static /*<T extends SAMLObject>*/ MessageContext/*<T>*/ toSamlObject(
+            AggregatedHttpRequest req, String name) {
         final SamlParameters parameters = new SamlParameters(req);
         final byte[] decoded;
         try {
@@ -112,11 +113,9 @@ final class HttpPostBindingUtil {
                     "failed to decode a base64 string of the parameter: " + name, e);
         }
 
-        @SuppressWarnings("unchecked")
-        final T message = (T) deserialize(decoded);
+        final SAMLObject message = (SAMLObject) deserialize(decoded);
 
-        final MessageContext messageContext = new MessageContext();
-        messageContext.setMessage(message);
+        final MessageContext/*<T>*/ messageContext = SamlVersionSupport.newMessageContext(message);
 
         final String relayState = parameters.getFirstValueOrNull(RELAY_STATE);
         if (relayState != null) {

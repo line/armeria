@@ -119,7 +119,7 @@ public final class SamlServiceProviderBuilder {
     private SamlSingleLogoutHandler sloHandler = new SamlSingleLogoutHandler() {
         @Override
         public CompletionStage<Void> logoutSucceeded(ServiceRequestContext ctx, AggregatedHttpRequest req,
-                                                     MessageContext message) {
+                                                     MessageContext/*<LogoutRequest>*/ message) {
             return UnmodifiableFuture.completedFuture(null);
         }
 
@@ -539,7 +539,7 @@ public final class SamlServiceProviderBuilder {
         return new SamlSingleSignOnHandler() {
             @Override
             public CompletionStage<Void> beforeInitiatingSso(ServiceRequestContext ctx, HttpRequest req,
-                                                             MessageContext message,
+                                                             MessageContext/*<AuthnRequest>*/ message,
                                                              SamlIdentityProviderConfig idpConfig) {
                 final String requestedPath = req.path();
                 if (requestedPath.length() <= relayStateMaxLength) {
@@ -556,7 +556,8 @@ public final class SamlServiceProviderBuilder {
 
             @Override
             public HttpResponse loginSucceeded(ServiceRequestContext ctx, AggregatedHttpRequest req,
-                                               MessageContext message, @Nullable String sessionIndex,
+                                               MessageContext/*<Response>*/ message,
+                                               @Nullable String sessionIndex,
                                                @Nullable String relayState) {
                 // 'relayState' is attacker-controlled opaque data round-tripped by the IdP, so it must not
                 // be used as a redirect target without validation. Otherwise the default handler can be
@@ -570,7 +571,8 @@ public final class SamlServiceProviderBuilder {
 
             @Override
             public HttpResponse loginFailed(ServiceRequestContext ctx, AggregatedHttpRequest req,
-                                            @Nullable MessageContext message, Throwable cause) {
+                                            @Nullable MessageContext/*<Response>*/ message,
+                                            Throwable cause) {
                 logger.warn("{} SAML SSO failed", ctx, cause);
                 return responseWithLocation("/error");
             }

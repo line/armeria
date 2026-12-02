@@ -41,7 +41,6 @@ import java.io.ByteArrayOutputStream;
 import java.nio.charset.StandardCharsets;
 import java.security.KeyStore;
 import java.security.cert.Certificate;
-import java.time.Instant;
 import java.util.Base64;
 import java.util.List;
 import java.util.Map;
@@ -120,7 +119,7 @@ import com.linecorp.armeria.testing.junit5.server.ServerExtension;
 @GenerateNativeImageTrace
 class SamlServiceProviderTest {
 
-    private static final AtomicReference<MessageContext> messageContextHolder =
+    private static final AtomicReference<MessageContext/*<Response>*/> messageContextHolder =
             new AtomicReference<>();
 
     private static final String signatureAlgorithm = SignatureConstants.ALGO_ID_SIGNATURE_RSA;
@@ -277,7 +276,7 @@ class SamlServiceProviderTest {
 
         @Override
         public CompletionStage<Void> beforeInitiatingSso(ServiceRequestContext ctx, HttpRequest req,
-                                                         MessageContext message,
+                                                         MessageContext/*<AuthnRequest>*/ message,
                                                          SamlIdentityProviderConfig idpConfig) {
             final SAMLBindingContext subcontext = message.getSubcontext(SAMLBindingContext.class, true);
             assert subcontext != null;
@@ -289,7 +288,8 @@ class SamlServiceProviderTest {
 
         @Override
         public HttpResponse loginSucceeded(ServiceRequestContext ctx, AggregatedHttpRequest req,
-                                           MessageContext message, @Nullable String sessionIndex,
+                                           MessageContext/*<Response>*/ message,
+                                           @Nullable String sessionIndex,
                                            @Nullable String relayState) {
             return HttpResponse.of(headersWithLocation(firstNonNull(relayState, "/"))
                                            .toBuilder()
@@ -299,7 +299,8 @@ class SamlServiceProviderTest {
 
         @Override
         public HttpResponse loginFailed(ServiceRequestContext ctx, AggregatedHttpRequest req,
-                                        @Nullable MessageContext message, Throwable cause) {
+                                        @Nullable MessageContext/*<Response>*/ message,
+                                        Throwable cause) {
             messageContextHolder.set(message);
             // Handle as an error so that a test client can detect the failure.
             return HttpResponse.of(HttpStatus.BAD_REQUEST);
@@ -468,8 +469,8 @@ class SamlServiceProviderTest {
     @Test
     void shouldNotConsumeAssertionWithoutSignature_HttpPost() throws Exception {
         shouldNotConsumeAssertion_HttpPost(null);
-        final MessageContext messageContext = messageContextHolder.get();
-        assertThat(messageContext.ensureMessage(Response.class).getSignature()).isNull();
+        final MessageContext/*<Response>*/ messageContext = messageContextHolder.get();
+        assertThat(SamlVersionSupport.message(messageContext, Response.class).getSignature()).isNull();
     }
 
     @Test
@@ -510,7 +511,7 @@ class SamlServiceProviderTest {
         final SubjectConfirmationData data = build(SubjectConfirmationData.DEFAULT_ELEMENT_NAME);
 
         data.setInResponseTo(requestIdManager.newId());
-        data.setNotOnOrAfter(Instant.now().plusSeconds(60));
+        data.setNotOnOrAfter(SamlVersionSupport.toSamlTime(SamlVersionSupport.now().plusSeconds(60)));
         data.setRecipient(recipient);
 
         subjectConfirmation.setSubjectConfirmationData(data);
@@ -521,7 +522,7 @@ class SamlServiceProviderTest {
         assertion.setSubject(subject);
 
         assertion.setIssuer(XMLObjectSupport.cloneXMLObject(issuer));
-        assertion.setIssueInstant(Instant.now());
+        assertion.setIssueInstant(SamlVersionSupport.toSamlTime(SamlVersionSupport.now()));
         assertion.setID(requestIdManager.newId());
 
         final AuthnStatement authnStatement = build(AuthnStatement.DEFAULT_ELEMENT_NAME);
@@ -529,13 +530,13 @@ class SamlServiceProviderTest {
         assertion.getAuthnStatements().add(authnStatement);
 
         final Conditions conditions = build(Conditions.DEFAULT_ELEMENT_NAME);
-        conditions.setNotBefore(Instant.now().minusSeconds(60));
-        conditions.setNotOnOrAfter(Instant.now().plusSeconds(60));
+        conditions.setNotBefore(SamlVersionSupport.toSamlTime(SamlVersionSupport.now().minusSeconds(60)));
+        conditions.setNotOnOrAfter(SamlVersionSupport.toSamlTime(SamlVersionSupport.now().plusSeconds(60)));
 
         final AudienceRestriction audienceRestriction = build(AudienceRestriction.DEFAULT_ELEMENT_NAME);
         final Audience audience = build(Audience.DEFAULT_ELEMENT_NAME);
         // Set SP entity ID as an audience.
-        audience.setURI(spEntityId);
+        SamlVersionSupport.setAudienceUri(audience, spEntityId);
         audienceRestriction.getAudiences().add(audience);
         conditions.getAudienceRestrictions().add(audienceRestriction);
 
@@ -548,7 +549,7 @@ class SamlServiceProviderTest {
 
         response.setID(requestIdManager.newId());
         response.setIssuer(issuer);
-        response.setIssueInstant(Instant.now());
+        response.setIssueInstant(SamlVersionSupport.toSamlTime(SamlVersionSupport.now()));
 
         final Status status = build(Status.DEFAULT_ELEMENT_NAME);
         final StatusCode statusCode = build(StatusCode.DEFAULT_ELEMENT_NAME);
@@ -728,7 +729,7 @@ class SamlServiceProviderTest {
         final Issuer issuer = build(Issuer.DEFAULT_ELEMENT_NAME);
         issuer.setValue(issuerId);
         logoutRequest.setIssuer(issuer);
-        logoutRequest.setIssueInstant(Instant.now());
+        logoutRequest.setIssueInstant(SamlVersionSupport.toSamlTime(SamlVersionSupport.now()));
 
         final NameID nameID = build(NameID.DEFAULT_ELEMENT_NAME);
         nameID.setFormat(SamlNameIdFormat.EMAIL.urn());
