@@ -901,4 +901,28 @@ class ServerBuilderTest {
                 .isInstanceOf(NullPointerException.class)
                 .hasMessageContaining("bossGroupFactory");
     }
+
+    @Test
+    void bossGroupFactoryGracefulShutdown() {
+        try (Server server = Server
+                .builder()
+                .http(0)
+                .service("/", (ctx, req) -> HttpResponse.of(HttpStatus.OK))
+                .bossGroupFactory(threadName -> EventLoopGroups
+                        .builder()
+                        .numThreads(1)
+                        .threadFactory(ThreadFactories.newThreadFactory(threadName, false))
+                        .gracefulShutdown(Duration.ZERO, Duration.ZERO)
+                        .build())
+                .build()) {
+            server.start().join();
+
+            final long startTimeNanos = System.nanoTime();
+            server.stop().join();
+            final Duration elapsed = Duration.ofNanos(System.nanoTime() - startTimeNanos);
+
+            // Netty's default graceful shutdown quiet period is 2 seconds.
+            assertThat(elapsed).isLessThan(Duration.ofSeconds(1));
+        }
+    }
 }

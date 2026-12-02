@@ -28,6 +28,7 @@ import org.junit.jupiter.api.Test;
 import com.linecorp.armeria.common.Flags;
 
 import io.netty.channel.EventLoopGroup;
+import io.netty.channel.MultiThreadIoEventLoopGroup;
 
 class EventLoopGroupBuilderTest {
 
@@ -36,9 +37,8 @@ class EventLoopGroupBuilderTest {
         final EventLoopGroup group = EventLoopGroups.builder().build();
         try {
             assertThat(group).isNotNull();
-            // Default should not wrap (uses Netty defaults)
-            assertThat(group.getClass().getSimpleName())
-                    .isNotEqualTo("ShutdownConfigurableEventLoopGroup");
+            // Default should use plain MultiThreadIoEventLoopGroup (Netty defaults)
+            assertThat(group.getClass()).isEqualTo(MultiThreadIoEventLoopGroup.class);
         } finally {
             group.shutdownGracefully();
         }
@@ -107,9 +107,9 @@ class EventLoopGroupBuilderTest {
                 .gracefulShutdown(Duration.ofSeconds(1), Duration.ofSeconds(5))
                 .build();
         try {
-            // Wrapper is package-private, just verify it was wrapped
-            assertThat(group.getClass().getSimpleName())
-                    .isEqualTo("ShutdownConfigurableEventLoopGroup");
+            assertThat(group).isInstanceOf(MultiThreadIoEventLoopGroup.class);
+            assertThat(group.getClass()).isNotEqualTo(MultiThreadIoEventLoopGroup.class);
+            assertThat(group.next().parent()).isSameAs(group);
         } finally {
             group.shutdownGracefully();
         }
@@ -122,9 +122,9 @@ class EventLoopGroupBuilderTest {
                 .gracefulShutdownMillis(1000, 5000)
                 .build();
         try {
-            // Wrapper is package-private, just verify it was wrapped
-            assertThat(group.getClass().getSimpleName())
-                    .isEqualTo("ShutdownConfigurableEventLoopGroup");
+            assertThat(group).isInstanceOf(MultiThreadIoEventLoopGroup.class);
+            assertThat(group.getClass()).isNotEqualTo(MultiThreadIoEventLoopGroup.class);
+            assertThat(group.next().parent()).isSameAs(group);
         } finally {
             group.shutdownGracefully();
         }
@@ -132,14 +132,15 @@ class EventLoopGroupBuilderTest {
 
     @Test
     void testGracefulShutdownWithDefaultQuietPeriodOnly() {
-        // Only changing timeout should still wrap
+        // Only changing timeout should still use a custom subclass
         final EventLoopGroup group = EventLoopGroups.builder()
                 .numThreads(1)
                 .gracefulShutdownMillis(2000, 30000) // default quiet period, different timeout
                 .build();
         try {
-            assertThat(group.getClass().getSimpleName())
-                    .isEqualTo("ShutdownConfigurableEventLoopGroup");
+            assertThat(group).isInstanceOf(MultiThreadIoEventLoopGroup.class);
+            assertThat(group.getClass()).isNotEqualTo(MultiThreadIoEventLoopGroup.class);
+            assertThat(group.next().parent()).isSameAs(group);
         } finally {
             group.shutdownGracefully();
         }
@@ -147,14 +148,15 @@ class EventLoopGroupBuilderTest {
 
     @Test
     void testGracefulShutdownWithDefaultTimeoutOnly() {
-        // Only changing quiet period should still wrap
+        // Only changing quiet period should still use a custom subclass
         final EventLoopGroup group = EventLoopGroups.builder()
                 .numThreads(1)
                 .gracefulShutdownMillis(1000, 15000) // different quiet period, default timeout
                 .build();
         try {
-            assertThat(group.getClass().getSimpleName())
-                    .isEqualTo("ShutdownConfigurableEventLoopGroup");
+            assertThat(group).isInstanceOf(MultiThreadIoEventLoopGroup.class);
+            assertThat(group.getClass()).isNotEqualTo(MultiThreadIoEventLoopGroup.class);
+            assertThat(group.next().parent()).isSameAs(group);
         } finally {
             group.shutdownGracefully();
         }
