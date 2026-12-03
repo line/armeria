@@ -31,9 +31,9 @@ import com.google.common.collect.ImmutableList;
 
 import com.linecorp.armeria.client.ClientTlsSpec;
 import com.linecorp.armeria.client.ClientTlsSpecBuilder;
-import com.linecorp.armeria.common.AbstractTlsSpecBuilder;
 import com.linecorp.armeria.common.TlsKeyPair;
 import com.linecorp.armeria.common.TlsPeerVerifierFactory;
+import com.linecorp.armeria.common.TlsSpecBuilder;
 import com.linecorp.armeria.common.annotation.Nullable;
 import com.linecorp.armeria.common.annotation.UnstableApi;
 import com.linecorp.armeria.server.ConnectionContext;
@@ -180,7 +180,7 @@ public final class TransportSocketSnapshot implements Snapshot<TransportSocket> 
         return specBuilder.build();
     }
 
-    private static <B extends AbstractTlsSpecBuilder<B, ?>> void applyCommonTlsConfig(
+    private static <B extends TlsSpecBuilder<B, ?>> void applyCommonTlsConfig(
             B builder,
             @Nullable TlsCertificateSnapshot tlsCertificate,
             @Nullable CertificateValidationContextSnapshot validationContext,

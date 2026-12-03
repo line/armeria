@@ -658,11 +658,9 @@ public final class Flags {
             final ClientTlsSpec tlsSpec = ClientTlsSpec.builder()
                                                        .alpnProtocols(SslContextUtil.DEFAULT_ALPN_PROTOCOLS)
                                                        .build();
-            final SSLEngine engine = SslContextUtil.toSslContext(tlsSpec)
-                                                   .newEngine(ByteBufAllocator.DEFAULT);
+            final SSLEngine engine = tlsSpec.toSslContext().newEngine(ByteBufAllocator.DEFAULT);
             logger.info("All available SSL protocols: {}",
                         ImmutableList.copyOf(engine.getSupportedProtocols()));
-            logger.info("Default enabled SSL protocols: {}", SslContextUtil.DEFAULT_PROTOCOLS);
             ReferenceCountUtil.release(engine);
             logger.info("All available SSL ciphers: {}", OpenSsl.availableJavaCipherSuites());
             logger.info("Default enabled SSL ciphers: {}", SslContextUtil.DEFAULT_CIPHERS);

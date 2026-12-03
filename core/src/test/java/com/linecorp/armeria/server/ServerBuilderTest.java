@@ -27,6 +27,8 @@ import static org.junit.jupiter.api.Assertions.assertThrows;
 
 import java.io.FileInputStream;
 import java.io.FileNotFoundException;
+import java.io.InputStream;
+import java.security.cert.X509Certificate;
 import java.time.Duration;
 import java.util.List;
 import java.util.Map;
@@ -61,6 +63,7 @@ import com.linecorp.armeria.common.util.EventLoopGroups;
 import com.linecorp.armeria.common.util.ThreadFactories;
 import com.linecorp.armeria.common.util.TlsEngineType;
 import com.linecorp.armeria.common.util.TransportType;
+import com.linecorp.armeria.internal.common.util.CertificateUtil;
 import com.linecorp.armeria.internal.common.util.MinifiedBouncyCastleProvider;
 import com.linecorp.armeria.internal.testing.MockAddressResolverGroup;
 import com.linecorp.armeria.testing.junit5.server.SelfSignedCertificateExtension;
@@ -557,16 +560,32 @@ class ServerBuilderTest {
 
     @ParameterizedTest
     @CsvSource({ "pkcs5.pem", "pkcs8.pem" })
-    void tlsPkcsPrivateKeysWithCustomizer(String privateKeyFileName) {
-        Server.builder()
-              .tlsSelfSigned()
-              .tlsCustomizer(sslCtxBuilder -> {
-                  sslCtxBuilder.keyManager(
-                          getClass().getResourceAsStream(RESOURCE_PATH_PREFIX + "cert.pem"),
-                          getClass().getResourceAsStream(RESOURCE_PATH_PREFIX + privateKeyFileName));
-              })
-              .service("/", (ctx, req) -> HttpResponse.of(200))
-              .build();
+    void tlsPkcsPrivateKeysWithCustomizer(String privateKeyFileName) throws Exception {
+        final X509Certificate certificate;
+        try (InputStream stream = getClass().getResourceAsStream(RESOURCE_PATH_PREFIX + "cert.pem")) {
+            certificate = CertificateUtil.toX509Certificates(stream).get(0);
+        }
+        final AtomicReference<X509Certificate> certificateRef = new AtomicReference<>();
+        try (Server server = Server.builder()
+                                   .https(0)
+                                   .tlsSelfSigned()
+                                   .tlsCustomizer(sslCtxBuilder -> sslCtxBuilder.keyManager(
+                                           getClass().getResourceAsStream(RESOURCE_PATH_PREFIX + "cert.pem"),
+                                           getClass().getResourceAsStream(RESOURCE_PATH_PREFIX +
+                                                                          privateKeyFileName)))
+                                   .service("/", (ctx, req) -> {
+                                       certificateRef.set((X509Certificate)
+                                               ctx.sslSession().getLocalCertificates()[0]);
+                                       return HttpResponse.of(HttpStatus.OK);
+                                   })
+                                   .build()) {
+            server.start().join();
+            final WebClient client = WebClient.builder("https://127.0.0.1:" + server.activeLocalPort())
+                                              .factory(ClientFactory.insecure())
+                                              .build();
+            assertThat(client.get("/").aggregate().join().status()).isEqualTo(HttpStatus.OK);
+            assertThat(certificateRef).hasValue(certificate);
+        }
     }
 
     @Test

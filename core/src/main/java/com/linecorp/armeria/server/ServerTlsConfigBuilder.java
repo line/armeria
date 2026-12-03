@@ -21,21 +21,27 @@ import static java.util.Objects.requireNonNull;
 import com.linecorp.armeria.common.AbstractTlsConfigBuilder;
 import com.linecorp.armeria.common.Flags;
 import com.linecorp.armeria.common.TlsProvider;
+import com.linecorp.armeria.common.annotation.Nullable;
 import com.linecorp.armeria.common.annotation.UnstableApi;
 import com.linecorp.armeria.common.util.TlsEngineType;
 
 import io.netty.handler.ssl.ClientAuth;
 
 /**
- * A builder class for creating a {@link TlsProvider} that provides server-side TLS.
+ * Builds server-side TLS policy for {@link TlsProvider} and {@link ServerTlsSpec}.
  */
 @UnstableApi
-public final class ServerTlsConfigBuilder extends AbstractTlsConfigBuilder<ServerTlsConfigBuilder> {
+public class ServerTlsConfigBuilder extends AbstractTlsConfigBuilder<ServerTlsConfigBuilder> {
 
-    private ClientAuth clientAuth = ClientAuth.NONE;
-    private TlsEngineType tlsEngineType = Flags.tlsEngineType();
+    @Nullable
+    private ClientAuth clientAuth;
 
     ServerTlsConfigBuilder() {}
+
+    ServerTlsConfigBuilder(ServerTlsConfig config) {
+        super(config);
+        clientAuth = config.clientAuth();
+    }
 
     /**
      * Sets the client authentication mode.
@@ -45,20 +51,26 @@ public final class ServerTlsConfigBuilder extends AbstractTlsConfigBuilder<Serve
         return this;
     }
 
-    /**
-     * Sets the {@link TlsEngineType} to use for TLS.
-     * If not set, {@link Flags#tlsEngineType()} is used.
-     */
-    public ServerTlsConfigBuilder tlsEngineType(TlsEngineType tlsEngineType) {
-        this.tlsEngineType = requireNonNull(tlsEngineType, "tlsEngineType");
-        return this;
+    @Nullable
+    final ClientAuth clientAuth() {
+        return clientAuth;
     }
 
     /**
-     * Returns a newly-created {@link ServerTlsConfig} based on the properties of this builder.
+     * Sets the {@link TlsEngineType} to use for TLS.
+     * If unspecified, {@link Flags#tlsEngineType()} is used when creating the SSL context.
+     */
+    public ServerTlsConfigBuilder tlsEngineType(TlsEngineType tlsEngineType) {
+        return engineType(requireNonNull(tlsEngineType, "tlsEngineType"));
+    }
+
+    /**
+     * Returns a newly created {@link ServerTlsConfig} based on the properties of this builder.
      */
     public ServerTlsConfig build() {
-        return new ServerTlsConfig(allowsUnsafeCiphers(), meterIdPrefix(), clientAuth,
-                                   tlsCustomizer(), tlsEngineType);
+        return new ServerTlsConfig(allowsUnsafeCiphers(), meterIdPrefix(), tlsCustomizer(),
+                                   tlsVersions(), alpnProtocols(), ciphers(),
+                                   trustedCertificates(), verifierFactories(), engineType(),
+                                   trustManagerFactory(), clientAuth);
     }
 }

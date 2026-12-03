@@ -34,9 +34,12 @@ import com.linecorp.armeria.common.SessionProtocol;
 import com.linecorp.armeria.common.TlsKeyPair;
 import com.linecorp.armeria.common.TlsProvider;
 import com.linecorp.armeria.common.annotation.Nullable;
+import com.linecorp.armeria.common.util.TlsEngineType;
 import com.linecorp.armeria.internal.common.util.CertificateUtil;
 import com.linecorp.armeria.internal.testing.MockAddressResolverGroup;
 import com.linecorp.armeria.testing.junit5.server.ServerExtension;
+
+import io.netty.handler.ssl.ClientAuth;
 
 class ServerTlsProviderTest {
 
@@ -89,6 +92,20 @@ class ServerTlsProviderTest {
     @BeforeEach
     void setUp() {
         settableTlsProvider.set(null);
+    }
+
+    @Test
+    void clientAuthDistinguishesUnsetFromNone() {
+        assertThat(ServerTlsConfig.builder().build().clientAuth()).isNull();
+        assertThat(ServerTlsConfig.builder().clientAuth(ClientAuth.NONE).build().clientAuth())
+                .isEqualTo(ClientAuth.NONE);
+    }
+
+    @Test
+    void tlsEngineTypeReturnsConfiguredValue() {
+        assertThat(ServerTlsConfig.builder().build().tlsEngineType()).isNull();
+        assertThat(ServerTlsConfig.builder().tlsEngineType(TlsEngineType.JDK).build().tlsEngineType())
+                .isEqualTo(TlsEngineType.JDK);
     }
 
     @Test

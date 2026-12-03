@@ -454,7 +454,7 @@ class TransportSocketSnapshotTest {
                                     .routeEntries().get(0).clusterSnapshot().transportSocket();
             final ClientTlsSpec clientTlsSpec = tlsSnapshot.clientTlsSpec();
             assertThat(clientTlsSpec).isNotNull();
-            assertThat(clientTlsSpec.trustedCertificates()).isEmpty();
+            assertThat(clientTlsSpec.trustedCertificates()).isNull();
             assertThat(clientTlsSpec.verifierFactories())
                     .extracting(factory -> factory.getClass().getName())
                     .containsExactly("com.linecorp.armeria.common.NoVerifyPeerVerifierFactory");

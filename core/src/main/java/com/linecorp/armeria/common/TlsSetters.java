@@ -24,8 +24,10 @@ import java.util.function.Consumer;
 
 import javax.net.ssl.KeyManagerFactory;
 
+import com.linecorp.armeria.client.ClientTlsSpec;
 import com.linecorp.armeria.common.annotation.Nullable;
 import com.linecorp.armeria.common.annotation.UnstableApi;
+import com.linecorp.armeria.server.ServerTlsSpec;
 
 import io.netty.handler.ssl.SslContextBuilder;
 
@@ -141,6 +143,10 @@ public interface TlsSetters {
     /**
      * Adds the {@link Consumer} which can arbitrarily configure the {@link SslContextBuilder} that will be
      * applied to the SSL session.
+     * Explicit TLS settings take precedence over values set by the customizer.
+     * @deprecated Use a {@link ServerTlsSpec} or
+     *             {@link ClientTlsSpec} to configure HTTP TLS settings.
      */
+    @Deprecated
     TlsSetters tlsCustomizer(Consumer<? super SslContextBuilder> tlsCustomizer);
 }

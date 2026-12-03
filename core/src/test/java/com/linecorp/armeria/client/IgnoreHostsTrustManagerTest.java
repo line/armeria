@@ -16,6 +16,7 @@
 
 package com.linecorp.armeria.client;
 
+import static java.util.Objects.requireNonNull;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
@@ -33,6 +34,8 @@ import org.junit.jupiter.api.AfterAll;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.RegisterExtension;
+
+import com.google.common.collect.ImmutableList;
 
 import com.linecorp.armeria.common.HttpResponse;
 import com.linecorp.armeria.common.TlsPeerVerifierFactory;
@@ -83,12 +86,12 @@ class IgnoreHostsTrustManagerTest {
         final ClientTlsSpec clientTlsSpec =
                 ClientTlsSpec.builder().verifierFactories(TlsPeerVerifierFactory.insecureHosts("localhost"))
                              .build();
-        tm = SslContextUtil.toTrustManager(clientTlsSpec, delegate);
+        tm = SslContextUtil.toTrustManager(delegate, requireNonNull(clientTlsSpec.verifierFactories()), false);
         tm.checkServerTrusted(certs, "", sslEngine);
         assertThat(delegate.received).isFalse();
 
         // if host is not ignored, the check is delegated
-        tm = SslContextUtil.toTrustManager(ClientTlsSpec.of(), delegate);
+        tm = SslContextUtil.toTrustManager(delegate, ImmutableList.of(), false);
         tm.checkServerTrusted(certs, "", sslEngine);
         assertThat(delegate.received).isTrue();
     }
@@ -96,14 +99,14 @@ class IgnoreHostsTrustManagerTest {
     @Test
     void testGetAcceptedIssuers() throws Exception {
         final MockTrustManager delegate = new MockTrustManager();
-        final X509ExtendedTrustManager tm = SslContextUtil.toTrustManager(ClientTlsSpec.of(), delegate);
+        final X509ExtendedTrustManager tm = SslContextUtil.toTrustManager(delegate, ImmutableList.of(), false);
         assertThat(tm.getAcceptedIssuers()).isEqualTo(delegate.certificates);
     }
 
     @Test
     void testCheckServerTrustedWithAuthType() throws Exception {
         final MockTrustManager delegate = new MockTrustManager();
-        final X509ExtendedTrustManager tm = SslContextUtil.toTrustManager(ClientTlsSpec.of(), delegate);
+        final X509ExtendedTrustManager tm = SslContextUtil.toTrustManager(delegate, ImmutableList.of(), false);
         assertThatThrownBy(() -> tm.checkServerTrusted(defaultCerts, ""))
                 .isInstanceOf(UnsupportedOperationException.class);
     }
@@ -111,7 +114,7 @@ class IgnoreHostsTrustManagerTest {
     @Test
     void testCheckClientTrustedWithSslEngine() throws Exception {
         final MockTrustManager delegate = new MockTrustManager();
-        final X509ExtendedTrustManager tm = SslContextUtil.toTrustManager(ClientTlsSpec.of(), delegate);
+        final X509ExtendedTrustManager tm = SslContextUtil.toTrustManager(delegate, ImmutableList.of(), false);
         assertThatThrownBy(() -> tm.checkClientTrusted(defaultCerts, "", defaultSslEngine))
                 .isInstanceOf(UnsupportedOperationException.class)
                 .hasMessageContaining("can only verify server peers");
@@ -120,7 +123,7 @@ class IgnoreHostsTrustManagerTest {
     @Test
     void testCheckClientTrustedWithAuthType() throws Exception {
         final MockTrustManager delegate = new MockTrustManager();
-        final X509ExtendedTrustManager tm = SslContextUtil.toTrustManager(ClientTlsSpec.of(), delegate);
+        final X509ExtendedTrustManager tm = SslContextUtil.toTrustManager(delegate, ImmutableList.of(), false);
         assertThatThrownBy(() -> tm.checkClientTrusted(defaultCerts, ""))
                 .isInstanceOf(UnsupportedOperationException.class);
     }

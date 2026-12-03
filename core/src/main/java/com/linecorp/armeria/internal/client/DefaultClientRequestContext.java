@@ -1177,7 +1177,7 @@ public final class DefaultClientRequestContext
     @Override
     public void setClientTlsSpec(ClientTlsSpec clientTlsSpec) {
         requireNonNull(clientTlsSpec, "clientTlsSpec");
-        if (clientTlsSpec.alpnProtocols().isEmpty()) {
+        if (clientTlsSpec.alpnProtocols() == null) {
             clientTlsSpec = clientTlsSpec.toBuilder()
                                          .alpnProtocols(sessionProtocol.withTls())
                                          .build();

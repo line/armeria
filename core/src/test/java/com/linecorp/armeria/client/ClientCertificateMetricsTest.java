@@ -17,6 +17,7 @@
 package com.linecorp.armeria.client;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.awaitility.Awaitility.await;
 
 import java.io.InputStream;
@@ -26,6 +27,7 @@ import java.time.Instant;
 import java.time.temporal.ChronoUnit;
 import java.util.Calendar;
 import java.util.Map;
+import java.util.concurrent.atomic.AtomicInteger;
 
 import org.assertj.core.api.AbstractDoubleAssert;
 import org.junit.jupiter.api.Test;
@@ -126,6 +128,31 @@ class ClientCertificateMetricsTest {
             micrometerLogger.detachAppender(logAppender);
             logAppender.stop();
         }
+    }
+
+    @Test
+    void releasesHttp1ContextWhenDefaultContextCreationFails() {
+        final MeterRegistry meterRegistry = new SimpleMeterRegistry();
+        final String validity = "armeria.client.tls.certificate.validity";
+        final AtomicInteger attempts = new AtomicInteger();
+        final IllegalStateException cause = new IllegalStateException("SSL context creation failed");
+        final ClientTlsSpec spec = ClientTlsSpec.builder()
+                                                .tlsKeyPair(certificate.tlsKeyPair())
+                                                .tlsCustomizer(builder -> {
+                                                    if (attempts.incrementAndGet() == 2) {
+                                                        assertThat(meterRegistry.find(validity).gauges())
+                                                                .hasSize(1);
+                                                        throw cause;
+                                                    }
+                                                })
+                                                .build();
+
+        assertThatThrownBy(() -> ClientFactory.builder()
+                                              .tls(spec)
+                                              .meterRegistry(meterRegistry)
+                                              .build()
+                                              .close()).isSameAs(cause);
+        assertThat(meterRegistry.find(validity).gauges()).isEmpty();
     }
 
     @Test

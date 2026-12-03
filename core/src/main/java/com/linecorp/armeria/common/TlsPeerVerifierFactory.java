@@ -24,6 +24,7 @@ import javax.net.ssl.X509ExtendedTrustManager;
 
 import com.linecorp.armeria.client.ClientTlsSpecBuilder;
 import com.linecorp.armeria.common.annotation.UnstableApi;
+import com.linecorp.armeria.internal.common.util.InsecureHostsPeerVerifierFactory;
 
 /**
  * A factory for creating {@link TlsPeerVerifier}s.

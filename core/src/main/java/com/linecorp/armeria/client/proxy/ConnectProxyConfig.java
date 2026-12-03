@@ -57,7 +57,7 @@ public final class ConnectProxyConfig extends ProxyConfig {
                        @Nullable String password, HttpHeaders headers,
                        @Nullable ClientTlsSpec clientTlsSpec) {
         if (clientTlsSpec != null) {
-            if (clientTlsSpec.alpnProtocols().isEmpty()) {
+            if (clientTlsSpec.alpnProtocols() == null) {
                 clientTlsSpec = clientTlsSpec.toBuilder().alpnProtocols(SessionProtocol.H1).build();
             }
         }
