@@ -44,7 +44,7 @@ class SessionProtocolNegotiationCacheTest {
 
     @Test
     void unsupported() throws UnknownHostException {
-        final Endpoint a = Endpoint.of("a", 80);
+        final Endpoint a = Endpoint.of("a", 80).withIpAddr("127.0.0.1");
         final InetSocketAddress aRemoteAddress = toRemoteAddress(a);
         assertThat(SessionProtocolNegotiationCache.isUnsupported(a, H2C)).isFalse(); // Do not know yet.
 
@@ -85,18 +85,29 @@ class SessionProtocolNegotiationCacheTest {
                 Endpoint.of("foo.com", 80), SessionProtocol.H1C))
                 .isEqualTo(expectedKey);
         assertThat(SessionProtocolNegotiationCache.key(
-                Endpoint.of("foo.com").withIpAddr("127.0.0.1"), SessionProtocol.H1C))
-                .isEqualTo(expectedKey);
-        assertThat(SessionProtocolNegotiationCache.key(
-                Endpoint.of("foo.com", 80).withIpAddr("127.0.0.1"), SessionProtocol.H1C))
-                .isEqualTo(expectedKey);
-        assertThat(SessionProtocolNegotiationCache.key(
                 InetSocketAddress.createUnresolved("foo.com", 80)))
                 .isEqualTo(expectedKey);
+
+        final String expectedResolvedKey = "foo.com|127.0.0.1|80";
+        assertThat(SessionProtocolNegotiationCache.key(
+                Endpoint.of("foo.com").withIpAddr("127.0.0.1"), SessionProtocol.H1C))
+                .isEqualTo(expectedResolvedKey);
+        assertThat(SessionProtocolNegotiationCache.key(
+                Endpoint.of("foo.com", 80).withIpAddr("127.0.0.1"), SessionProtocol.H1C))
+                .isEqualTo(expectedResolvedKey);
         assertThat(SessionProtocolNegotiationCache.key(
                 new InetSocketAddress(InetAddress.getByAddress("foo.com",
                                                                new byte[] { 127, 0, 0, 1 }), 80)))
-                .isEqualTo(expectedKey);
+                .isEqualTo(expectedResolvedKey);
+
+        final String expectedResolvedIpv6Key = "foo.com|::1|80";
+        final byte[] ipv6Bytes = InetAddress.getByName("::1").getAddress();
+        assertThat(SessionProtocolNegotiationCache.key(
+                Endpoint.of("foo.com", 80).withIpAddr("0:0:0:0:0:0:0:1"), SessionProtocol.H1C))
+                .isEqualTo(expectedResolvedIpv6Key);
+        assertThat(SessionProtocolNegotiationCache.key(
+                new InetSocketAddress(InetAddress.getByAddress("foo.com", ipv6Bytes), 80)))
+                .isEqualTo(expectedResolvedIpv6Key);
     }
 
     @Test
@@ -173,6 +184,31 @@ class SessionProtocolNegotiationCacheTest {
         SessionProtocolNegotiationCache.clear();
         assertThat(SessionProtocolNegotiationCache.isUnsupported(
                 addr, HttpPreference.PREFACE)).isFalse();
+    }
+
+    @Test
+    void differentIpAddrsForSameHost() {
+        final Endpoint ep1 = Endpoint.of("foo.com", 80).withIpAddr("127.0.0.1");
+        final Endpoint ep2 = Endpoint.of("foo.com", 80).withIpAddr("127.0.0.2");
+        final InetSocketAddress addr1 = ep1.toSocketAddress(-1);
+        final InetSocketAddress addr2 = ep2.toSocketAddress(-1);
+
+        SessionProtocolNegotiationCache.setUnsupported(addr1, H2C);
+
+        assertThat(SessionProtocolNegotiationCache.isUnsupported(addr1, H2C)).isTrue();
+        assertThat(SessionProtocolNegotiationCache.isUnsupported(ep1, H2C)).isTrue();
+        assertThat(SessionProtocolNegotiationCache.isUnsupported(addr2, H2C)).isFalse();
+        assertThat(SessionProtocolNegotiationCache.isUnsupported(ep2, H2C)).isFalse();
+        assertThat(SessionProtocolNegotiationCache.isUnsupported(
+                Endpoint.of("foo.com", 80), H2C)).isFalse();
+
+        SessionProtocolNegotiationCache.clear();
+
+        SessionProtocolNegotiationCache.setUnsupported(addr1, HttpPreference.PREFACE);
+        assertThat(SessionProtocolNegotiationCache.isUnsupported(
+                addr1, HttpPreference.PREFACE)).isTrue();
+        assertThat(SessionProtocolNegotiationCache.isUnsupported(
+                addr2, HttpPreference.PREFACE)).isFalse();
     }
 
     private static InetSocketAddress toRemoteAddress(Endpoint endpoint) throws UnknownHostException {
