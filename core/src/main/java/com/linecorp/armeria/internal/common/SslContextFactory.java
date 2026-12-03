@@ -26,15 +26,13 @@ import com.google.common.annotations.VisibleForTesting;
 import com.google.common.base.MoreObjects;
 import com.google.common.collect.ImmutableList;
 
-import com.linecorp.armeria.client.ClientTlsSpec;
-import com.linecorp.armeria.common.AbstractTlsSpec;
 import com.linecorp.armeria.common.TlsKeyPair;
+import com.linecorp.armeria.common.TlsSpec;
 import com.linecorp.armeria.common.annotation.Nullable;
 import com.linecorp.armeria.common.metric.CloseableMeterBinder;
 import com.linecorp.armeria.common.metric.MeterIdPrefix;
 import com.linecorp.armeria.common.metric.MoreMeterBinders;
 import com.linecorp.armeria.internal.common.util.ReentrantShortLock;
-import com.linecorp.armeria.internal.common.util.SslContextUtil;
 import com.linecorp.armeria.server.ServerTlsSpec;
 
 import io.micrometer.core.instrument.MeterRegistry;
@@ -48,8 +46,8 @@ public final class SslContextFactory {
     private static final MeterIdPrefix CLIENT_METER_ID_PREFIX =
             new MeterIdPrefix("armeria.client");
 
-    private final Map<AbstractTlsSpec, SslContextHolder> cache = new HashMap<>();
-    private final Map<SslContext, AbstractTlsSpec> reverseCache = new HashMap<>();
+    private final Map<TlsSpec, SslContextHolder> cache = new HashMap<>();
+    private final Map<SslContext, TlsSpec> reverseCache = new HashMap<>();
     // Certificate metrics are shared across all cached contexts that register the exact same meters
     // (same certificates and meter ID prefix). Without this, two contexts that differ only in an
     // attribute irrelevant to the meter identity - e.g. ALPN protocols - would each bind an identical
@@ -74,41 +72,23 @@ public final class SslContextFactory {
         this.meterRegistry = meterRegistry;
     }
 
-    public SslContext getOrCreate(ServerTlsSpec serverTlsSpec) {
+    public SslContext getOrCreate(TlsSpec tlsSpec) {
         lock.lock();
         try {
             final SslContextHolder contextHolder =
-                    cache.computeIfAbsent(serverTlsSpec, unused -> {
-                        final SslContext sslContext =
-                                SslContextUtil.toSslContext(serverTlsSpec);
-                        return toContextHolder(serverTlsSpec, sslContext);
+                    cache.computeIfAbsent(tlsSpec, key -> {
+                        final SslContext sslContext = key.toSslContext();
+                        return toContextHolder(key, sslContext);
                     });
             contextHolder.retain();
-            reverseCache.putIfAbsent(contextHolder.sslContext(), serverTlsSpec);
+            reverseCache.putIfAbsent(contextHolder.sslContext(), tlsSpec);
             return contextHolder.sslContext();
         } finally {
             lock.unlock();
         }
     }
 
-    public SslContext getOrCreate(ClientTlsSpec clientTlsSpec) {
-        lock.lock();
-        try {
-            final SslContextHolder contextHolder =
-                    cache.computeIfAbsent(clientTlsSpec, unused -> {
-                        final SslContext sslContext =
-                                SslContextUtil.toSslContext(clientTlsSpec);
-                        return toContextHolder(clientTlsSpec, sslContext);
-                    });
-            contextHolder.retain();
-            reverseCache.putIfAbsent(contextHolder.sslContext(), clientTlsSpec);
-            return contextHolder.sslContext();
-        } finally {
-            lock.unlock();
-        }
-    }
-
-    private SslContextHolder toContextHolder(AbstractTlsSpec tlsSpec, SslContext sslContext) {
+    private SslContextHolder toContextHolder(TlsSpec tlsSpec, SslContext sslContext) {
         CertificateMetricsKey meterKey = null;
         final ImmutableList.Builder<X509Certificate> certsBuilder = ImmutableList.builder();
         final TlsKeyPair keyPair = tlsSpec.tlsKeyPair();
@@ -146,7 +126,7 @@ public final class SslContextFactory {
     public void release(SslContext sslContext) {
         lock.lock();
         try {
-            final AbstractTlsSpec cacheKey = reverseCache.get(sslContext);
+            final TlsSpec cacheKey = reverseCache.get(sslContext);
             final SslContextHolder contextHolder = cache.get(cacheKey);
             assert contextHolder != null : "sslContext not found in the cache: " + sslContext;
 
@@ -165,8 +145,11 @@ public final class SslContextFactory {
         }
     }
 
-    private MeterIdPrefix meterIdPrefix(AbstractTlsSpec tlsSpec) {
-        MeterIdPrefix meterIdPrefix = this.meterIdPrefix;
+    private MeterIdPrefix meterIdPrefix(TlsSpec tlsSpec) {
+        MeterIdPrefix meterIdPrefix = tlsSpec.meterIdPrefix();
+        if (meterIdPrefix == null) {
+            meterIdPrefix = this.meterIdPrefix;
+        }
         if (meterIdPrefix == null) {
             if (tlsSpec.isServer()) {
                 meterIdPrefix = SERVER_METER_ID_PREFIX;
@@ -174,7 +157,7 @@ public final class SslContextFactory {
                 meterIdPrefix = CLIENT_METER_ID_PREFIX;
             }
         }
-        if (tlsSpec.isServer()) {
+        if (tlsSpec instanceof ServerTlsSpec) {
             meterIdPrefix = meterIdPrefix.withTags("hostname.pattern",
                                                    ((ServerTlsSpec) tlsSpec).hostnamePattern());
         }
@@ -223,7 +206,7 @@ public final class SslContextFactory {
 
     /**
      * Identifies the certificate metrics registered for a set of certificates under a
-     * {@link MeterIdPrefix}. Two {@link AbstractTlsSpec}s that yield an equal key register an
+     * {@link MeterIdPrefix}. Two {@link TlsSpec}s that yield an equal key register an
      * identical set of gauges, so they must share a single {@link CertificateMetricsHolder}.
      */
     private static final class CertificateMetricsKey {

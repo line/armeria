@@ -21,22 +21,16 @@ import java.util.List;
 
 import com.linecorp.armeria.common.SessionProtocol;
 import com.linecorp.armeria.common.TlsKeyPair;
-import com.linecorp.armeria.common.TlsPeerVerifierFactory;
 import com.linecorp.armeria.common.TlsProvider;
-import com.linecorp.armeria.common.annotation.Nullable;
-import com.linecorp.armeria.common.util.TlsEngineType;
 
 final class TlsProviderAdapter implements ClientTlsProvider {
 
     private final TlsProvider tlsProvider;
-    private final @Nullable ClientTlsConfig tlsConfig;
-    private final TlsEngineType tlsEngineType;
+    private final ClientTlsConfig tlsConfig;
 
-    TlsProviderAdapter(TlsProvider tlsProvider, @Nullable ClientTlsConfig tlsConfig,
-                       TlsEngineType tlsEngineType) {
+    TlsProviderAdapter(TlsProvider tlsProvider, ClientTlsConfig tlsConfig) {
         this.tlsProvider = tlsProvider;
         this.tlsConfig = tlsConfig;
-        this.tlsEngineType = tlsEngineType;
     }
 
     @Override
@@ -65,26 +59,15 @@ final class TlsProviderAdapter implements ClientTlsProvider {
             certs = tlsProvider.trustedCertificates("*");
         }
 
-        final ClientTlsSpecBuilder builder =
-                ClientTlsSpec.builder()
-                             .engineType(tlsEngineType)
-                             .alpnProtocols(sessionProtocol);
-        if (tlsConfig != null) {
-            builder.tlsCustomizer(tlsConfig.tlsCustomizer())
-                   .allowUnsafeCiphers(tlsConfig.allowsUnsafeCiphers());
+        final ClientTlsSpecBuilder builder = ClientTlsSpec.builder(tlsConfig);
+        if (tlsConfig.alpnProtocols() == null || sessionProtocol.isExplicitHttp1()) {
+            builder.alpnProtocols(sessionProtocol);
         }
         if (keyPair != null) {
             builder.tlsKeyPair(keyPair);
         }
-        if (certs != null) {
+        if (certs != null && !certs.isEmpty()) {
             builder.trustedCertificates(certs);
-        }
-        if (tlsConfig != null) {
-            if (tlsConfig.tlsNoVerifySet()) {
-                builder.verifierFactories(TlsPeerVerifierFactory.noVerify());
-            } else if (!tlsConfig.insecureHosts().isEmpty()) {
-                builder.verifierFactories(TlsPeerVerifierFactory.insecureHosts(tlsConfig.insecureHosts()));
-            }
         }
         return builder.build();
     }

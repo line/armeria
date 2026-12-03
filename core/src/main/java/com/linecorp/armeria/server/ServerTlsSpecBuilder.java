@@ -19,14 +19,20 @@ package com.linecorp.armeria.server;
 import static com.google.common.base.Preconditions.checkArgument;
 import static java.util.Objects.requireNonNull;
 
+import java.security.cert.X509Certificate;
 import java.util.function.Consumer;
 
 import javax.net.ssl.KeyManagerFactory;
+import javax.net.ssl.TrustManagerFactory;
 
-import com.linecorp.armeria.common.AbstractTlsSpecBuilder;
+import com.linecorp.armeria.common.TlsKeyPair;
+import com.linecorp.armeria.common.TlsPeerVerifierFactory;
+import com.linecorp.armeria.common.TlsSpecBuilder;
+import com.linecorp.armeria.common.TlsVersion;
 import com.linecorp.armeria.common.annotation.Nullable;
 import com.linecorp.armeria.common.annotation.UnstableApi;
-import com.linecorp.armeria.internal.common.util.SslContextUtil;
+import com.linecorp.armeria.common.metric.MeterIdPrefix;
+import com.linecorp.armeria.common.util.TlsEngineType;
 
 import io.netty.handler.ssl.ClientAuth;
 import io.netty.handler.ssl.SslContextBuilder;
@@ -35,19 +41,139 @@ import io.netty.handler.ssl.SslContextBuilder;
  * A builder for {@link ServerTlsSpec}.
  */
 @UnstableApi
-public final class ServerTlsSpecBuilder extends AbstractTlsSpecBuilder<ServerTlsSpecBuilder, ServerTlsSpec> {
+public final class ServerTlsSpecBuilder extends ServerTlsConfigBuilder
+        implements TlsSpecBuilder<ServerTlsSpecBuilder, ServerTlsSpec> {
 
-    private ClientAuth clientAuth = ClientAuth.NONE;
-    private String hostnamePattern = "UNKNOWN";
-    private Consumer<? super SslContextBuilder> tlsCustomizer = SslContextUtil.DEFAULT_NOOP_CUSTOMIZER;
+    @Nullable
+    private TlsKeyPair tlsKeyPair;
     @Nullable
     private KeyManagerFactory keyManagerFactory;
+    private boolean generatedKeyPair;
+    private String hostnamePattern = "UNKNOWN";
 
     /**
-     * Sets the client authentication requirement.
+     * Creates a new {@link ServerTlsSpecBuilder}.
      */
+    public ServerTlsSpecBuilder() {}
+
+    ServerTlsSpecBuilder(ServerTlsConfig config) {
+        super(config);
+    }
+
+    ServerTlsSpecBuilder(ServerTlsSpec spec) {
+        super(spec);
+        tlsKeyPair = spec.tlsKeyPair();
+        keyManagerFactory = spec.keyManagerFactory();
+        generatedKeyPair = spec.hasGeneratedKeyPair();
+        hostnamePattern = spec.hostnamePattern();
+    }
+
+    @Override
     public ServerTlsSpecBuilder clientAuth(ClientAuth clientAuth) {
-        this.clientAuth = requireNonNull(clientAuth, "clientAuth");
+        super.clientAuth(clientAuth);
+        return this;
+    }
+
+    @Override
+    public ServerTlsSpecBuilder tlsVersion(TlsVersion... tlsVersions) {
+        super.tlsVersion(tlsVersions);
+        return this;
+    }
+
+    @Override
+    public ServerTlsSpecBuilder tlsVersion(Iterable<TlsVersion> tlsVersions) {
+        super.tlsVersion(tlsVersions);
+        return this;
+    }
+
+    @Override
+    public ServerTlsSpecBuilder ciphers(String... ciphers) {
+        super.ciphers(ciphers);
+        return this;
+    }
+
+    @Override
+    public ServerTlsSpecBuilder ciphers(Iterable<String> ciphers) {
+        super.ciphers(ciphers);
+        return this;
+    }
+
+    @Override
+    public ServerTlsSpecBuilder trustManagerFactory(TrustManagerFactory trustManagerFactory) {
+        super.trustManagerFactory(trustManagerFactory);
+        return this;
+    }
+
+    @Override
+    public ServerTlsSpecBuilder trustedCertificates(X509Certificate... trustedCertificates) {
+        super.trustedCertificates(trustedCertificates);
+        return this;
+    }
+
+    @Override
+    public ServerTlsSpecBuilder trustedCertificates(Iterable<X509Certificate> trustedCertificates) {
+        super.trustedCertificates(trustedCertificates);
+        return this;
+    }
+
+    @Override
+    public ServerTlsSpecBuilder verifierFactories(TlsPeerVerifierFactory... verifierFactories) {
+        super.verifierFactories(verifierFactories);
+        return this;
+    }
+
+    @Override
+    public ServerTlsSpecBuilder verifierFactories(Iterable<TlsPeerVerifierFactory> verifierFactories) {
+        super.verifierFactories(verifierFactories);
+        return this;
+    }
+
+    @Override
+    public ServerTlsSpecBuilder engineType(TlsEngineType engineType) {
+        super.engineType(engineType);
+        return this;
+    }
+
+    @Deprecated
+    @Override
+    public ServerTlsSpecBuilder allowUnsafeCiphers(boolean allowUnsafeCiphers) {
+        super.allowUnsafeCiphers(allowUnsafeCiphers);
+        return this;
+    }
+
+    @Deprecated
+    @Override
+    public ServerTlsSpecBuilder allowsUnsafeCiphers(boolean allowsUnsafeCiphers) {
+        super.allowsUnsafeCiphers(allowsUnsafeCiphers);
+        return this;
+    }
+
+    @Override
+    public ServerTlsSpecBuilder meterIdPrefix(MeterIdPrefix meterIdPrefix) {
+        super.meterIdPrefix(meterIdPrefix);
+        return this;
+    }
+
+    @Override
+    public ServerTlsSpecBuilder tlsEngineType(TlsEngineType tlsEngineType) {
+        super.tlsEngineType(tlsEngineType);
+        return this;
+    }
+
+    @Override
+    public ServerTlsSpecBuilder tlsKeyPair(TlsKeyPair tlsKeyPair) {
+        return tlsKeyPair(tlsKeyPair, false);
+    }
+
+    ServerTlsSpecBuilder tlsKeyPair(TlsKeyPair tlsKeyPair, boolean generatedKeyPair) {
+        this.tlsKeyPair = requireNonNull(tlsKeyPair, "tlsKeyPair");
+        this.generatedKeyPair = generatedKeyPair;
+        return this;
+    }
+
+    @Override
+    public ServerTlsSpecBuilder keyManagerFactory(KeyManagerFactory keyManagerFactory) {
+        this.keyManagerFactory = requireNonNull(keyManagerFactory, "keyManagerFactory");
         return this;
     }
 
@@ -56,23 +182,20 @@ public final class ServerTlsSpecBuilder extends AbstractTlsSpecBuilder<ServerTls
         return this;
     }
 
-    ServerTlsSpecBuilder tlsCustomizer(Consumer<? super SslContextBuilder> tlsCustomizer) {
-        this.tlsCustomizer = requireNonNull(tlsCustomizer, "tlsCustomizer");
-        return this;
-    }
-
-    ServerTlsSpecBuilder keyManagerFactory(KeyManagerFactory keyManagerFactory) {
-        this.keyManagerFactory = requireNonNull(keyManagerFactory, "keyManagerFactory");
+    @Override
+    public ServerTlsSpecBuilder tlsCustomizer(Consumer<? super SslContextBuilder> tlsCustomizer) {
+        super.tlsCustomizer(tlsCustomizer);
         return this;
     }
 
     @Override
     public ServerTlsSpec build() {
-        checkArgument(tlsKeyPair() != null ^ keyManagerFactory != null,
+        checkArgument(tlsKeyPair != null ^ keyManagerFactory != null,
                       "Exactly one of 'tlsKeyPair' or 'keyManagerFactory' must be set, but not both");
-        return new ServerTlsSpec(SslContextUtil.supportedTlsVersions(engineType().sslProvider()),
-                                 SslContextUtil.DEFAULT_ALPN_PROTOCOLS, ciphers(), tlsKeyPair(),
-                                 trustedCertificates(), verifierFactories(), engineType(), tlsCustomizer,
-                                 clientAuth, allowUnsafeCiphers(), keyManagerFactory, hostnamePattern);
+        return new ServerTlsSpec(allowsUnsafeCiphers(), meterIdPrefix(), tlsCustomizer(),
+                                 tlsVersions(), alpnProtocols(), ciphers(),
+                                 trustedCertificates(), verifierFactories(), engineType(),
+                                 trustManagerFactory(), clientAuth(), tlsKeyPair, keyManagerFactory,
+                                 generatedKeyPair, hostnamePattern);
     }
 }

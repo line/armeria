@@ -38,11 +38,13 @@ import com.linecorp.armeria.common.Http1HeaderNaming;
 import com.linecorp.armeria.common.SessionProtocol;
 import com.linecorp.armeria.common.TlsKeyPair;
 import com.linecorp.armeria.common.TlsProvider;
+import com.linecorp.armeria.common.annotation.Nullable;
 import com.linecorp.armeria.common.annotation.UnstableApi;
 import com.linecorp.armeria.common.outlier.OutlierDetection;
 import com.linecorp.armeria.common.util.AbstractOptions;
 import com.linecorp.armeria.common.util.TlsEngineType;
 import com.linecorp.armeria.internal.common.util.ChannelUtil;
+import com.linecorp.armeria.internal.common.util.SslContextUtil;
 
 import io.micrometer.core.instrument.MeterRegistry;
 import io.netty.channel.ChannelOption;
@@ -83,9 +85,11 @@ public final class ClientFactoryOptions
     /**
      * The {@link Consumer} which can arbitrarily configure the {@link SslContextBuilder} that will be
      * applied to the SSL session.
+     * @deprecated Use {@link ClientFactoryBuilder#tls(ClientTlsSpec)} to configure HTTP client TLS settings.
      */
+    @Deprecated
     public static final ClientFactoryOption<Consumer<? super SslContextBuilder>> TLS_CUSTOMIZER =
-            ClientFactoryOption.define("TLS_CUSTOMIZER", b -> { /* no-op */ });
+            ClientFactoryOption.define("TLS_CUSTOMIZER", SslContextUtil.DEFAULT_NOOP_CUSTOMIZER);
 
     /**
      * Whether to allow the bad cipher suites listed in
@@ -482,7 +486,9 @@ public final class ClientFactoryOptions
     /**
      * Returns the {@link Consumer} which can arbitrarily configure the {@link SslContextBuilder} that will be
      * applied to the SSL session.
+     * @deprecated Use {@link ClientFactoryBuilder#tls(ClientTlsSpec)} to configure HTTP client TLS settings.
      */
+    @Deprecated
     public Consumer<? super SslContextBuilder> tlsCustomizer() {
         return get(TLS_CUSTOMIZER);
     }
@@ -715,11 +721,12 @@ public final class ClientFactoryOptions
     }
 
     /**
-     * Returns the {@link TlsEngineType} that will be used for processing TLS connections.
+     * Returns the configured TLS engine type, or {@code null} if unspecified.
      */
     @UnstableApi
-    public TlsEngineType tlsEngineType() {
-        return get(TLS_ENGINE_TYPE);
+    public @Nullable TlsEngineType tlsEngineType() {
+        final ClientFactoryOptionValue<?> option = asMap().get(TLS_ENGINE_TYPE);
+        return option != null ? (TlsEngineType) option.value() : null;
     }
 
     /**

@@ -25,8 +25,14 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.assertj.core.api.Assertions.entry;
 import static org.assertj.core.api.Assumptions.assumeThat;
 import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.when;
 
 import java.util.Map;
+import java.util.function.Consumer;
+
+import javax.net.ssl.KeyManagerFactory;
+import javax.net.ssl.SSLEngine;
+import javax.net.ssl.TrustManagerFactory;
 
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.condition.DisabledIfSystemProperty;
@@ -36,13 +42,206 @@ import org.junit.jupiter.params.provider.CsvSource;
 
 import com.linecorp.armeria.common.Flags;
 import com.linecorp.armeria.common.SessionProtocol;
+import com.linecorp.armeria.common.TlsKeyPair;
+import com.linecorp.armeria.common.TlsPeerVerifierFactory;
+import com.linecorp.armeria.common.TlsProvider;
+import com.linecorp.armeria.common.util.TlsEngineType;
 import com.linecorp.armeria.common.util.TransportType;
 import com.linecorp.armeria.internal.common.util.MinifiedBouncyCastleProvider;
 
+import io.netty.buffer.ByteBufAllocator;
 import io.netty.channel.ChannelOption;
+import io.netty.handler.ssl.JdkSslContext;
+import io.netty.handler.ssl.OpenSsl;
+import io.netty.handler.ssl.OpenSslContext;
+import io.netty.handler.ssl.SslContext;
+import io.netty.handler.ssl.SslContextBuilder;
 import io.netty.resolver.DefaultAddressResolverGroup;
+import io.netty.util.ReferenceCountUtil;
 
 class ClientFactoryBuilderTest {
+
+    @Test
+    void tlsSpecAndLegacyTlsAreMutuallyExclusive() throws Exception {
+        final ClientTlsSpec spec = ClientTlsSpec.of();
+        final TlsKeyPair keyPair = TlsKeyPair.ofSelfSigned("client.example");
+        final KeyManagerFactory keyManagerFactory =
+                KeyManagerFactory.getInstance(KeyManagerFactory.getDefaultAlgorithm());
+        assertThatThrownBy(() -> ClientFactory.builder().tls(spec).tls(keyPair))
+                .isInstanceOf(IllegalStateException.class);
+        assertThatThrownBy(() -> ClientFactory.builder().tls(keyPair).tls(spec))
+                .isInstanceOf(IllegalStateException.class);
+        assertThatThrownBy(() -> ClientFactory.builder().tls(spec).tls(keyManagerFactory))
+                .isInstanceOf(IllegalStateException.class);
+        assertThatThrownBy(() -> ClientFactory.builder().tls(keyManagerFactory).tls(spec))
+                .isInstanceOf(IllegalStateException.class);
+    }
+
+    @Test
+    void tlsSpecAndFactoryInsecureHostsAreMutuallyExclusive() {
+        final ClientTlsSpec spec = ClientTlsSpec.of();
+        assertThatThrownBy(() -> ClientFactory.builder().tls(spec).tlsNoVerifyHosts("localhost"))
+                .isInstanceOf(IllegalStateException.class).hasMessageContaining("tlsNoVerifyHosts");
+        assertThatThrownBy(() -> ClientFactory.builder().tlsNoVerifyHosts("localhost").tls(spec))
+                .isInstanceOf(IllegalStateException.class).hasMessageContaining("tlsNoVerifyHosts");
+    }
+
+    @Test
+    void tlsSpecAndCustomizerAreMutuallyExclusive() {
+        final ClientTlsSpec spec = ClientTlsSpec.of();
+        assertThatThrownBy(() -> ClientFactory.builder().tls(spec).tlsCustomizer(b -> {}))
+                .isInstanceOf(IllegalStateException.class).hasMessageContaining("tlsCustomizer");
+        assertThatThrownBy(() -> ClientFactory.builder().tlsCustomizer(b -> {}).tls(spec))
+                .isInstanceOf(IllegalStateException.class).hasMessageContaining("tlsCustomizer");
+        assertThatThrownBy(() -> ClientFactory.builder().tls(spec)
+                                              .option(ClientFactoryOptions.TLS_CUSTOMIZER, b -> {}))
+                .isInstanceOf(IllegalStateException.class).hasMessageContaining("tlsCustomizer");
+        assertThatThrownBy(() -> ClientFactory.builder().option(ClientFactoryOptions.TLS_CUSTOMIZER, b -> {})
+                                              .tls(spec))
+                .isInstanceOf(IllegalStateException.class).hasMessageContaining("tlsCustomizer");
+    }
+
+    @Test
+    void tlsSpecPreservesItsPeerVerification() {
+        final TlsPeerVerifierFactory verifier = delegate -> delegate;
+        final ClientTlsSpec spec = ClientTlsSpec.builder().verifierFactories(verifier).build();
+        try (ClientFactory factory = ClientFactory.builder().tlsNoVerify().tls(spec).build()) {
+            final ClientRequestContext ctx = mock(ClientRequestContext.class);
+            when(ctx.sessionProtocol()).thenReturn(SessionProtocol.HTTPS);
+            assertThat(factory.options().clientTlsProvider().clientTlsSpec(ctx))
+                    .extracting(ClientTlsSpec::verifierFactories).isEqualTo(spec.verifierFactories());
+        }
+    }
+
+    @Test
+    void tlsSpecSettingsTakePrecedenceOverItsCustomizer() {
+        final ClientTlsSpec spec = ClientTlsSpec.builder()
+                                                .engineType(TlsEngineType.JDK)
+                                                .tlsCustomizer(b -> b.endpointIdentificationAlgorithm("LDAPS"))
+                                                .build();
+        assertThat(endpointIdentificationAlgorithm(spec)).isEqualTo("LDAPS");
+        assertThat(endpointIdentificationAlgorithm(
+                spec.toBuilder().endpointIdentificationAlgorithm("HTTPS").build())).isEqualTo("HTTPS");
+    }
+
+    @ParameterizedTest
+    @CsvSource({ "false, false", "false, true", "true, false", "true, true" })
+    void customizerUsesExplicitEngineWhenPresent(boolean withProvider, boolean explicitEngine) {
+        final TlsEngineType defaultEngine = Flags.tlsEngineType();
+        final TlsEngineType customizerEngine = defaultEngine == TlsEngineType.JDK ? TlsEngineType.OPENSSL
+                                                                                : TlsEngineType.JDK;
+        if (!explicitEngine && customizerEngine == TlsEngineType.OPENSSL) {
+            assumeThat(OpenSsl.isAvailable()).isTrue();
+        }
+        final ClientRequestContext ctx = mock(ClientRequestContext.class);
+        when(ctx.sessionProtocol()).thenReturn(SessionProtocol.HTTPS);
+
+        final Consumer<SslContextBuilder> customizer = b -> b.sslProvider(customizerEngine.sslProvider());
+        final ClientFactoryBuilder builder = ClientFactory.builder();
+        if (withProvider) {
+            final ClientTlsConfig config = ClientTlsConfig.builder().tlsCustomizer(customizer).build();
+            builder.tlsProvider(hostname -> null, config);
+        } else {
+            builder.tlsCustomizer(customizer);
+        }
+        if (explicitEngine) {
+            builder.tlsEngineType(defaultEngine);
+        }
+
+        try (ClientFactory factory = builder.build()) {
+            final ClientTlsSpec spec = factory.options().clientTlsProvider().clientTlsSpec(ctx);
+            assertThat(spec.engineType()).isEqualTo(explicitEngine ? defaultEngine : null);
+            final TlsEngineType expectedEngine = explicitEngine ? defaultEngine : customizerEngine;
+            final SslContext context = spec.toSslContext();
+            try {
+                assertThat(context).isInstanceOf(expectedEngine == TlsEngineType.JDK ? JdkSslContext.class
+                                                                                    : OpenSslContext.class);
+            } finally {
+                ReferenceCountUtil.release(context);
+            }
+        }
+    }
+
+    @ParameterizedTest
+    @CsvSource({ "false, JDK", "true, OPENSSL" })
+    void providerUsesConfiguredEngine(boolean withConfig, TlsEngineType expectedEngine) {
+        final ClientFactoryBuilder builder = ClientFactory.builder().tlsEngineType(TlsEngineType.JDK);
+        final TlsProvider tlsProvider = hostname -> null;
+        if (withConfig) {
+            final ClientTlsConfig config = ClientTlsConfig.builder().engineType(expectedEngine).build();
+            builder.tlsProvider(tlsProvider, config);
+        } else {
+            builder.tlsProvider(tlsProvider);
+        }
+
+        final ClientRequestContext ctx = mock(ClientRequestContext.class);
+        when(ctx.sessionProtocol()).thenReturn(SessionProtocol.HTTPS);
+        try (ClientFactory factory = builder.build()) {
+            assertThat(factory.options().clientTlsProvider().clientTlsSpec(ctx).engineType())
+                    .isEqualTo(expectedEngine);
+        }
+    }
+
+    @Test
+    void providerCertificatesOverrideSharedTrustConfig() throws Exception {
+        final TlsKeyPair keyPair = TlsKeyPair.ofSelfSigned("peer.example");
+        final TlsProvider provider = TlsProvider.builder()
+                                                .keyPair(keyPair)
+                                                .trustedCertificates("peer.example", keyPair.certificateChain())
+                                                .build();
+        final TrustManagerFactory trustManagerFactory =
+                TrustManagerFactory.getInstance(TrustManagerFactory.getDefaultAlgorithm());
+        final ClientTlsConfig config = ClientTlsConfig.builder()
+                                                      .trustManagerFactory(trustManagerFactory)
+                                                      .build();
+        final ClientRequestContext ctx = mock(ClientRequestContext.class);
+        when(ctx.sessionProtocol()).thenReturn(SessionProtocol.HTTPS);
+
+        try (ClientFactory factory = ClientFactory.builder().tlsProvider(provider, config).build()) {
+            final ClientTlsProvider tlsProvider = factory.options().clientTlsProvider();
+            when(ctx.sniHostname()).thenReturn("peer.example");
+            final ClientTlsSpec providerSpec = tlsProvider.clientTlsSpec(ctx);
+            assertThat(providerSpec.trustedCertificates())
+                    .containsExactlyElementsOf(keyPair.certificateChain());
+            assertThat(providerSpec.trustManagerFactory()).isNull();
+
+            when(ctx.sniHostname()).thenReturn("other.example");
+            final ClientTlsSpec fallbackSpec = tlsProvider.clientTlsSpec(ctx);
+            assertThat(fallbackSpec.trustManagerFactory()).isSameAs(trustManagerFactory);
+        }
+    }
+
+    @Test
+    void explicitTlsSpecOverridesReusedLegacyCustomizer() {
+        final ClientRequestContext ctx = mock(ClientRequestContext.class);
+        when(ctx.sessionProtocol()).thenReturn(SessionProtocol.HTTPS);
+        try (ClientFactory legacyFactory = ClientFactory.builder()
+                                                        .tlsEngineType(TlsEngineType.JDK)
+                                                        .tlsCustomizer(b -> b.endpointIdentificationAlgorithm(
+                                                                "LDAPS"))
+                                                        .build()) {
+            final ClientTlsSpec legacySpec = legacyFactory.options().clientTlsProvider().clientTlsSpec(ctx);
+            assertThat(endpointIdentificationAlgorithm(legacySpec)).isEqualTo("LDAPS");
+
+            final ClientTlsSpec spec = legacySpec.toBuilder().endpointIdentificationAlgorithm("HTTPS").build();
+            try (ClientFactory factory = ClientFactory.builder().tls(spec).build()) {
+                final ClientTlsSpec effectiveSpec = factory.options().clientTlsProvider().clientTlsSpec(ctx);
+                assertThat(endpointIdentificationAlgorithm(effectiveSpec)).isEqualTo("HTTPS");
+            }
+        }
+    }
+
+    private static String endpointIdentificationAlgorithm(ClientTlsSpec spec) {
+        final SslContext context = spec.toSslContext();
+        SSLEngine engine = null;
+        try {
+            engine = context.newEngine(ByteBufAllocator.DEFAULT, "localhost", 443);
+            return engine.getSSLParameters().getEndpointIdentificationAlgorithm();
+        } finally {
+            ReferenceCountUtil.release(engine);
+            ReferenceCountUtil.release(context);
+        }
+    }
 
     @Test
     void addressResolverGroupFactoryAndDomainNameResolverCustomizerAreMutuallyExclusive() {

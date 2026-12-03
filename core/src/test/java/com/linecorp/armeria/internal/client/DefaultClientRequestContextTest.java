@@ -504,7 +504,7 @@ class DefaultClientRequestContextTest {
         final ClientTlsSpec specWithoutAlpn = ClientTlsSpec.builder()
                                                            .verifierFactories(TlsPeerVerifierFactory.noVerify())
                                                            .build();
-        assertThat(specWithoutAlpn.alpnProtocols()).isEmpty();
+        assertThat(specWithoutAlpn.alpnProtocols()).isNull();
 
         final ClientRequestContext ctx = newContext(SessionProtocol.H2C);
         ctx.setClientTlsSpec(specWithoutAlpn);

@@ -33,15 +33,15 @@ final class BootstrapSslContexts {
 
     BootstrapSslContexts(ClientTlsSpec baseClientTlsSpec, ClientFactoryOptions options) {
         http1OnlyTlsSpec = baseClientTlsSpec.toBuilder()
-                                            .engineType(options.tlsEngineType())
                                             .alpnProtocols(SessionProtocol.H1)
-                                            .tlsCustomizer(options.tlsCustomizer())
                                             .build();
-        defaultTlsSpec = baseClientTlsSpec.toBuilder()
-                                          .engineType(options.tlsEngineType())
-                                          .alpnProtocols(SessionProtocol.H2)
-                                          .tlsCustomizer(options.tlsCustomizer())
-                                          .build();
+        if (baseClientTlsSpec.alpnProtocols() == null) {
+            defaultTlsSpec = baseClientTlsSpec.toBuilder()
+                                              .alpnProtocols(SessionProtocol.H2)
+                                              .build();
+        } else {
+            defaultTlsSpec = baseClientTlsSpec;
+        }
 
         @Nullable
         MeterIdPrefix meterIdPrefix = null;
@@ -49,8 +49,16 @@ final class BootstrapSslContexts {
             meterIdPrefix = options.tlsConfig().meterIdPrefix();
         }
         sslContextFactory = new SslContextFactory(meterIdPrefix, options.meterRegistry());
-        http1OnlySslCtx = sslContextFactory.getOrCreate(http1OnlyTlsSpec);
-        sslCtx = sslContextFactory.getOrCreate(defaultTlsSpec);
+
+        final SslContext http1OnlySslCtx = sslContextFactory.getOrCreate(http1OnlyTlsSpec);
+        // The constructor owns the HTTP/1 context until both acquisitions succeed.
+        try {
+            sslCtx = sslContextFactory.getOrCreate(defaultTlsSpec);
+        } catch (Throwable cause) {
+            sslContextFactory.release(http1OnlySslCtx);
+            throw cause;
+        }
+        this.http1OnlySslCtx = http1OnlySslCtx;
     }
 
     SslContextFactory sslContextFactory() {

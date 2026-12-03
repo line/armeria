@@ -34,6 +34,7 @@ import org.junit.jupiter.api.Test;
 import com.google.common.collect.ImmutableList;
 
 import com.linecorp.armeria.common.HttpResponse;
+import com.linecorp.armeria.common.TlsKeyPair;
 import com.linecorp.armeria.common.metric.CloseableMeterBinder;
 import com.linecorp.armeria.common.metric.MeterIdPrefix;
 import com.linecorp.armeria.common.metric.MoreMeterBinders;
@@ -83,6 +84,27 @@ public class ServerTlsCertificateMetricsTest {
     }
 
     @Test
+    void tlsSpecUsesMetricPrefixFromConfig() {
+        final ServerTlsConfig config = ServerTlsConfig.builder()
+                                                      .meterIdPrefix(new MeterIdPrefix("test.server"))
+                                                      .build();
+        final ServerTlsSpec spec = ServerTlsSpec.builder(config)
+                                                .tlsKeyPair(TlsKeyPair.ofSelfSigned("localhost"))
+                                                .build();
+
+        final MeterRegistry meterRegistry = PrometheusMeterRegistries.newRegistry();
+        try (Server server = Server.builder()
+                                   .service("/", (ctx, req) -> HttpResponse.of(200))
+                                   .meterRegistry(meterRegistry)
+                                   .tls(spec)
+                                   .build()) {
+            assertThatGauge(meterRegistry, "test.server.tls.certificate.validity", "localhost").isOne();
+        } finally {
+            meterRegistry.close();
+        }
+    }
+
+    @Test
     void tlsMetricGivenSelfSignCertificateNotExpired() {
         final MeterRegistry meterRegistry = PrometheusMeterRegistries.newRegistry();
         Server.builder()
@@ -113,7 +135,7 @@ public class ServerTlsCertificateMetricsTest {
               .tls(ssc.certificate(), ssc.privateKey())
               .virtualHost(hostnamePattern)
               .service("/", (ctx, req) -> HttpResponse.of(200))
-              .tlsSelfSigned().and()
+              .tls(ServerTlsSpec.builder().tlsKeyPair(TlsKeyPair.ofSelfSigned(hostnamePattern)).build()).and()
               .build();
 
         final Collection<Gauge> validityGauges = meterRegistry.find(CERT_VALIDITY_GAUGE_NAME).gauges();

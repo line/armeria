@@ -56,7 +56,7 @@ class VerifierBasedTrustManagerTest {
                                                          .build();
 
         final X509ExtendedTrustManager trustManager = SslContextUtil.toTrustManager(
-                clientTlsSpec, new AlwaysTrustServerManager());
+                new AlwaysTrustServerManager(), clientTlsSpec.verifierFactories(), false);
         final X509Certificate[] certs = { cert.certificate() };
 
         // Should not throw - noVerify() accepts any certificate
@@ -73,7 +73,7 @@ class VerifierBasedTrustManagerTest {
                              .build();
         assertThatThrownBy(() -> {
             final X509ExtendedTrustManager trustManager = SslContextUtil.toTrustManager(
-                    clientTlsSpec, new AlwaysTrustServerManager());
+                    new AlwaysTrustServerManager(), clientTlsSpec.verifierFactories(), false);
             final X509Certificate[] certs = { cert.certificate()};
             trustManager.checkServerTrusted(certs, "", sslEngine);
         }).isEqualTo(AlwaysThrowing.certificateException);
@@ -91,7 +91,7 @@ class VerifierBasedTrustManagerTest {
 
         // Should not throw - noVerify() comes after the throwing one and accepts
         final X509ExtendedTrustManager trustManager = SslContextUtil.toTrustManager(
-                clientTlsSpec, new AlwaysTrustServerManager());
+                new AlwaysTrustServerManager(), clientTlsSpec.verifierFactories(), false);
         final X509Certificate[] certs = { cert.certificate() };
         trustManager.checkServerTrusted(certs, "", sslEngine);
     }
@@ -108,7 +108,7 @@ class VerifierBasedTrustManagerTest {
 
         assertThatThrownBy(() -> {
             final X509ExtendedTrustManager trustManager = SslContextUtil.toTrustManager(
-                    clientTlsSpec, new AlwaysTrustServerManager());
+                    new AlwaysTrustServerManager(), clientTlsSpec.verifierFactories(), false);
             final X509Certificate[] certs = { cert.certificate() };
             trustManager.checkServerTrusted(certs, "", sslEngine);
         }).isEqualTo(AlwaysThrowing.certificateException);
@@ -127,7 +127,7 @@ class VerifierBasedTrustManagerTest {
                              .build();
 
         final X509ExtendedTrustManager trustManager = SslContextUtil.toTrustManager(
-                clientTlsSpec, new AlwaysTrustServerManager());
+                new AlwaysTrustServerManager(), clientTlsSpec.verifierFactories(), false);
         final X509Certificate[] certs = { cert.certificate() };
 
         trustManager.checkServerTrusted(certs, "", sslEngine);

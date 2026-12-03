@@ -54,13 +54,9 @@ final class TlsProviderAdapter implements ServerTlsProvider, AutoCloseable {
             return UnmodifiableFuture.completedFuture(null);
         }
         final List<X509Certificate> trustedCertificates = delegate.trustedCertificates(hostname);
-        final ServerTlsSpecBuilder builder = ServerTlsSpec.builder()
-                                                          .tlsKeyPair(keyPair)
-                                                          .engineType(tlsConfig.tlsEngineType())
-                                                          .tlsCustomizer(tlsConfig.tlsCustomizer())
-                                                          .clientAuth(tlsConfig.clientAuth())
-                                                          .allowUnsafeCiphers(tlsConfig.allowsUnsafeCiphers());
-        if (trustedCertificates != null) {
+        final ServerTlsSpecBuilder builder = ServerTlsSpec.builder(tlsConfig)
+                                                          .tlsKeyPair(keyPair);
+        if (trustedCertificates != null && !trustedCertificates.isEmpty()) {
             builder.trustedCertificates(trustedCertificates);
         }
         return UnmodifiableFuture.completedFuture(builder.build());

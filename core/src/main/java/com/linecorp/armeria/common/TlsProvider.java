@@ -135,9 +135,10 @@ public interface TlsProvider extends AutoCloseable {
     /**
      * Returns trusted certificates for verifying the remote endpoint's certificate.
      *
-     * <p>If no matching {@link X509Certificate}s are found for a hostname, {@code "*"} will be specified to get
-     * the default {@link X509Certificate}s.
-     * The system default will be used if this method returns null.
+     * <p>On the client, Armeria looks up {@code "*"} if this method returns {@code null} for a hostname.
+     * On the server, Armeria passes {@code "*"} when the client sends no SNI hostname.
+     * If the provider supplies no trusted certificates, the TLS configuration's trust material is used when
+     * available and the system defaults apply otherwise.
      *
      * <p>Note that this operation is executed in an event loop thread, so it should not be blocked.
      */

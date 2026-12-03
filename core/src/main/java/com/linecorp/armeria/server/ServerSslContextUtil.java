@@ -63,9 +63,9 @@ final class ServerSslContextUtil {
                                  .verifierFactories(TlsPeerVerifierFactory.noVerify())
                                  .engineType(tlsEngineType)
                                  .alpnProtocols(SslContextUtil.DEFAULT_ALPN_PROTOCOLS)
+                                 .allowUnsafeCiphers(true)
                                  .build();
-            final SslContext sslContextClient = SslContextUtil.toSslContext(
-                    clientTlsSpec.toBuilder().allowUnsafeCiphers(true).build());
+            final SslContext sslContextClient = clientTlsSpec.toSslContext();
             clientEngine = sslContextClient.newEngine(ByteBufAllocator.DEFAULT);
             clientEngine.setUseClientMode(true);
             clientEngine.setEnabledProtocols(clientEngine.getSupportedProtocols());

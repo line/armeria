@@ -16,6 +16,7 @@
 
 package com.linecorp.armeria.server;
 
+import static com.google.common.base.MoreObjects.firstNonNull;
 import static com.google.common.base.Preconditions.checkArgument;
 import static com.google.common.base.Preconditions.checkState;
 import static com.google.common.collect.ImmutableList.toImmutableList;
@@ -355,6 +356,21 @@ public final class VirtualHostBuilder implements TlsSetters, ServiceConfigsBuild
     }
 
     /**
+     * Configures static TLS for this virtual host using the specified {@link ServerTlsSpec}.
+     * A {@link ServerTlsProvider} takes priority. Its future can complete with {@code null} to use this spec.
+     * Configure the TLS engine and unsafe cipher policy on the spec.
+     *
+     * @throws IllegalStateException if a TLS customizer is configured
+     */
+    @UnstableApi
+    public VirtualHostBuilder tls(ServerTlsSpec tlsSpec) {
+        requireNonNull(tlsSpec, "tlsSpec");
+        checkPortBased();
+        virtualHostTlsSetter.tlsSpec(tlsSpec);
+        return this;
+    }
+
+    /**
      * Configures SSL or TLS with the specified {@link KeyManagerFactory}.
      *
      * <p>If a {@code tlsProvider} is also set via
@@ -404,6 +420,11 @@ public final class VirtualHostBuilder implements TlsSetters, ServiceConfigsBuild
         return this;
     }
 
+    /**
+     * {@inheritDoc}
+     * @deprecated Configure TLS settings using {@link #tls(ServerTlsSpec)}.
+     */
+    @Deprecated
     @Override
     public VirtualHostBuilder tlsCustomizer(Consumer<? super SslContextBuilder> tlsCustomizer) {
         requireNonNull(tlsCustomizer, "tlsCustomizer");
@@ -1525,16 +1546,17 @@ public final class VirtualHostBuilder implements TlsSetters, ServiceConfigsBuild
         builder.addAll(shutdownSupports);
         builder.addAll(template.shutdownSupports);
 
-        assert template.tlsEngineType != null;
         final TlsEngineType tlsEngineType = this.tlsEngineType != null ?
                                             this.tlsEngineType : template.tlsEngineType;
 
         final ServerTlsSpec serverTlsSpec = buildServerTlsSpec(template, tlsEngineType, hostnamePattern);
-        final SslContext sslContext = sslContext(sslContextFactory, serverTlsSpec);
+        final TlsEngineType specEngineType = serverTlsSpec != null ? serverTlsSpec.engineType() : tlsEngineType;
+        final TlsEngineType effectiveEngineType = firstNonNull(specEngineType, Flags.tlsEngineType());
+        final SslContext sslContext = sslContext(sslContextFactory, serverTlsSpec, effectiveEngineType);
 
         final VirtualHost virtualHost =
                 new VirtualHost(defaultHostname, hostnamePattern, port, serverPort,
-                                sslContext, serverTlsSpec, tlsEngineType,
+                                sslContext, serverTlsSpec, effectiveEngineType,
                                 serviceConfigs, fallbackServiceConfig, rejectedRouteHandler,
                                 accessLoggerMapper, defaultServiceNaming, defaultLogName, requestTimeoutMillis,
                                 maxRequestLength, verboseResponses, accessLogWriter, blockingTaskExecutor,
@@ -1567,7 +1589,8 @@ public final class VirtualHostBuilder implements TlsSetters, ServiceConfigsBuild
     }
 
     @Nullable
-    private SslContext sslContext(SslContextFactory sslContextFactory, @Nullable ServerTlsSpec serverTlsSpec) {
+    private SslContext sslContext(SslContextFactory sslContextFactory, @Nullable ServerTlsSpec serverTlsSpec,
+                                  TlsEngineType engineType) {
         if (portBased || serverTlsSpec == null) {
             return null;
         }
@@ -1576,7 +1599,7 @@ public final class VirtualHostBuilder implements TlsSetters, ServiceConfigsBuild
         boolean releaseSslContextOnFailure = true;
         try {
             sslContext = sslContextFactory.getOrCreate(serverTlsSpec);
-            validateSslContext(sslContext, serverTlsSpec.engineType());
+            validateSslContext(sslContext, engineType);
             checkState(sslContext.isServer(), "sslContextBuilder built a client SSL context.");
 
             releaseSslContextOnFailure = false;
@@ -1591,7 +1614,7 @@ public final class VirtualHostBuilder implements TlsSetters, ServiceConfigsBuild
     }
 
     @Nullable
-    private ServerTlsSpec buildServerTlsSpec(VirtualHostBuilder template, TlsEngineType tlsEngineType,
+    private ServerTlsSpec buildServerTlsSpec(VirtualHostBuilder template, @Nullable TlsEngineType tlsEngineType,
                                              String hostnamePattern) {
         // validating only the current vhost tls configs for backwards compat
         virtualHostTlsSetter.validate();
@@ -1604,7 +1627,8 @@ public final class VirtualHostBuilder implements TlsSetters, ServiceConfigsBuild
         } else {
             return null;
         }
-        if (!tlsSetter.isKeyPairSet() && tlsSetter.shouldTlsSelfSign()) {
+        final boolean generatedKeyPair = !tlsSetter.isKeyPairSet() && tlsSetter.shouldTlsSelfSign();
+        if (generatedKeyPair) {
             final SelfSignedCertificate ssc;
             try {
                 ssc = selfSignedCertificate();
@@ -1619,7 +1643,7 @@ public final class VirtualHostBuilder implements TlsSetters, ServiceConfigsBuild
                 this.tlsAllowUnsafeCiphers != null ?
                 this.tlsAllowUnsafeCiphers : template.tlsAllowUnsafeCiphers;
 
-        return tlsSetter.toServerTlsSpec(tlsEngineType, hostnamePattern, allowUnsafeCiphers);
+        return tlsSetter.toServerTlsSpec(tlsEngineType, hostnamePattern, allowUnsafeCiphers, generatedKeyPair);
     }
 
     private SelfSignedCertificate selfSignedCertificate() throws CertificateException {

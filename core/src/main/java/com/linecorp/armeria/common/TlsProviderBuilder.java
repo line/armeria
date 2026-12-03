@@ -82,8 +82,7 @@ public final class TlsProviderBuilder {
      * Sets the specified {@link X509Certificate}s to the trusted certificates that will be used for verifying
      * the remote endpoint's certificate.
      *
-     * <p>The system default will be used if no specific trusted certificates are set for a hostname and no
-     * default trusted certificates are set.
+     * @see #trustedCertificates(Iterable)
      */
     public TlsProviderBuilder trustedCertificates(String hostname, X509Certificate... trustedCertificates) {
         requireNonNull(trustedCertificates, "trustedCertificates");
@@ -94,8 +93,7 @@ public final class TlsProviderBuilder {
      * Sets the specified {@link X509Certificate}s to the trusted certificates that will be used for verifying
      * the specified {@code hostname}'s certificate.
      *
-     * <p>The system default will be used if no specific trusted certificates are set for a hostname and no
-     * default trusted certificates are set.
+     * @see #trustedCertificates(Iterable)
      */
     public TlsProviderBuilder trustedCertificates(String hostname,
                                                   Iterable<? extends X509Certificate> trustedCertificates) {
@@ -109,8 +107,7 @@ public final class TlsProviderBuilder {
      * Sets the default {@link X509Certificate}s to the trusted certificates that is used for verifying
      * the remote endpoint's certificate if no specific trusted certificates are set for a hostname.
      *
-     * <p>The system default will be used if no specific trusted certificates are set for a hostname and no
-     * default trusted certificates are set.
+     * @see TlsProvider#trustedCertificates(String)
      */
     public TlsProviderBuilder trustedCertificates(X509Certificate... trustedCertificates) {
         requireNonNull(trustedCertificates, "trustedCertificates");
@@ -121,8 +118,7 @@ public final class TlsProviderBuilder {
      * Sets the default {@link X509Certificate}s to the trusted certificates that is used for verifying
      * the remote endpoint's certificate if no specific trusted certificates are set for a hostname.
      *
-     * <p>The system default will be used if no specific trusted certificates are set for a hostname and no
-     * default trusted certificates are set.
+     * @see TlsProvider#trustedCertificates(String)
      */
     public TlsProviderBuilder trustedCertificates(Iterable<? extends X509Certificate> trustedCertificates) {
         return trustedCertificates("*", trustedCertificates);
