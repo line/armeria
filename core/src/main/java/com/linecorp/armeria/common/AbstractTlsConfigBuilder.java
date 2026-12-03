@@ -26,6 +26,7 @@ import java.util.Set;
 import java.util.function.Consumer;
 
 import javax.net.ssl.TrustManagerFactory;
+import javax.net.ssl.X509ExtendedTrustManager;
 
 import com.google.common.collect.ImmutableList;
 import com.google.common.collect.ImmutableSet;
@@ -221,6 +222,9 @@ public abstract class AbstractTlsConfigBuilder<SELF extends AbstractTlsConfigBui
     /**
      * Sets the factory used to verify peers and clears any previously configured
      * {@linkplain #trustedCertificates(Iterable) trusted certificates}.
+     *
+     * <p>If at least one {@linkplain #verifierFactories(Iterable) peer verifier factory} is configured,
+     * this factory must provide an {@link X509ExtendedTrustManager} to create the SSL context.
      */
     public SELF trustManagerFactory(TrustManagerFactory trustManagerFactory) {
         this.trustManagerFactory = requireNonNull(trustManagerFactory, "trustManagerFactory");

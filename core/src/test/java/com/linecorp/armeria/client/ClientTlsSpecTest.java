@@ -87,6 +87,11 @@ class ClientTlsSpecTest {
         assertThat(specConfig.tlsVersions()).containsExactly(TlsVersion.TLS_1_2);
         assertThat(spec.verifierFactories()).containsExactly(TlsPeerVerifierFactory.noVerify());
         assertThat(spec.toBuilder().build()).isEqualTo(spec);
+
+        final ClientTlsSpec policyCopy = ClientTlsSpec.builder(specConfig).build();
+        assertThat(policyCopy.tlsVersions()).isEqualTo(spec.tlsVersions());
+        assertThat(policyCopy.verifierFactories()).isEqualTo(spec.verifierFactories());
+        assertThat(policyCopy.tlsKeyPair()).isNull();
     }
 
     @Test
@@ -204,6 +209,7 @@ class ClientTlsSpecTest {
                                                 .build();
         assertThat(spec.tlsKeyPair()).isEqualTo(keyPair);
         assertThat(spec.keyManagerFactory()).isNull();
+        assertThat(ClientTlsSpec.builder(spec).build()).isEqualTo(spec);
     }
 
     @Test
@@ -216,6 +222,8 @@ class ClientTlsSpecTest {
 
         assertThat(spec.keyManagerFactory()).isEqualTo(keyManagerFactory);
         assertThat(spec.tlsKeyPair()).isNull();
+        assertThat(ClientTlsSpec.builder(spec).build()).isEqualTo(spec);
+        assertThat(ClientTlsSpec.builder((ClientTlsConfig) spec).build().keyManagerFactory()).isNull();
     }
 
     @Test

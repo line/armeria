@@ -21,6 +21,7 @@ import java.util.function.Consumer;
 
 import javax.net.ssl.KeyManagerFactory;
 import javax.net.ssl.TrustManagerFactory;
+import javax.net.ssl.X509ExtendedTrustManager;
 
 import com.linecorp.armeria.common.annotation.UnstableApi;
 import com.linecorp.armeria.common.util.TlsEngineType;
@@ -68,6 +69,9 @@ public interface TlsSpecBuilder<SELF extends TlsSpecBuilder<SELF, T>, T> {
     /**
      * Sets the factory used to verify peers and clears any previously configured
      * {@linkplain #trustedCertificates(Iterable) trusted certificates}.
+     *
+     * <p>If at least one {@linkplain #verifierFactories(Iterable) peer verifier factory} is configured,
+     * this factory must provide an {@link X509ExtendedTrustManager} to create the SSL context.
      */
     SELF trustManagerFactory(TrustManagerFactory trustManagerFactory);
 

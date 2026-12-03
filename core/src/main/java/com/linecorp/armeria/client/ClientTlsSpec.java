@@ -89,6 +89,13 @@ public final class ClientTlsSpec extends ClientTlsConfig implements TlsSpec {
         return new ClientTlsSpecBuilder(requireNonNull(tlsConfig, "tlsConfig"));
     }
 
+    /**
+     * Creates a builder initialized with the properties and local identity of the specified spec.
+     */
+    public static ClientTlsSpecBuilder builder(ClientTlsSpec tlsSpec) {
+        return new ClientTlsSpecBuilder(requireNonNull(tlsSpec, "tlsSpec"));
+    }
+
     @Nullable
     private final TlsKeyPair tlsKeyPair;
     @Nullable
@@ -124,7 +131,7 @@ public final class ClientTlsSpec extends ClientTlsConfig implements TlsSpec {
      * {@link ClientTlsSpec}.
      */
     public ClientTlsSpecBuilder toBuilder() {
-        return new ClientTlsSpecBuilder(this);
+        return builder(this);
     }
 
     @Override
