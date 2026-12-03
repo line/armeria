@@ -136,13 +136,6 @@ public final class ServerTlsSpecBuilder extends ServerTlsConfigBuilder
 
     @Deprecated
     @Override
-    public ServerTlsSpecBuilder allowUnsafeCiphers(boolean allowUnsafeCiphers) {
-        super.allowUnsafeCiphers(allowUnsafeCiphers);
-        return this;
-    }
-
-    @Deprecated
-    @Override
     public ServerTlsSpecBuilder allowsUnsafeCiphers(boolean allowsUnsafeCiphers) {
         super.allowsUnsafeCiphers(allowsUnsafeCiphers);
         return this;

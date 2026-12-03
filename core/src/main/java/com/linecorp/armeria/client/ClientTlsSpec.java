@@ -42,6 +42,26 @@ import io.netty.handler.ssl.SslContextBuilder;
 
 /**
  * Specifies TLS configuration for client connections.
+ *
+ * <p>Use {@link ClientFactoryBuilder#tls(ClientTlsSpec)} to configure a client factory's default TLS settings.
+ * This example restricts the factory to TLS 1.3.
+ * <pre>{@code
+ * ClientTlsSpec tlsSpec = ClientTlsSpec.builder()
+ *                                      .tlsVersion(TlsVersion.TLS_1_3)
+ *                                      .build();
+ * ClientFactory factory = ClientFactory.builder()
+ *                                      .tls(tlsSpec)
+ *                                      .build();
+ * }</pre>
+ *
+ * <p>For mutual TLS with a private server CA, provide the client key pair and the server CA certificate.
+ * <pre>{@code
+ * TlsKeyPair clientKeyPair = TlsKeyPair.of(new File("client.key"), new File("client.crt"));
+ * ClientTlsSpec mtlsSpec = ClientTlsSpec.builder()
+ *                                       .tlsKeyPair(clientKeyPair)
+ *                                       .trustedCertificates(serverCaCertificate)
+ *                                       .build();
+ * }</pre>
  */
 @UnstableApi
 public final class ClientTlsSpec extends ClientTlsConfig implements TlsSpec {
@@ -75,10 +95,10 @@ public final class ClientTlsSpec extends ClientTlsConfig implements TlsSpec {
     private final KeyManagerFactory keyManagerFactory;
 
     ClientTlsSpec(boolean allowsUnsafeCiphers, @Nullable MeterIdPrefix meterIdPrefix,
-                  Consumer<SslContextBuilder> tlsCustomizer,
+                  @Nullable Consumer<SslContextBuilder> tlsCustomizer,
                   @Nullable Set<TlsVersion> tlsVersions, @Nullable Set<String> alpnProtocols,
-                  @Nullable Set<String> ciphers, List<X509Certificate> trustedCertificates,
-                  List<TlsPeerVerifierFactory> verifierFactories, @Nullable TlsEngineType engineType,
+                  @Nullable Set<String> ciphers, @Nullable List<X509Certificate> trustedCertificates,
+                  @Nullable List<TlsPeerVerifierFactory> verifierFactories, @Nullable TlsEngineType engineType,
                   @Nullable TrustManagerFactory trustManagerFactory, boolean tlsNoVerifySet,
                   @Nullable Set<String> insecureHosts, @Nullable String endpointIdentificationAlgorithm,
                   @Nullable TlsKeyPair tlsKeyPair, @Nullable KeyManagerFactory keyManagerFactory) {
@@ -97,27 +117,6 @@ public final class ClientTlsSpec extends ClientTlsConfig implements TlsSpec {
     @Override
     public @Nullable KeyManagerFactory keyManagerFactory() {
         return keyManagerFactory;
-    }
-
-    @Override
-    public boolean equals(@Nullable Object o) {
-        if (this == o) {
-            return true;
-        }
-        if (o == null || getClass() != o.getClass()) {
-            return false;
-        }
-        if (!super.equals(o)) {
-            return false;
-        }
-        final ClientTlsSpec that = (ClientTlsSpec) o;
-        return Objects.equal(tlsKeyPair, that.tlsKeyPair) &&
-               Objects.equal(keyManagerFactory, that.keyManagerFactory);
-    }
-
-    @Override
-    public int hashCode() {
-        return Objects.hashCode(super.hashCode(), tlsKeyPair, keyManagerFactory);
     }
 
     /**
@@ -148,6 +147,27 @@ public final class ClientTlsSpec extends ClientTlsConfig implements TlsSpec {
     }
 
     @Override
+    public boolean equals(@Nullable Object o) {
+        if (this == o) {
+            return true;
+        }
+        if (o == null || getClass() != o.getClass()) {
+            return false;
+        }
+        if (!super.equals(o)) {
+            return false;
+        }
+        final ClientTlsSpec that = (ClientTlsSpec) o;
+        return Objects.equal(tlsKeyPair, that.tlsKeyPair) &&
+               Objects.equal(keyManagerFactory, that.keyManagerFactory);
+    }
+
+    @Override
+    public int hashCode() {
+        return Objects.hashCode(super.hashCode(), tlsKeyPair, keyManagerFactory);
+    }
+
+    @Override
     public String toString() {
         return MoreObjects.toStringHelper(this)
                           .add("tlsVersions", tlsVersions())
@@ -161,7 +181,7 @@ public final class ClientTlsSpec extends ClientTlsConfig implements TlsSpec {
                           .add("keyManagerFactory", keyManagerFactory())
                           .add("trustManagerFactory", trustManagerFactory())
                           .add("endpointIdentificationAlgorithm", endpointIdentificationAlgorithm())
-                          .add("allowUnsafeCiphers", allowUnsafeCiphers())
+                          .add("allowsUnsafeCiphers", allowsUnsafeCiphers())
                           .add("meterIdPrefix", meterIdPrefix())
                           .toString();
     }

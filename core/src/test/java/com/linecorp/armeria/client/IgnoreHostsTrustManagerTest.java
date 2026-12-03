@@ -16,6 +16,7 @@
 
 package com.linecorp.armeria.client;
 
+import static java.util.Objects.requireNonNull;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
@@ -85,7 +86,7 @@ class IgnoreHostsTrustManagerTest {
         final ClientTlsSpec clientTlsSpec =
                 ClientTlsSpec.builder().verifierFactories(TlsPeerVerifierFactory.insecureHosts("localhost"))
                              .build();
-        tm = SslContextUtil.toTrustManager(delegate, clientTlsSpec.verifierFactories(), false);
+        tm = SslContextUtil.toTrustManager(delegate, requireNonNull(clientTlsSpec.verifierFactories()), false);
         tm.checkServerTrusted(certs, "", sslEngine);
         assertThat(delegate.received).isFalse();
 

@@ -23,7 +23,6 @@ import java.security.cert.X509Certificate;
 import java.util.Collection;
 import java.util.List;
 import java.util.Set;
-import java.util.function.Consumer;
 
 import javax.net.ssl.TrustManager;
 import javax.net.ssl.TrustManagerFactory;
@@ -35,6 +34,7 @@ import org.slf4j.LoggerFactory;
 import com.google.common.annotations.VisibleForTesting;
 import com.google.common.collect.ImmutableList;
 import com.google.common.collect.ImmutableSet;
+import com.google.common.collect.Iterables;
 
 import com.linecorp.armeria.common.TlsPeerVerifierFactory;
 import com.linecorp.armeria.common.TlsVersion;
@@ -44,6 +44,7 @@ import io.netty.handler.codec.http2.Http2SecurityUtil;
 import io.netty.handler.ssl.ApplicationProtocolNames;
 import io.netty.handler.ssl.SslContextBuilder;
 import io.netty.handler.ssl.SslProvider;
+import io.netty.handler.ssl.util.InsecureTrustManagerFactory;
 
 /**
  * Utilities for configuring {@link SslContextBuilder}.
@@ -56,7 +57,6 @@ public final class SslContextUtil {
             ImmutableSet.of(ApplicationProtocolNames.HTTP_2, ApplicationProtocolNames.HTTP_1_1);
     public static final Set<String> DEFAULT_HTTP1_ALPN_PROTOCOLS =
             ImmutableSet.of(ApplicationProtocolNames.HTTP_1_1);
-    public static final Consumer<SslContextBuilder> DEFAULT_NOOP_CUSTOMIZER = ignored -> {};
 
     // OpenSSL's default enabled TLSv1.3 ciphers as documented at https://wiki.openssl.org/index.php/TLS1.3
     private static final List<String> TLS_V13_CIPHERS = ImmutableList.of("TLS_AES_256_GCM_SHA384",
@@ -121,6 +121,25 @@ public final class SslContextUtil {
         return "Attempted to configure TLS with a bad cipher suite (" + cipher + "). " +
                "Do not use any cipher suites listed in " +
                "https://datatracker.ietf.org/doc/html/rfc7540#appendix-A";
+    }
+
+    /**
+     * Returns whether a verification opt-out should be applied before the TLS customizer.
+     */
+    public static boolean isNoVerifyTrust(List<TlsPeerVerifierFactory> verifierFactories,
+                                          @Nullable TrustManagerFactory trustManagerFactory,
+                                          boolean trustedCertificatesEmpty) {
+        final TlsPeerVerifierFactory verifier = Iterables.getFirst(verifierFactories, null);
+        if (verifier == TlsPeerVerifierFactory.noVerify()) {
+            return verifierFactories.size() == 1;
+        }
+        if (verifierFactories.isEmpty()) {
+            return trustManagerFactory instanceof InsecureTrustManagerFactory;
+        }
+        if (verifierFactories.size() == 1 && verifier instanceof InsecureHostsPeerVerifierFactory) {
+            return trustManagerFactory == null && trustedCertificatesEmpty;
+        }
+        return false;
     }
 
     public static X509ExtendedTrustManager toTrustManager(X509ExtendedTrustManager delegate,

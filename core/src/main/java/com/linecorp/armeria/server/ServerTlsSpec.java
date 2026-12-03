@@ -122,10 +122,10 @@ public final class ServerTlsSpec extends ServerTlsConfig implements TlsSpec {
     private final String hostnamePattern;
 
     ServerTlsSpec(boolean allowsUnsafeCiphers, @Nullable MeterIdPrefix meterIdPrefix,
-                  Consumer<SslContextBuilder> tlsCustomizer,
+                  @Nullable Consumer<SslContextBuilder> tlsCustomizer,
                   @Nullable Set<TlsVersion> tlsVersions, @Nullable Set<String> alpnProtocols,
-                  @Nullable Set<String> ciphers, List<X509Certificate> trustedCertificates,
-                  List<TlsPeerVerifierFactory> verifierFactories, @Nullable TlsEngineType engineType,
+                  @Nullable Set<String> ciphers, @Nullable List<X509Certificate> trustedCertificates,
+                  @Nullable List<TlsPeerVerifierFactory> verifierFactories, @Nullable TlsEngineType engineType,
                   @Nullable TrustManagerFactory trustManagerFactory, @Nullable ClientAuth clientAuth,
                   @Nullable TlsKeyPair tlsKeyPair, @Nullable KeyManagerFactory keyManagerFactory,
                   boolean generatedKeyPair, String hostnamePattern) {
@@ -225,7 +225,7 @@ public final class ServerTlsSpec extends ServerTlsConfig implements TlsSpec {
                           .add("trustManagerFactory", trustManagerFactory())
                           .add("clientAuth", clientAuth())
                           .add("hostnamePattern", hostnamePattern)
-                          .add("allowUnsafeCiphers", allowUnsafeCiphers())
+                          .add("allowsUnsafeCiphers", allowsUnsafeCiphers())
                           .add("meterIdPrefix", meterIdPrefix())
                           .toString();
     }

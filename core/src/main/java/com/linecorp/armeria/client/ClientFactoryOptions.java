@@ -38,13 +38,11 @@ import com.linecorp.armeria.common.Http1HeaderNaming;
 import com.linecorp.armeria.common.SessionProtocol;
 import com.linecorp.armeria.common.TlsKeyPair;
 import com.linecorp.armeria.common.TlsProvider;
-import com.linecorp.armeria.common.annotation.Nullable;
 import com.linecorp.armeria.common.annotation.UnstableApi;
 import com.linecorp.armeria.common.outlier.OutlierDetection;
 import com.linecorp.armeria.common.util.AbstractOptions;
 import com.linecorp.armeria.common.util.TlsEngineType;
 import com.linecorp.armeria.internal.common.util.ChannelUtil;
-import com.linecorp.armeria.internal.common.util.SslContextUtil;
 
 import io.micrometer.core.instrument.MeterRegistry;
 import io.netty.channel.ChannelOption;
@@ -89,7 +87,7 @@ public final class ClientFactoryOptions
      */
     @Deprecated
     public static final ClientFactoryOption<Consumer<? super SslContextBuilder>> TLS_CUSTOMIZER =
-            ClientFactoryOption.define("TLS_CUSTOMIZER", SslContextUtil.DEFAULT_NOOP_CUSTOMIZER);
+            ClientFactoryOption.define("TLS_CUSTOMIZER", b -> { /* no-op */ });
 
     /**
      * Whether to allow the bad cipher suites listed in
@@ -721,12 +719,11 @@ public final class ClientFactoryOptions
     }
 
     /**
-     * Returns the configured TLS engine type, or {@code null} if unspecified.
+     * Returns the {@link TlsEngineType} that will be used for processing TLS connections.
      */
     @UnstableApi
-    public @Nullable TlsEngineType tlsEngineType() {
-        final ClientFactoryOptionValue<?> option = asMap().get(TLS_ENGINE_TYPE);
-        return option != null ? (TlsEngineType) option.value() : null;
+    public TlsEngineType tlsEngineType() {
+        return get(TLS_ENGINE_TYPE);
     }
 
     /**

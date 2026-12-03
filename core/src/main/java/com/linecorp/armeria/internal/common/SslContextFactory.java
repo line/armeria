@@ -95,8 +95,11 @@ public final class SslContextFactory {
         if (keyPair != null) {
             certsBuilder.addAll(keyPair.certificateChain());
         }
-        final List<X509Certificate> certs =
-                certsBuilder.addAll(tlsSpec.trustedCertificates()).build();
+        final List<X509Certificate> trustedCertificates = tlsSpec.trustedCertificates();
+        if (trustedCertificates != null) {
+            certsBuilder.addAll(trustedCertificates);
+        }
+        final List<X509Certificate> certs = certsBuilder.build();
         if (!certs.isEmpty()) {
             final MeterIdPrefix meterIdPrefix = meterIdPrefix(tlsSpec);
             meterKey = new CertificateMetricsKey(certs, meterIdPrefix);

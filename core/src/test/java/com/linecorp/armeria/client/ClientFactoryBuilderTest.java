@@ -21,6 +21,7 @@ import static io.netty.channel.ChannelOption.CONNECT_TIMEOUT_MILLIS;
 import static io.netty.channel.ChannelOption.SO_LINGER;
 import static io.netty.channel.epoll.EpollChannelOption.TCP_USER_TIMEOUT;
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatCode;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.assertj.core.api.Assertions.entry;
 import static org.assertj.core.api.Assumptions.assumeThat;
@@ -80,10 +81,26 @@ class ClientFactoryBuilderTest {
     @Test
     void tlsSpecAndFactoryInsecureHostsAreMutuallyExclusive() {
         final ClientTlsSpec spec = ClientTlsSpec.of();
-        assertThatThrownBy(() -> ClientFactory.builder().tls(spec).tlsNoVerifyHosts("localhost"))
+        final ClientFactoryBuilder specFirst = ClientFactory.builder().tls(spec).tlsNoVerifyHosts("localhost");
+        final ClientFactoryBuilder hostsFirst = ClientFactory.builder().tlsNoVerifyHosts("localhost").tls(spec);
+        assertThatThrownBy(specFirst::build)
                 .isInstanceOf(IllegalStateException.class).hasMessageContaining("tlsNoVerifyHosts");
-        assertThatThrownBy(() -> ClientFactory.builder().tlsNoVerifyHosts("localhost").tls(spec))
+        assertThatThrownBy(hostsFirst::build)
                 .isInstanceOf(IllegalStateException.class).hasMessageContaining("tlsNoVerifyHosts");
+    }
+
+    @Test
+    void emptyFactoryInsecureHostsAreIgnored() {
+        final ClientTlsSpec spec = ClientTlsSpec.of();
+        final ClientRequestContext ctx = mock(ClientRequestContext.class);
+        when(ctx.sessionProtocol()).thenReturn(SessionProtocol.HTTPS);
+        try (ClientFactory factory1 = ClientFactory.builder().tlsNoVerifyHosts().tls(spec).build();
+             ClientFactory factory2 = ClientFactory.builder().tls(spec).tlsNoVerifyHosts().build()) {
+            assertThat(factory1.options().clientTlsProvider().clientTlsSpec(ctx).verifierFactories()).isNull();
+            assertThat(factory2.options().clientTlsProvider().clientTlsSpec(ctx).verifierFactories()).isNull();
+        }
+        assertThatCode(() -> ClientFactory.builder().tlsNoVerifyHosts().tlsNoVerify())
+                .doesNotThrowAnyException();
     }
 
     @Test

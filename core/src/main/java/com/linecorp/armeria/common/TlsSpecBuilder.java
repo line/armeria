@@ -109,7 +109,7 @@ public interface TlsSpecBuilder<SELF extends TlsSpecBuilder<SELF, T>, T> {
      * @deprecated will be removed
      */
     @Deprecated
-    SELF allowUnsafeCiphers(boolean allowUnsafeCiphers);
+    SELF allowsUnsafeCiphers(boolean allowsUnsafeCiphers);
 
     /**
      * Adds a customizer for the underlying {@link SslContextBuilder}.

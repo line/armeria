@@ -1639,11 +1639,11 @@ public final class VirtualHostBuilder implements TlsSetters, ServiceConfigsBuild
         }
 
         assert template.tlsAllowUnsafeCiphers != null;
-        final boolean allowUnsafeCiphers =
+        final boolean allowsUnsafeCiphers =
                 this.tlsAllowUnsafeCiphers != null ?
                 this.tlsAllowUnsafeCiphers : template.tlsAllowUnsafeCiphers;
 
-        return tlsSetter.toServerTlsSpec(tlsEngineType, hostnamePattern, allowUnsafeCiphers, generatedKeyPair);
+        return tlsSetter.toServerTlsSpec(tlsEngineType, hostnamePattern, allowsUnsafeCiphers, generatedKeyPair);
     }
 
     private SelfSignedCertificate selfSignedCertificate() throws CertificateException {

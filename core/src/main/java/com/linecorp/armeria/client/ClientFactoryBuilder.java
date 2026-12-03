@@ -33,9 +33,12 @@ import java.security.PrivateKey;
 import java.security.cert.X509Certificate;
 import java.time.Duration;
 import java.util.ArrayList;
+import java.util.Arrays;
+import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import java.util.function.Consumer;
 import java.util.function.Function;
 import java.util.function.Predicate;
@@ -48,7 +51,6 @@ import com.google.common.base.MoreObjects;
 import com.google.common.base.MoreObjects.ToStringHelper;
 import com.google.common.collect.ImmutableList;
 import com.google.common.collect.ImmutableMap;
-import com.google.common.collect.ImmutableSet;
 import com.google.common.primitives.Ints;
 
 import com.linecorp.armeria.client.proxy.ProxyConfig;
@@ -125,8 +127,7 @@ public final class ClientFactoryBuilder implements TlsSetters {
     private int maxNumEventLoopsPerHttp1Endpoint;
     private final List<ToIntFunction<Endpoint>> maxNumEventLoopsFunctions = new ArrayList<>();
     private boolean tlsNoVerifySet;
-    @Nullable
-    private ImmutableSet.Builder<String> insecureHosts;
+    private final Set<String> insecureHosts = new HashSet<>();
     @Nullable
     private TlsProvider tlsProvider;
     @Nullable
@@ -299,7 +300,7 @@ public final class ClientFactoryBuilder implements TlsSetters {
      * @see #tlsCustomizer(Consumer)
      */
     public ClientFactoryBuilder tlsNoVerify() {
-        checkState(insecureHosts == null, "tlsNoVerify() and tlsNoVerifyHosts() are mutually exclusive.");
+        checkState(insecureHosts.isEmpty(), "tlsNoVerify() and tlsNoVerifyHosts() are mutually exclusive.");
         ensureNoTlsProvider();
         if (explicitTlsSpec) {
             clientTlsSpec = clientTlsSpec.toBuilder()
@@ -325,14 +326,7 @@ public final class ClientFactoryBuilder implements TlsSetters {
     public ClientFactoryBuilder tlsNoVerifyHosts(String... insecureHosts) {
         checkState(!tlsNoVerifySet, "tlsNoVerify() and tlsNoVerifyHosts() are mutually exclusive.");
         ensureNoTlsProvider();
-        if (insecureHosts.length == 0) {
-            return this;
-        }
-        checkState(!explicitTlsSpec, "Configure tlsNoVerifyHosts() on ClientTlsSpec");
-        if (this.insecureHosts == null) {
-            this.insecureHosts = ImmutableSet.builder();
-        }
-        this.insecureHosts.add(insecureHosts);
+        this.insecureHosts.addAll(Arrays.asList(insecureHosts));
         return this;
     }
 
@@ -472,7 +466,6 @@ public final class ClientFactoryBuilder implements TlsSetters {
     public ClientFactoryBuilder tls(ClientTlsSpec tlsSpec) {
         requireNonNull(tlsSpec, "tlsSpec");
         ensureNoTlsProvider();
-        checkState(insecureHosts == null, "Configure tlsNoVerifyHosts() on ClientTlsSpec");
         checkState(!staticTlsSettingsSet && !options.containsKey(ClientFactoryOptions.TLS_CUSTOMIZER),
                    "Cannot combine tls(ClientTlsSpec) with another tls() call or tlsCustomizer()");
         staticTlsSettingsSet = true;
@@ -1222,10 +1215,10 @@ public final class ClientFactoryBuilder implements TlsSetters {
             delegate = clientTlsProvider;
         } else if (tlsProvider != null) {
             ClientTlsConfig providerTlsConfig = firstNonNull(tlsConfig, ClientTlsConfig.NOOP);
-            final TlsEngineType tlsEngineType = baseOptions.tlsEngineType();
-            if (providerTlsConfig.engineType() == null && tlsEngineType != null) {
+            if (providerTlsConfig.engineType() == null &&
+                baseOptions.asMap().containsKey(ClientFactoryOptions.TLS_ENGINE_TYPE)) {
                 providerTlsConfig = ClientTlsSpec.builder(providerTlsConfig)
-                                                 .engineType(tlsEngineType)
+                                                 .engineType(baseOptions.tlsEngineType())
                                                  .build();
             }
             delegate = new TlsProviderAdapter(tlsProvider, providerTlsConfig);
@@ -1240,25 +1233,28 @@ public final class ClientFactoryBuilder implements TlsSetters {
 
     private BootstrapSslContexts buildBootstrapSslContexts(ClientFactoryOptions options) {
         if (explicitTlsSpec) {
+            checkState(insecureHosts.isEmpty(), "Configure tlsNoVerifyHosts() on ClientTlsSpec");
             return new BootstrapSslContexts(clientTlsSpec, options);
         }
 
-        final ClientTlsSpecBuilder builder = clientTlsSpec.toBuilder()
-                                                          .tlsCustomizer(options.tlsCustomizer());
-        final TlsEngineType tlsEngineType = options.tlsEngineType();
-        if (tlsEngineType != null) {
-            builder.engineType(tlsEngineType);
+        final ClientTlsSpecBuilder builder = clientTlsSpec.toBuilder();
+        final Map<?, ?> optionMap = options.asMap();
+        if (optionMap.containsKey(ClientFactoryOptions.TLS_CUSTOMIZER)) {
+            builder.tlsCustomizer(options.tlsCustomizer());
+        }
+        if (optionMap.containsKey(ClientFactoryOptions.TLS_ENGINE_TYPE)) {
+            builder.engineType(options.tlsEngineType());
         }
         if (tlsNoVerifySet) {
             builder.verifierFactories(TlsPeerVerifierFactory.noVerify());
-        } else if (insecureHosts != null) {
-            builder.verifierFactories(TlsPeerVerifierFactory.insecureHosts(insecureHosts.build()));
+        } else if (!insecureHosts.isEmpty()) {
+            builder.verifierFactories(TlsPeerVerifierFactory.insecureHosts(insecureHosts));
         }
-        boolean allowUnsafeCiphers = options.tlsAllowUnsafeCiphers();
+        boolean allowsUnsafeCiphers = options.tlsAllowUnsafeCiphers();
         if (options.tlsConfig() != ClientTlsConfig.NOOP) {
-            allowUnsafeCiphers = options.tlsConfig().allowsUnsafeCiphers();
+            allowsUnsafeCiphers = options.tlsConfig().allowsUnsafeCiphers();
         }
-        builder.allowUnsafeCiphers(allowUnsafeCiphers);
+        builder.allowsUnsafeCiphers(allowsUnsafeCiphers);
         return new BootstrapSslContexts(builder.build(), options);
     }
 

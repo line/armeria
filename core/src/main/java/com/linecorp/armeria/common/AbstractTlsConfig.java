@@ -45,6 +45,7 @@ public abstract class AbstractTlsConfig {
     private final boolean allowsUnsafeCiphers;
     @Nullable
     private final MeterIdPrefix meterIdPrefix;
+    @Nullable
     private final Consumer<SslContextBuilder> tlsCustomizer;
     @Nullable
     private final Set<TlsVersion> tlsVersions;
@@ -52,7 +53,9 @@ public abstract class AbstractTlsConfig {
     private final Set<String> alpnProtocols;
     @Nullable
     private final Set<String> ciphers;
+    @Nullable
     private final List<X509Certificate> trustedCertificates;
+    @Nullable
     private final List<TlsPeerVerifierFactory> verifierFactories;
     @Nullable
     private final TlsEngineType engineType;
@@ -63,10 +66,11 @@ public abstract class AbstractTlsConfig {
      * Creates a new instance with the specified TLS policy. The collections must be immutable.
      */
     protected AbstractTlsConfig(boolean allowsUnsafeCiphers, @Nullable MeterIdPrefix meterIdPrefix,
-                                Consumer<SslContextBuilder> tlsCustomizer,
+                                @Nullable Consumer<SslContextBuilder> tlsCustomizer,
                                 @Nullable Set<TlsVersion> tlsVersions, @Nullable Set<String> alpnProtocols,
-                                @Nullable Set<String> ciphers, List<X509Certificate> trustedCertificates,
-                                List<TlsPeerVerifierFactory> verifierFactories,
+                                @Nullable Set<String> ciphers,
+                                @Nullable List<X509Certificate> trustedCertificates,
+                                @Nullable List<TlsPeerVerifierFactory> verifierFactories,
                                 @Nullable TlsEngineType engineType,
                                 @Nullable TrustManagerFactory trustManagerFactory) {
         this.allowsUnsafeCiphers = allowsUnsafeCiphers;
@@ -98,11 +102,11 @@ public abstract class AbstractTlsConfig {
     }
 
     /**
-     * Returns the {@link Consumer} which can arbitrarily configure the {@link SslContextBuilder}.
+     * Returns the configured TLS customizer, or {@code null} if unspecified.
      * @deprecated Use the TLS spec API to configure HTTP TLS settings.
      */
     @Deprecated
-    public final Consumer<SslContextBuilder> tlsCustomizer() {
+    public final @Nullable Consumer<SslContextBuilder> tlsCustomizer() {
         return tlsCustomizer;
     }
 
@@ -128,16 +132,16 @@ public abstract class AbstractTlsConfig {
     }
 
     /**
-     * Returns the trusted certificates for peer verification.
+     * Returns the configured trusted certificates, or {@code null} if unspecified.
      */
-    public final List<X509Certificate> trustedCertificates() {
+    public final @Nullable List<X509Certificate> trustedCertificates() {
         return trustedCertificates;
     }
 
     /**
-     * Returns the TLS peer verifier factories.
+     * Returns the configured TLS peer verifier factories, or {@code null} if unspecified.
      */
-    public final List<TlsPeerVerifierFactory> verifierFactories() {
+    public final @Nullable List<TlsPeerVerifierFactory> verifierFactories() {
         return verifierFactories;
     }
 
@@ -153,15 +157,6 @@ public abstract class AbstractTlsConfig {
      */
     public final @Nullable TrustManagerFactory trustManagerFactory() {
         return trustManagerFactory;
-    }
-
-    /**
-     * Returns whether unsafe ciphers are allowed for this TLS configuration.
-     * @deprecated will be removed
-     */
-    @Deprecated
-    public final boolean allowUnsafeCiphers() {
-        return allowsUnsafeCiphers();
     }
 
     /**
@@ -188,11 +183,11 @@ public abstract class AbstractTlsConfig {
                Objects.equals(tlsVersions, that.tlsVersions) &&
                Objects.equals(alpnProtocols, that.alpnProtocols) &&
                Objects.equals(ciphers, that.ciphers) &&
-               trustedCertificates.equals(that.trustedCertificates) &&
-               verifierFactories.equals(that.verifierFactories) &&
+               Objects.equals(trustedCertificates, that.trustedCertificates) &&
+               Objects.equals(verifierFactories, that.verifierFactories) &&
                Objects.equals(trustManagerFactory, that.trustManagerFactory) &&
                Objects.equals(meterIdPrefix, that.meterIdPrefix) &&
-               tlsCustomizer.equals(that.tlsCustomizer);
+               Objects.equals(tlsCustomizer, that.tlsCustomizer);
     }
 
     @Override

@@ -31,6 +31,8 @@ import java.util.function.Consumer;
 import javax.net.ssl.KeyManagerFactory;
 import javax.net.ssl.TrustManagerFactory;
 
+import com.google.common.collect.ImmutableList;
+
 import com.linecorp.armeria.common.annotation.Nullable;
 import com.linecorp.armeria.common.annotation.UnstableApi;
 import com.linecorp.armeria.common.metric.MeterIdPrefix;
@@ -48,7 +50,6 @@ import io.netty.handler.ssl.SslContext;
 import io.netty.handler.ssl.SslContextBuilder;
 import io.netty.handler.ssl.SslProvider;
 import io.netty.handler.ssl.SupportedCipherSuiteFilter;
-import io.netty.handler.ssl.util.InsecureTrustManagerFactory;
 import io.netty.util.ReferenceCountUtil;
 
 /**
@@ -71,114 +72,6 @@ public interface TlsSpec {
      * Validates the configured cipher suites for HTTP/2 when the specification enables TLS 1.2 only.
      */
     void validate();
-
-    /**
-     * Creates a new {@link SslContext} using this specification and the defaults for unspecified settings.
-     * Explicit TLS spec settings override values set by the customizer.
-     * The customizer can replace built-in trust settings that disable certificate verification.
-     * The caller must release the context with {@link ReferenceCountUtil#release(Object)} when it is no
-     * longer needed.
-     */
-    default SslContext toSslContext() {
-        final TlsEngineType engineType = engineType();
-        final SslProvider provider;
-        if (engineType != null) {
-            provider = engineType.sslProvider();
-        } else {
-            provider = Flags.tlsEngineType().sslProvider();
-        }
-
-        final Set<TlsVersion> tlsVersions = tlsVersions();
-        final List<String> defaultTlsVersions = SslContextUtil.supportedTlsVersions(provider)
-                                                              .stream()
-                                                              .map(TlsVersion::protocolName)
-                                                              .collect(toImmutableList());
-        final Set<String> alpnProtocols = firstNonNull(alpnProtocols(), DEFAULT_ALPN_PROTOCOLS);
-        final boolean server = isServer();
-        final TlsKeyPair tlsKeyPair = tlsKeyPair();
-        final KeyManagerFactory keyManagerFactory = keyManagerFactory();
-        final Consumer<? super SslContextBuilder> tlsCustomizer = tlsCustomizer();
-        final List<TlsPeerVerifierFactory> verifierFactories = verifierFactories();
-        final TrustManagerFactory trustManagerFactory = trustManagerFactory();
-        final List<X509Certificate> trustedCertificates = trustedCertificates();
-        final boolean allowUnsafeCiphers = allowUnsafeCiphers();
-
-        final TlsPeerVerifierFactory verifier = verifierFactories.size() == 1 ? verifierFactories.get(0) : null;
-        final boolean hasTrustMaterial = trustManagerFactory != null || !trustedCertificates.isEmpty();
-        final boolean noVerifyTrust = verifier instanceof NoVerifyPeerVerifierFactory ||
-                                      (!hasTrustMaterial &&
-                                       verifier instanceof InsecureHostsPeerVerifierFactory) ||
-                                      verifierFactories.isEmpty() &&
-                                      trustManagerFactory instanceof InsecureTrustManagerFactory;
-
-        return MinifiedBouncyCastleProvider.call(() -> {
-            SslContext sslContext = null;
-            try {
-                final SslContextBuilder builder;
-                if (server) {
-                    if (tlsKeyPair != null) {
-                        builder = SslContextBuilder.forServer(tlsKeyPair.privateKey(),
-                                                              tlsKeyPair.certificateChain());
-                    } else {
-                        builder = SslContextBuilder.forServer(
-                                requireNonNull(keyManagerFactory, "keyManagerFactory"));
-                    }
-                } else {
-                    builder = SslContextBuilder.forClient();
-                }
-
-                // Apply the default TLS settings.
-                builder.sslProvider(provider)
-                       .ciphers(DEFAULT_CIPHERS, SupportedCipherSuiteFilter.INSTANCE)
-                       .protocols(defaultTlsVersions);
-                if (!server) {
-                    builder.endpointIdentificationAlgorithm("HTTPS");
-                }
-
-                // A customizer can replace a built-in verification opt-out with its own trust manager.
-                if (!noVerifyTrust) {
-                    tlsCustomizer.accept(builder);
-                }
-
-                if (!verifierFactories.isEmpty()) {
-                    builder.trustManager(SslContextUtil.toTrustManager(
-                            trustManagerFactory, trustedCertificates, verifierFactories, server));
-                } else if (trustManagerFactory != null) {
-                    builder.trustManager(trustManagerFactory);
-                } else if (!trustedCertificates.isEmpty()) {
-                    builder.trustManager(trustedCertificates);
-                }
-
-                if (noVerifyTrust) {
-                    tlsCustomizer.accept(builder);
-                }
-
-                // Apply the explicit TLS settings.
-                configureSslContext(builder);
-
-                builder.applicationProtocolConfig(new ApplicationProtocolConfig(
-                        Protocol.ALPN,
-                        // These failure behaviors are supported by both OpenSSL and JDK providers.
-                        SelectorFailureBehavior.NO_ADVERTISE, SelectedListenerFailureBehavior.ACCEPT,
-                        alpnProtocols));
-                sslContext = builder.build();
-
-                // Validate the cipher suites enabled by Netty.
-                final List<String> enabledCiphers = sslContext.cipherSuites();
-                checkState(!enabledCiphers.isEmpty(),
-                           "SSLContext has no cipher suites enabled. " +
-                           "You must specify at least one cipher suite.");
-                if (alpnProtocols.contains(ApplicationProtocolNames.HTTP_2)) {
-                    SslContextUtil.validateRequiredHttp2Cipher(enabledCiphers, allowUnsafeCiphers, tlsVersions);
-                    SslContextUtil.validateProhibitedHttp2Ciphers(enabledCiphers, allowUnsafeCiphers);
-                }
-                return sslContext;
-            } catch (Throwable cause) {
-                ReferenceCountUtil.release(sslContext);
-                return Exceptions.throwUnsafely(cause);
-            }
-        });
-    }
 
     /**
      * Applies the specified TLS engine, versions and cipher suites to the
@@ -213,14 +106,14 @@ public interface TlsSpec {
     @Nullable TlsKeyPair tlsKeyPair();
 
     /**
-     * Returns the trusted certificates for peer verification.
+     * Returns the configured trusted certificates, or {@code null} if unspecified.
      */
-    List<X509Certificate> trustedCertificates();
+    @Nullable List<X509Certificate> trustedCertificates();
 
     /**
-     * Returns the TLS peer verifier factories.
+     * Returns the configured TLS peer verifier factories, or {@code null} if unspecified.
      */
-    List<TlsPeerVerifierFactory> verifierFactories();
+    @Nullable List<TlsPeerVerifierFactory> verifierFactories();
 
     /**
      * Returns the configured TLS engine type, or {@code null} if unspecified.
@@ -228,12 +121,12 @@ public interface TlsSpec {
     @Nullable TlsEngineType engineType();
 
     /**
-     * Returns the TLS customizer function used to create this tls specification.
+     * Returns the configured TLS customizer, or {@code null} if unspecified.
      * This method is introduced for backwards compatibility and will be removed.
      * @deprecated will be removed
      */
     @Deprecated
-    Consumer<? super SslContextBuilder> tlsCustomizer();
+    @Nullable Consumer<? super SslContextBuilder> tlsCustomizer();
 
     /**
      * Returns the key manager factory, or {@code null} if not configured.
@@ -247,10 +140,8 @@ public interface TlsSpec {
 
     /**
      * Returns whether unsafe ciphers are allowed for this TLS configuration.
-     * @deprecated will be removed
      */
-    @Deprecated
-    boolean allowUnsafeCiphers();
+    boolean allowsUnsafeCiphers();
 
     /**
      * Returns {@code true} if this is a server-side TLS specification, {@code false} otherwise.
@@ -261,4 +152,110 @@ public interface TlsSpec {
      * Returns the configured prefix for TLS metrics, or {@code null} if unspecified.
      */
     @Nullable MeterIdPrefix meterIdPrefix();
+
+    /**
+     * Creates a new {@link SslContext} using this specification and the defaults for unspecified settings.
+     * Explicit TLS spec settings override values set by the customizer.
+     * The customizer can replace built-in trust settings that disable certificate verification.
+     * The caller must release the context with {@link ReferenceCountUtil#release(Object)} when it is no
+     * longer needed.
+     */
+    default SslContext toSslContext() {
+        final TlsEngineType engineType = engineType();
+        final SslProvider provider;
+        if (engineType != null) {
+            provider = engineType.sslProvider();
+        } else {
+            provider = Flags.tlsEngineType().sslProvider();
+        }
+
+        final Set<TlsVersion> tlsVersions = tlsVersions();
+        final List<String> defaultTlsVersions = SslContextUtil.supportedTlsVersions(provider)
+                                                              .stream()
+                                                              .map(TlsVersion::protocolName)
+                                                              .collect(toImmutableList());
+        final Set<String> alpnProtocols = firstNonNull(alpnProtocols(), DEFAULT_ALPN_PROTOCOLS);
+        final boolean server = isServer();
+        final TlsKeyPair tlsKeyPair = tlsKeyPair();
+        final KeyManagerFactory keyManagerFactory = keyManagerFactory();
+        final Consumer<? super SslContextBuilder> tlsCustomizer = tlsCustomizer();
+        final List<TlsPeerVerifierFactory> verifierFactories =
+                firstNonNull(verifierFactories(), ImmutableList.of());
+        final TrustManagerFactory trustManagerFactory = trustManagerFactory();
+        final List<X509Certificate> trustedCertificates =
+                firstNonNull(trustedCertificates(), ImmutableList.of());
+        final boolean allowsUnsafeCiphers = allowsUnsafeCiphers();
+
+        final boolean noVerifyTrust = SslContextUtil.isNoVerifyTrust(
+                verifierFactories, trustManagerFactory, trustedCertificates.isEmpty());
+
+        return MinifiedBouncyCastleProvider.call(() -> {
+            SslContext sslContext = null;
+            try {
+                final SslContextBuilder builder;
+                if (server) {
+                    if (tlsKeyPair != null) {
+                        builder = SslContextBuilder.forServer(tlsKeyPair.privateKey(),
+                                                              tlsKeyPair.certificateChain());
+                    } else {
+                        builder = SslContextBuilder.forServer(
+                                requireNonNull(keyManagerFactory, "keyManagerFactory"));
+                    }
+                } else {
+                    builder = SslContextBuilder.forClient();
+                }
+
+                // Apply the default TLS settings.
+                builder.sslProvider(provider)
+                       .ciphers(DEFAULT_CIPHERS, SupportedCipherSuiteFilter.INSTANCE)
+                       .protocols(defaultTlsVersions);
+                if (!server) {
+                    builder.endpointIdentificationAlgorithm("HTTPS");
+                }
+
+                // A customizer can replace a built-in verification opt-out with its own trust manager.
+                if (tlsCustomizer != null && !noVerifyTrust) {
+                    tlsCustomizer.accept(builder);
+                }
+
+                if (!verifierFactories.isEmpty()) {
+                    builder.trustManager(SslContextUtil.toTrustManager(
+                            trustManagerFactory, trustedCertificates, verifierFactories, server));
+                } else if (trustManagerFactory != null) {
+                    builder.trustManager(trustManagerFactory);
+                } else if (!trustedCertificates.isEmpty()) {
+                    builder.trustManager(trustedCertificates);
+                }
+
+                if (tlsCustomizer != null && noVerifyTrust) {
+                    tlsCustomizer.accept(builder);
+                }
+
+                // Apply the explicit TLS settings.
+                configureSslContext(builder);
+
+                builder.applicationProtocolConfig(new ApplicationProtocolConfig(
+                        Protocol.ALPN,
+                        // These failure behaviors are supported by both OpenSSL and JDK providers.
+                        SelectorFailureBehavior.NO_ADVERTISE, SelectedListenerFailureBehavior.ACCEPT,
+                        alpnProtocols));
+                sslContext = builder.build();
+
+                // Validate the cipher suites enabled by Netty.
+                final List<String> enabledCiphers = sslContext.cipherSuites();
+                checkState(!enabledCiphers.isEmpty(),
+                           "SSLContext has no cipher suites enabled. " +
+                           "You must specify at least one cipher suite.");
+                if (alpnProtocols.contains(ApplicationProtocolNames.HTTP_2)) {
+                    SslContextUtil.validateRequiredHttp2Cipher(
+                            enabledCiphers, allowsUnsafeCiphers, tlsVersions);
+                    SslContextUtil.validateProhibitedHttp2Ciphers(enabledCiphers, allowsUnsafeCiphers);
+                }
+                return sslContext;
+            } catch (Throwable cause) {
+                ReferenceCountUtil.release(sslContext);
+                return Exceptions.throwUnsafely(cause);
+            }
+        });
+    }
 }

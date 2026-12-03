@@ -16,15 +16,18 @@
 
 package com.linecorp.armeria.client;
 
+import static com.google.common.base.Preconditions.checkArgument;
 import static com.google.common.base.Preconditions.checkState;
 import static java.util.Objects.requireNonNull;
 
+import java.util.Iterator;
 import java.util.List;
 import java.util.Set;
 import java.util.function.Consumer;
 
 import com.google.common.collect.ImmutableList;
 import com.google.common.collect.ImmutableSet;
+import com.google.common.collect.Iterables;
 
 import com.linecorp.armeria.common.AbstractTlsConfigBuilder;
 import com.linecorp.armeria.common.TlsPeerVerifierFactory;
@@ -69,7 +72,7 @@ public class ClientTlsConfigBuilder extends AbstractTlsConfigBuilder<ClientTlsCo
      * @see #tlsCustomizer(Consumer)
      */
     public ClientTlsConfigBuilder tlsNoVerify() {
-        checkState(insecureHosts() == null, "tlsNoVerify() and tlsNoVerifyHosts() are mutually exclusive.");
+        checkState(insecureHosts == null, "tlsNoVerify() and tlsNoVerifyHosts() are mutually exclusive.");
         tlsNoVerifySet = true;
         return this;
     }
@@ -81,6 +84,7 @@ public class ClientTlsConfigBuilder extends AbstractTlsConfigBuilder<ClientTlsCo
      *
      * <p><strong>Note:</strong> You should never use this in production but only for a testing purpose.
      *
+     * @throws IllegalArgumentException if no hosts are specified
      * @see #tlsCustomizer(Consumer)
      */
     public ClientTlsConfigBuilder tlsNoVerifyHosts(String... insecureHosts) {
@@ -95,15 +99,20 @@ public class ClientTlsConfigBuilder extends AbstractTlsConfigBuilder<ClientTlsCo
      *
      * <p><strong>Note:</strong> You should never use this in production but only for a testing purpose.
      *
+     * @throws IllegalArgumentException if no hosts are specified
      * @see #tlsCustomizer(Consumer)
      */
     public ClientTlsConfigBuilder tlsNoVerifyHosts(Iterable<String> insecureHosts) {
         requireNonNull(insecureHosts, "insecureHosts");
         checkState(!tlsNoVerifySet, "tlsNoVerify() and tlsNoVerifyHosts() are mutually exclusive.");
+        final Iterator<String> iterator = insecureHosts.iterator();
+        final Iterable<String> hosts = () -> iterator;
+        checkArgument(!Iterables.isEmpty(hosts), "At least one insecure host must be specified.");
         if (this.insecureHosts == null) {
-            this.insecureHosts = ImmutableSet.builder();
+            this.insecureHosts = ImmutableSet.<String>builder().addAll(iterator);
+        } else {
+            this.insecureHosts.addAll(iterator);
         }
-        this.insecureHosts.addAll(insecureHosts);
         return this;
     }
 
@@ -138,14 +147,10 @@ public class ClientTlsConfigBuilder extends AbstractTlsConfigBuilder<ClientTlsCo
     }
 
     final @Nullable Set<String> insecureHosts() {
-        if (insecureHosts == null) {
-            return null;
-        }
-        final Set<String> hosts = insecureHosts.build();
-        return hosts.isEmpty() ? null : hosts;
+        return insecureHosts != null ? insecureHosts.build() : null;
     }
 
-    final List<TlsPeerVerifierFactory> buildVerifierFactories(@Nullable Set<String> insecureHosts) {
+    final @Nullable List<TlsPeerVerifierFactory> buildVerifierFactories(@Nullable Set<String> insecureHosts) {
         if (tlsNoVerifySet) {
             return ImmutableList.of(TlsPeerVerifierFactory.noVerify());
         }

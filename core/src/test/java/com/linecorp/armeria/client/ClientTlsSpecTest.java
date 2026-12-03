@@ -16,6 +16,7 @@
 
 package com.linecorp.armeria.client;
 
+import static java.util.Objects.requireNonNull;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
@@ -24,6 +25,7 @@ import java.util.ArrayList;
 import java.util.Collections;
 import java.util.List;
 import java.util.Set;
+import java.util.stream.Stream;
 
 import javax.net.ssl.KeyManagerFactory;
 import javax.net.ssl.TrustManagerFactory;
@@ -51,12 +53,22 @@ class ClientTlsSpecTest {
     void insecureHostsAreNullableAndSurviveCopies() {
         assertThat(ClientTlsConfig.builder().build().insecureHosts()).isNull();
         assertThat(ClientTlsSpec.of().toBuilder().build().insecureHosts()).isNull();
-        assertThat(ClientTlsConfig.builder().tlsNoVerifyHosts().tlsNoVerify().build().insecureHosts())
-                .isNull();
 
-        final ClientTlsConfig config = ClientTlsConfig.builder().tlsNoVerifyHosts("example.com").build();
+        final ClientTlsConfig config = ClientTlsConfig.builder()
+                                                      .tlsNoVerifyHosts(Stream.of("example.com")::iterator)
+                                                      .build();
         final ClientTlsSpec spec = ClientTlsSpec.builder(config).build();
         assertThat(spec.toBuilder().build().insecureHosts()).containsExactly("example.com");
+    }
+
+    @Test
+    void tlsNoVerifyHostsRejectsEmptyInput() {
+        assertThatThrownBy(() -> ClientTlsConfig.builder().tlsNoVerifyHosts())
+                .isInstanceOf(IllegalArgumentException.class)
+                .hasMessage("At least one insecure host must be specified.");
+        assertThatThrownBy(() -> ClientTlsSpec.builder().tlsNoVerifyHosts(Collections.emptyList()))
+                .isInstanceOf(IllegalArgumentException.class)
+                .hasMessage("At least one insecure host must be specified.");
     }
 
     @Test
@@ -78,6 +90,12 @@ class ClientTlsSpecTest {
     }
 
     @Test
+    void tlsCustomizerIsNullable() {
+        assertThat(ClientTlsConfig.builder().build().tlsCustomizer()).isNull();
+        assertThat(ClientTlsSpec.of().toBuilder().build().tlsCustomizer()).isNull();
+    }
+
+    @Test
     void tlsCustomizersRunInRegistrationOrder() {
         final List<String> calls = new ArrayList<>();
         final ClientTlsConfig config = ClientTlsConfig.builder()
@@ -88,7 +106,7 @@ class ClientTlsSpecTest {
                                                 .tlsCustomizer(unused -> calls.add("second"))
                                                 .build();
 
-        spec.tlsCustomizer().accept(SslContextBuilder.forClient());
+        requireNonNull(spec.tlsCustomizer()).accept(SslContextBuilder.forClient());
 
         assertThat(calls).containsExactly("config", "first", "second");
     }
@@ -119,13 +137,13 @@ class ClientTlsSpecTest {
                                                           .trustManagerFactory(trustManagerFactory)
                                                           .build();
         assertThat(withFactory.trustManagerFactory()).isSameAs(trustManagerFactory);
-        assertThat(withFactory.trustedCertificates()).isEmpty();
+        assertThat(withFactory.trustedCertificates()).isNull();
 
         final ClientTlsSpec withoutTrustSettings = withFactory.toBuilder()
                                                               .trustedCertificates(Collections.emptyList())
                                                               .build();
         assertThat(withoutTrustSettings.trustManagerFactory()).isNull();
-        assertThat(withoutTrustSettings.trustedCertificates()).isEmpty();
+        assertThat(withoutTrustSettings.trustedCertificates()).isNull();
     }
 
     @Test
@@ -227,6 +245,7 @@ class ClientTlsSpecTest {
     @Test
     void verifierFactoriesProperty() {
         final TlsPeerVerifierFactory factory = TlsPeerVerifierFactory.noVerify();
+        assertThat(ClientTlsSpec.of().verifierFactories()).isNull();
 
         // Test with factory
         ClientTlsSpec spec = ClientTlsSpec.builder()
@@ -240,8 +259,9 @@ class ClientTlsSpecTest {
                             .verifierFactories(factories)
                             .build();
         assertThat(spec.verifierFactories()).containsExactlyElementsOf(factories);
+        assertThat(spec.toBuilder().verifierFactories(Collections.emptyList()).build().verifierFactories())
+                .isNull();
 
-        // Test validation - empty verifier factories not allowed when specified
         assertThatThrownBy(() -> ClientTlsSpec.builder()
                                               .verifierFactories((List<TlsPeerVerifierFactory>) null)
                                               .build())

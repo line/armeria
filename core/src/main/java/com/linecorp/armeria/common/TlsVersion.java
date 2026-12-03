@@ -27,9 +27,13 @@ import io.netty.handler.ssl.SslProtocols;
  */
 @UnstableApi
 public enum TlsVersion {
-    /** TLS 1.2. */
+    /**
+     * TLS 1.2.
+     */
     TLS_1_2(SslProtocols.TLS_v1_2),
-    /** TLS 1.3. */
+    /**
+     * TLS 1.3.
+     */
     TLS_1_3(SslProtocols.TLS_v1_3);
 
     /**

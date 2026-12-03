@@ -14,7 +14,7 @@
  * under the License.
  */
 
-package com.linecorp.armeria.common;
+package com.linecorp.armeria.internal.common.util;
 
 import static java.util.Objects.requireNonNull;
 
@@ -24,15 +24,23 @@ import com.google.common.base.MoreObjects;
 import com.google.common.base.Objects;
 import com.google.common.collect.ImmutableSet;
 
-final class InsecureHostsPeerVerifierFactory implements TlsPeerVerifierFactory {
+import com.linecorp.armeria.common.TlsPeerVerifier;
+import com.linecorp.armeria.common.TlsPeerVerifierFactory;
+
+/**
+ * A TLS peer verifier factory that disables certificate verification for configured hosts.
+ */
+public final class InsecureHostsPeerVerifierFactory implements TlsPeerVerifierFactory {
 
     private final Set<String> hosts;
 
-    InsecureHostsPeerVerifierFactory(String... hosts) {
+    /** Creates a factory for the specified hosts. */
+    public InsecureHostsPeerVerifierFactory(String... hosts) {
         this(ImmutableSet.copyOf(requireNonNull(hosts, "hosts")));
     }
 
-    InsecureHostsPeerVerifierFactory(Set<String> hosts) {
+    /** Creates a factory for the specified hosts. */
+    public InsecureHostsPeerVerifierFactory(Set<String> hosts) {
         requireNonNull(hosts, "hosts");
         this.hosts = ImmutableSet.copyOf(hosts);
     }

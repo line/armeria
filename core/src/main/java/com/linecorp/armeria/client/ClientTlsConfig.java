@@ -60,10 +60,11 @@ public class ClientTlsConfig extends AbstractTlsConfig {
     private final String endpointIdentificationAlgorithm;
 
     ClientTlsConfig(boolean allowsUnsafeCiphers, @Nullable MeterIdPrefix meterIdPrefix,
-                    Consumer<SslContextBuilder> tlsCustomizer,
+                    @Nullable Consumer<SslContextBuilder> tlsCustomizer,
                     @Nullable Set<TlsVersion> tlsVersions, @Nullable Set<String> alpnProtocols,
-                    @Nullable Set<String> ciphers, List<X509Certificate> trustedCertificates,
-                    List<TlsPeerVerifierFactory> verifierFactories, @Nullable TlsEngineType engineType,
+                    @Nullable Set<String> ciphers, @Nullable List<X509Certificate> trustedCertificates,
+                    @Nullable List<TlsPeerVerifierFactory> verifierFactories,
+                    @Nullable TlsEngineType engineType,
                     @Nullable TrustManagerFactory trustManagerFactory, boolean tlsNoVerifySet,
                     @Nullable Set<String> insecureHosts, @Nullable String endpointIdentificationAlgorithm) {
         super(allowsUnsafeCiphers, meterIdPrefix, tlsCustomizer,

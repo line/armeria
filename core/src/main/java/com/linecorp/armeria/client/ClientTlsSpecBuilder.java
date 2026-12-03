@@ -134,13 +134,6 @@ public final class ClientTlsSpecBuilder extends ClientTlsConfigBuilder
 
     @Deprecated
     @Override
-    public ClientTlsSpecBuilder allowUnsafeCiphers(boolean allowUnsafeCiphers) {
-        super.allowUnsafeCiphers(allowUnsafeCiphers);
-        return this;
-    }
-
-    @Deprecated
-    @Override
     public ClientTlsSpecBuilder allowsUnsafeCiphers(boolean allowsUnsafeCiphers) {
         super.allowsUnsafeCiphers(allowsUnsafeCiphers);
         return this;

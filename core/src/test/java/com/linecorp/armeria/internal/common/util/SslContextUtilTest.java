@@ -144,7 +144,10 @@ class SslContextUtilTest {
         assertThatThrownBy(spec::toSslContext)
                 .isInstanceOf(IllegalStateException.class).hasMessageContaining("bad cipher suite");
 
-        final SslContext sslContext = spec.toBuilder().allowUnsafeCiphers(true).build().toSslContext();
+        final SslContext sslContext = spec.toBuilder()
+                                          .allowsUnsafeCiphers(true)
+                                          .build()
+                                          .toSslContext();
         ReferenceCountUtil.release(sslContext);
     }
 

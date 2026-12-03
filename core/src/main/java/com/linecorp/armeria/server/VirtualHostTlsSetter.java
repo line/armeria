@@ -110,7 +110,7 @@ final class VirtualHostTlsSetter {
     }
 
     ServerTlsSpec toServerTlsSpec(@Nullable TlsEngineType tlsEngineType, String hostnamePattern,
-                                  boolean allowUnsafeCiphers, boolean generatedKeyPair) {
+                                  boolean allowsUnsafeCiphers, boolean generatedKeyPair) {
         if (tlsSpec != null) {
             return tlsSpec.toBuilder()
                           .hostnamePattern(hostnamePattern)
@@ -121,7 +121,7 @@ final class VirtualHostTlsSetter {
         }
         assert keyManagerFactory == null || tlsKeyPair == null;
         final ServerTlsSpecBuilder tlsSpecBuilder = ServerTlsSpec.builder()
-                                                                 .allowUnsafeCiphers(allowUnsafeCiphers);
+                                                                 .allowsUnsafeCiphers(allowsUnsafeCiphers);
         if (tlsEngineType != null) {
             tlsSpecBuilder.engineType(tlsEngineType);
         }

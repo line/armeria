@@ -17,7 +17,6 @@
 package com.linecorp.armeria.common;
 
 import static com.google.common.base.Preconditions.checkArgument;
-import static com.linecorp.armeria.internal.common.util.SslContextUtil.DEFAULT_NOOP_CUSTOMIZER;
 import static java.util.Objects.requireNonNull;
 
 import java.security.cert.X509Certificate;
@@ -47,8 +46,8 @@ public abstract class AbstractTlsConfigBuilder<SELF extends AbstractTlsConfigBui
     private boolean allowsUnsafeCiphers;
     @Nullable
     private MeterIdPrefix meterIdPrefix;
-    private Consumer<SslContextBuilder> tlsCustomizer = DEFAULT_NOOP_CUSTOMIZER;
-
+    @Nullable
+    private Consumer<SslContextBuilder> tlsCustomizer;
     @Nullable
     private Set<TlsVersion> tlsVersions;
     @Nullable
@@ -59,8 +58,10 @@ public abstract class AbstractTlsConfigBuilder<SELF extends AbstractTlsConfigBui
     private TlsEngineType engineType;
     @Nullable
     private TrustManagerFactory trustManagerFactory;
-    private List<X509Certificate> trustedCertificates = ImmutableList.of();
-    private List<TlsPeerVerifierFactory> verifierFactories = ImmutableList.of();
+    @Nullable
+    private List<X509Certificate> trustedCertificates;
+    @Nullable
+    private List<TlsPeerVerifierFactory> verifierFactories;
 
     /**
      * Creates a new instance.
@@ -121,7 +122,7 @@ public abstract class AbstractTlsConfigBuilder<SELF extends AbstractTlsConfigBui
     @SuppressWarnings("unchecked")
     public SELF tlsCustomizer(Consumer<? super SslContextBuilder> tlsCustomizer) {
         requireNonNull(tlsCustomizer, "tlsCustomizer");
-        if (this.tlsCustomizer == DEFAULT_NOOP_CUSTOMIZER) {
+        if (this.tlsCustomizer == null) {
             this.tlsCustomizer = (Consumer<SslContextBuilder>) tlsCustomizer;
         } else {
             this.tlsCustomizer = this.tlsCustomizer.andThen(tlsCustomizer);
@@ -130,9 +131,9 @@ public abstract class AbstractTlsConfigBuilder<SELF extends AbstractTlsConfigBui
     }
 
     /**
-     * Returns the {@link Consumer} which can arbitrarily configure the {@link SslContextBuilder}.
+     * Returns the configured customizer, or {@code null} if unspecified.
      */
-    protected final Consumer<SslContextBuilder> tlsCustomizer() {
+    protected final @Nullable Consumer<SslContextBuilder> tlsCustomizer() {
         return tlsCustomizer;
     }
 
@@ -223,7 +224,7 @@ public abstract class AbstractTlsConfigBuilder<SELF extends AbstractTlsConfigBui
      */
     public SELF trustManagerFactory(TrustManagerFactory trustManagerFactory) {
         this.trustManagerFactory = requireNonNull(trustManagerFactory, "trustManagerFactory");
-        trustedCertificates = ImmutableList.of();
+        trustedCertificates = null;
         return self();
     }
 
@@ -247,15 +248,16 @@ public abstract class AbstractTlsConfigBuilder<SELF extends AbstractTlsConfigBui
      */
     public SELF trustedCertificates(Iterable<X509Certificate> trustedCertificates) {
         requireNonNull(trustedCertificates, "trustedCertificates");
-        this.trustedCertificates = ImmutableList.copyOf(trustedCertificates);
+        final List<X509Certificate> certificates = ImmutableList.copyOf(trustedCertificates);
+        this.trustedCertificates = certificates.isEmpty() ? null : certificates;
         trustManagerFactory = null;
         return self();
     }
 
     /**
-     * Returns the configured trusted certificates.
+     * Returns the configured trusted certificates, or {@code null} if unspecified.
      */
-    protected final List<X509Certificate> trustedCertificates() {
+    protected final @Nullable List<X509Certificate> trustedCertificates() {
         return trustedCertificates;
     }
 
@@ -278,14 +280,15 @@ public abstract class AbstractTlsConfigBuilder<SELF extends AbstractTlsConfigBui
      */
     public SELF verifierFactories(Iterable<TlsPeerVerifierFactory> verifierFactories) {
         requireNonNull(verifierFactories, "verifierFactories");
-        this.verifierFactories = ImmutableList.copyOf(verifierFactories);
+        final List<TlsPeerVerifierFactory> factories = ImmutableList.copyOf(verifierFactories);
+        this.verifierFactories = factories.isEmpty() ? null : factories;
         return self();
     }
 
     /**
-     * Returns the configured TLS peer verifier factories.
+     * Returns the configured TLS peer verifier factories, or {@code null} if unspecified.
      */
-    protected final List<TlsPeerVerifierFactory> verifierFactories() {
+    protected final @Nullable List<TlsPeerVerifierFactory> verifierFactories() {
         return verifierFactories;
     }
 
@@ -302,15 +305,6 @@ public abstract class AbstractTlsConfigBuilder<SELF extends AbstractTlsConfigBui
      */
     protected final @Nullable TlsEngineType engineType() {
         return engineType;
-    }
-
-    /**
-     * Sets whether to allow unsafe ciphers.
-     * @deprecated will be removed
-     */
-    @Deprecated
-    public SELF allowUnsafeCiphers(boolean allowUnsafeCiphers) {
-        return allowsUnsafeCiphers(allowUnsafeCiphers);
     }
 
     // TODO(ikhoon): Add the required SslContextBuilder options here.
