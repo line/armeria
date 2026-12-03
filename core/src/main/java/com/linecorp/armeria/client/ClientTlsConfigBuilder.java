@@ -79,8 +79,9 @@ public class ClientTlsConfigBuilder extends AbstractTlsConfigBuilder<ClientTlsCo
 
     /**
      * Disables the verification of server's TLS certificate chain for specific hosts. If you want to disable
-     * all verification, use {@link #tlsNoVerify()} .
-     * A trust manager set by the TLS customizer takes precedence over this setting.
+     * all verification, use {@link #tlsNoVerify()}.
+     * A trust manager set by the TLS customizer takes precedence when both trusted certificates
+     * and the trust manager factory are unspecified.
      *
      * <p><strong>Note:</strong> You should never use this in production but only for a testing purpose.
      *
@@ -94,8 +95,9 @@ public class ClientTlsConfigBuilder extends AbstractTlsConfigBuilder<ClientTlsCo
 
     /**
      * Disables the verification of server's TLS certificate chain for specific hosts. If you want to disable
-     * all verification, use {@link #tlsNoVerify()} .
-     * A trust manager set by the TLS customizer takes precedence over this setting.
+     * all verification, use {@link #tlsNoVerify()}.
+     * A trust manager set by the TLS customizer takes precedence when both trusted certificates
+     * and the trust manager factory are unspecified.
      *
      * <p><strong>Note:</strong> You should never use this in production but only for a testing purpose.
      *

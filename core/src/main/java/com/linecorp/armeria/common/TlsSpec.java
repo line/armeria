@@ -78,6 +78,7 @@ public interface TlsSpec {
      * {@link SslContextBuilder} after the customizer runs.
      */
     default void configureSslContext(SslContextBuilder builder) {
+        requireNonNull(builder, "builder");
         final TlsEngineType engineType = engineType();
         final Set<TlsVersion> tlsVersions = tlsVersions();
         final Set<String> ciphers = ciphers();
@@ -174,11 +175,16 @@ public interface TlsSpec {
                                                               .stream()
                                                               .map(TlsVersion::protocolName)
                                                               .collect(toImmutableList());
+        final Consumer<? super SslContextBuilder> tlsCustomizer = tlsCustomizer();
+        // A customizer can select a different JSSE provider even when the engine is set to JDK.
+        final boolean providerFixed = tlsCustomizer == null || engineType == TlsEngineType.OPENSSL;
+        if (tlsVersions != null && providerFixed) {
+            SslContextUtil.checkVersionsSupported(tlsVersions, defaultTlsVersions, provider.name());
+        }
         final Set<String> alpnProtocols = firstNonNull(alpnProtocols(), DEFAULT_ALPN_PROTOCOLS);
         final boolean server = isServer();
         final TlsKeyPair tlsKeyPair = tlsKeyPair();
         final KeyManagerFactory keyManagerFactory = keyManagerFactory();
-        final Consumer<? super SslContextBuilder> tlsCustomizer = tlsCustomizer();
         final List<TlsPeerVerifierFactory> verifierFactories =
                 firstNonNull(verifierFactories(), ImmutableList.of());
         final TrustManagerFactory trustManagerFactory = trustManagerFactory();
@@ -240,6 +246,9 @@ public interface TlsSpec {
                         SelectorFailureBehavior.NO_ADVERTISE, SelectedListenerFailureBehavior.ACCEPT,
                         alpnProtocols));
                 sslContext = builder.build();
+                if (tlsVersions != null && !providerFixed) {
+                    SslContextUtil.checkVersionsSupported(tlsVersions, sslContext);
+                }
 
                 // Validate the cipher suites enabled by Netty.
                 final List<String> enabledCiphers = sslContext.cipherSuites();

@@ -56,7 +56,7 @@ public interface TlsSpecBuilder<SELF extends TlsSpecBuilder<SELF, T>, T> {
     SELF ciphers(Iterable<String> ciphers);
 
     /**
-     * Sets the TLS key pair to use for client authentication.
+     * Sets the key pair that supplies the local TLS identity.
      */
     SELF tlsKeyPair(TlsKeyPair tlsKeyPair);
 

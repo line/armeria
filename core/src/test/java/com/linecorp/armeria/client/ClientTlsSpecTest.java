@@ -95,6 +95,13 @@ class ClientTlsSpecTest {
     }
 
     @Test
+    void configureSslContextRejectsNullBuilder() {
+        assertThatThrownBy(() -> ClientTlsSpec.of().configureSslContext(null))
+                .isInstanceOf(NullPointerException.class)
+                .hasMessage("builder");
+    }
+
+    @Test
     void tlsCustomizerIsNullable() {
         assertThat(ClientTlsConfig.builder().build().tlsCustomizer()).isNull();
         assertThat(ClientTlsSpec.of().toBuilder().build().tlsCustomizer()).isNull();

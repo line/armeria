@@ -16,14 +16,19 @@
 
 package com.linecorp.armeria.internal.common.util;
 
+import static com.google.common.base.Preconditions.checkArgument;
+import static com.google.common.collect.ImmutableList.toImmutableList;
+
 import java.io.IOException;
 import java.security.GeneralSecurityException;
 import java.security.KeyStore;
 import java.security.cert.X509Certificate;
+import java.util.Arrays;
 import java.util.Collection;
 import java.util.List;
 import java.util.Set;
 
+import javax.net.ssl.SSLContext;
 import javax.net.ssl.TrustManager;
 import javax.net.ssl.TrustManagerFactory;
 import javax.net.ssl.X509ExtendedTrustManager;
@@ -42,6 +47,8 @@ import com.linecorp.armeria.common.annotation.Nullable;
 
 import io.netty.handler.codec.http2.Http2SecurityUtil;
 import io.netty.handler.ssl.ApplicationProtocolNames;
+import io.netty.handler.ssl.JdkSslContext;
+import io.netty.handler.ssl.SslContext;
 import io.netty.handler.ssl.SslContextBuilder;
 import io.netty.handler.ssl.SslProvider;
 import io.netty.handler.ssl.util.InsecureTrustManagerFactory;
@@ -84,6 +91,28 @@ public final class SslContextUtil {
             return TLS_VERSION_23;
         } else {
             return TLS_VERSION_2;
+        }
+    }
+
+    public static void checkVersionsSupported(Set<TlsVersion> tlsVersions, List<String> supportedProtocols,
+                                              String provider) {
+        for (TlsVersion tlsVersion : tlsVersions) {
+            final String protocol = tlsVersion.protocolName();
+            checkArgument(supportedProtocols.contains(protocol),
+                          "Unsupported TLS protocol: %s for %s", protocol, provider);
+        }
+    }
+
+    public static void checkVersionsSupported(Set<TlsVersion> tlsVersions, SslContext sslContext) {
+        if (sslContext instanceof JdkSslContext) {
+            final SSLContext context = ((JdkSslContext) sslContext).context();
+            final String[] supportedProtocols = context.getSupportedSSLParameters().getProtocols();
+            checkVersionsSupported(tlsVersions, Arrays.asList(supportedProtocols),
+                                   context.getProvider().getName());
+        } else {
+            final List<String> supportedProtocols = supportedTlsVersions(SslProvider.OPENSSL)
+                    .stream().map(TlsVersion::protocolName).collect(toImmutableList());
+            checkVersionsSupported(tlsVersions, supportedProtocols, SslProvider.OPENSSL.name());
         }
     }
 
@@ -131,7 +160,7 @@ public final class SslContextUtil {
                                           boolean trustedCertificatesEmpty) {
         final TlsPeerVerifierFactory verifier = Iterables.getFirst(verifierFactories, null);
         if (verifier == TlsPeerVerifierFactory.noVerify()) {
-            return verifierFactories.size() == 1;
+            return verifierFactories.stream().allMatch(factory -> factory == verifier);
         }
         if (verifierFactories.isEmpty()) {
             return trustManagerFactory instanceof InsecureTrustManagerFactory;

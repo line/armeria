@@ -23,13 +23,29 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.assertj.core.api.Assumptions.assumeThat;
 
 import java.net.URI;
+import java.security.KeyManagementException;
+import java.security.KeyStore;
+import java.security.NoSuchAlgorithmException;
+import java.security.Provider;
+import java.security.SecureRandom;
 import java.security.cert.CertificateException;
 import java.util.Set;
+import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.function.Consumer;
 
+import javax.net.ssl.KeyManager;
+import javax.net.ssl.ManagerFactoryParameters;
+import javax.net.ssl.SSLContext;
+import javax.net.ssl.SSLContextSpi;
 import javax.net.ssl.SSLEngine;
 import javax.net.ssl.SSLException;
 import javax.net.ssl.SSLHandshakeException;
+import javax.net.ssl.SSLParameters;
+import javax.net.ssl.SSLServerSocketFactory;
+import javax.net.ssl.SSLSessionContext;
+import javax.net.ssl.SSLSocketFactory;
+import javax.net.ssl.TrustManager;
+import javax.net.ssl.TrustManagerFactory;
 
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.RegisterExtension;
@@ -38,6 +54,7 @@ import org.junit.jupiter.params.provider.CsvSource;
 import org.junit.jupiter.params.provider.EnumSource;
 
 import com.google.common.collect.ImmutableList;
+import com.google.common.collect.ImmutableMap;
 import com.google.common.collect.ImmutableSet;
 
 import com.linecorp.armeria.client.ClientFactory;
@@ -70,6 +87,7 @@ import io.netty.handler.ssl.SslContextBuilder;
 import io.netty.handler.ssl.SslProvider;
 import io.netty.handler.ssl.SupportedCipherSuiteFilter;
 import io.netty.handler.ssl.util.InsecureTrustManagerFactory;
+import io.netty.handler.ssl.util.SimpleTrustManagerFactory;
 import io.netty.util.ReferenceCountUtil;
 
 class SslContextUtilTest {
@@ -97,6 +115,55 @@ class SslContextUtilTest {
         } else {
             assertThat(supportedProtocols).contains(TlsVersion.TLS_1_2);
         }
+    }
+
+    @Test
+    void checkVersionsSupported() {
+        assertThatThrownBy(() -> {
+            SslContextUtil.checkVersionsSupported(ImmutableSet.of(TlsVersion.TLS_1_3),
+                                                  ImmutableList.of("TLSv1.2"), SslProvider.JDK.name());
+        }).isInstanceOf(IllegalArgumentException.class)
+          .hasMessage("Unsupported TLS protocol: TLSv1.3 for JDK");
+    }
+
+    @Test
+    void validatesVersionsAgainstCustomizedProvider() {
+        final Provider provider = new Tls12Provider();
+        final ClientTlsSpec spec = ClientTlsSpec.builder()
+                                                .tlsVersion(TlsVersion.TLS_1_3)
+                                                .tlsCustomizer(b -> b.sslProvider(SslProvider.JDK)
+                                                                     .sslContextProvider(provider))
+                                                .build();
+        assertThatThrownBy(() -> ReferenceCountUtil.release(spec.toSslContext()))
+                .isInstanceOf(IllegalArgumentException.class)
+                .hasMessage("Unsupported TLS protocol: TLSv1.3 for " + provider.getName());
+    }
+
+    @Test
+    void repeatedNoVerifyKeepsCustomizerTrustPrecedence() {
+        final AtomicBoolean trustManagerRequested = new AtomicBoolean();
+        final TrustManagerFactory trustManagerFactory = new SimpleTrustManagerFactory() {
+            @Override
+            protected void engineInit(KeyStore keyStore) {}
+
+            @Override
+            protected void engineInit(ManagerFactoryParameters parameters) {}
+
+            @Override
+            protected TrustManager[] engineGetTrustManagers() {
+                trustManagerRequested.set(true);
+                return new TrustManager[0];
+            }
+        };
+        final TlsPeerVerifierFactory noVerify = TlsPeerVerifierFactory.noVerify();
+        final ClientTlsSpec spec = ClientTlsSpec.builder()
+                                                .engineType(TlsEngineType.JDK)
+                                                .verifierFactories(noVerify, noVerify)
+                                                .tlsCustomizer(b -> b.trustManager(trustManagerFactory))
+                                                .build();
+
+        ReferenceCountUtil.release(spec.toSslContext());
+        assertThat(trustManagerRequested).isTrue();
     }
 
     @Test
@@ -414,5 +481,69 @@ class SslContextUtilTest {
             }
         }
         return null;
+    }
+
+    private static final class Tls12Provider extends Provider {
+        Tls12Provider() {
+            super("TestTLS12", 1.0, "A test provider that advertises TLS 1.2");
+            putService(new Service(this, "SSLContext", "TLS", Tls12ContextSpi.class.getName(),
+                                   ImmutableList.of(), ImmutableMap.of()) {
+                @Override
+                public Object newInstance(Object constructorParameter) throws NoSuchAlgorithmException {
+                    return new Tls12ContextSpi();
+                }
+            });
+        }
+    }
+
+    private static final class Tls12ContextSpi extends SSLContextSpi {
+        private final SSLContext delegate;
+
+        Tls12ContextSpi() throws NoSuchAlgorithmException {
+            delegate = SSLContext.getInstance("TLS");
+        }
+
+        @Override
+        protected void engineInit(KeyManager[] keyManagers, TrustManager[] trustManagers, SecureRandom random)
+                throws KeyManagementException {
+            delegate.init(keyManagers, trustManagers, random);
+        }
+
+        @Override
+        protected SSLSocketFactory engineGetSocketFactory() {
+            return delegate.getSocketFactory();
+        }
+
+        @Override
+        protected SSLServerSocketFactory engineGetServerSocketFactory() {
+            return delegate.getServerSocketFactory();
+        }
+
+        @Override
+        protected SSLEngine engineCreateSSLEngine() {
+            return delegate.createSSLEngine();
+        }
+
+        @Override
+        protected SSLEngine engineCreateSSLEngine(String host, int port) {
+            return delegate.createSSLEngine(host, port);
+        }
+
+        @Override
+        protected SSLSessionContext engineGetServerSessionContext() {
+            return delegate.getServerSessionContext();
+        }
+
+        @Override
+        protected SSLSessionContext engineGetClientSessionContext() {
+            return delegate.getClientSessionContext();
+        }
+
+        @Override
+        protected SSLParameters engineGetSupportedSSLParameters() {
+            final SSLParameters parameters = delegate.getSupportedSSLParameters();
+            parameters.setProtocols(new String[] { "TLSv1.2" });
+            return parameters;
+        }
     }
 }
