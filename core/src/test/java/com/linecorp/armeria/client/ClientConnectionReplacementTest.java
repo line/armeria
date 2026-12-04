@@ -24,6 +24,7 @@ import java.net.SocketAddress;
 import java.time.Duration;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicInteger;
@@ -36,6 +37,7 @@ import org.junit.jupiter.params.provider.EnumSource;
 
 import com.linecorp.armeria.client.websocket.WebSocketClient;
 import com.linecorp.armeria.client.websocket.WebSocketSession;
+import com.linecorp.armeria.common.AggregatedHttpResponse;
 import com.linecorp.armeria.common.HttpResponse;
 import com.linecorp.armeria.common.HttpStatus;
 import com.linecorp.armeria.common.SerializationFormat;
@@ -74,6 +76,18 @@ class ClientConnectionReplacementTest {
                 in.subscribe(NoopSubscriber.get());
                 return WebSocket.streaming();
             }));
+        }
+    };
+
+    @RegisterExtension
+    static final ServerExtension oneStreamServer = new ServerExtension() {
+        @Override
+        protected void configure(ServerBuilder sb) {
+            sb.http(0);
+            sb.idleTimeoutMillis(0);
+            sb.http2MaxStreamsPerConnection(1);
+            sb.service("/short", (ctx, req) -> HttpResponse.delayed(HttpResponse.of(HttpStatus.OK),
+                                                                  Duration.ofMillis(200)));
         }
     };
 
@@ -254,6 +268,59 @@ class ClientConnectionReplacementTest {
     }
 
     @Test
+    void connectionsRetiringTogetherShareOneReplacement() throws Exception {
+        final ConnectionEvents connections = new ConnectionEvents();
+        // Keep the first replacement connecting while the second connection starts its replacement.
+        final ClientFactoryBuilder builder = factoryBuilder(connections).option(
+                ClientFactoryOptions.CHANNEL_PIPELINE_CUSTOMIZER,
+                afterSecondChannel(pipeline -> pipeline.addFirst(new SlowConnectHandler(SLOW_CONNECT_MILLIS)),
+                                   new AtomicInteger()));
+        try (ClientFactory factory = builder.build()) {
+            final WebClient client =
+                    WebClient.builder(oneStreamServer.uri(SessionProtocol.H2C)).factory(factory).build();
+            // The server allows one stream per connection, so two concurrent requests open two connections
+            // that reach their max age together.
+            sendConcurrentRequests(client);
+            sleepUntilJustAfterMaxAge(connections);
+            // Each retiring connection gets a request and starts a replacement.
+            sendConcurrentRequests(client);
+
+            await().untilAsserted(() -> assertThat(connections.closed()).isEqualTo(2));
+            await().untilAsserted(() -> assertThat(connections.opened()).isGreaterThanOrEqualTo(3));
+            Thread.sleep(200);
+            assertThat(connections.opened())
+                    .as("the second connection waits for the replacement that the first one started")
+                    .isEqualTo(3);
+        }
+    }
+
+    @Test
+    void failedSharedReplacementIsNotRetried() throws Exception {
+        final ConnectionEvents connections = new ConnectionEvents();
+        final AtomicInteger numChannels = new AtomicInteger();
+        final ClientFactoryBuilder builder = factoryBuilder(connections).option(
+                ClientFactoryOptions.CHANNEL_PIPELINE_CUSTOMIZER,
+                afterSecondChannel(pipeline -> {
+                    pipeline.addFirst(new SlowConnectHandler(SLOW_CONNECT_MILLIS));
+                    pipeline.addLast(new CloseOnActiveHandler());
+                }, numChannels));
+        try (ClientFactory factory = builder.build()) {
+            final WebClient client =
+                    WebClient.builder(oneStreamServer.uri(SessionProtocol.H2C)).factory(factory).build();
+            sendConcurrentRequests(client);
+            sleepUntilJustAfterMaxAge(connections);
+            // Both retiring connections wait for the same replacement attempt, which fails.
+            sendConcurrentRequests(client);
+
+            await().untilAsserted(() -> assertThat(connections.closed()).isEqualTo(2));
+            Thread.sleep(200);
+            assertThat(numChannels)
+                    .as("the failed replacement is not retried for the connection that shared it")
+                    .hasValue(3);
+        }
+    }
+
+    @Test
     void webSocketConnectionRetiresAtItsMaxAge() throws Exception {
         final ConnectionEvents connections = new ConnectionEvents();
         try (ClientFactory factory = factoryBuilder(connections).build()) {
@@ -305,6 +372,33 @@ class ClientConnectionReplacementTest {
             Thread.sleep(20);
         }
         return requestsThatWaited;
+    }
+
+    /**
+     * Sleeps until just after the connections opened so far reach their max age, and before the idle
+     * timeout, which is capped at the max age, closes them.
+     */
+    private static void sleepUntilJustAfterMaxAge(ConnectionEvents connections) throws InterruptedException {
+        final List<ConnectionEvent> events = connections.events();
+        final long lastOpenedNanos = events.get(events.size() - 1).nanoTime;
+        final long elapsedMillis = TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - lastOpenedNanos);
+        Thread.sleep(MAX_CONNECTION_AGE_MILLIS + 50 - elapsedMillis);
+    }
+
+    private static void sendConcurrentRequests(WebClient client) {
+        final CompletableFuture<AggregatedHttpResponse> res1 = client.get("/short").aggregate();
+        final CompletableFuture<AggregatedHttpResponse> res2 = client.get("/short").aggregate();
+        assertThat(res1.join().status()).isEqualTo(HttpStatus.OK);
+        assertThat(res2.join().status()).isEqualTo(HttpStatus.OK);
+    }
+
+    private static Consumer<ChannelPipeline> afterSecondChannel(Consumer<ChannelPipeline> customizer,
+                                                                AtomicInteger numChannels) {
+        return pipeline -> {
+            if (numChannels.incrementAndGet() > 2) {
+                customizer.accept(pipeline);
+            }
+        };
     }
 
     private static Consumer<ChannelPipeline> onSecondChannel(Consumer<ChannelPipeline> customizer) {
