@@ -1,3 +1,18 @@
 dependencies {
     api libs.junit5.jupiter.api
 }
+
+// Build the Jupiter extensions and their tests from junit6 with the JUnit 5 package names.
+[sourceSets.main, sourceSets.test].each { sourceSet ->
+    def generate = tasks.register(sourceSet.getTaskName('generate', 'Sources'), Sync) {
+        from project(':junit6').file("src/${sourceSet.name}/java")
+        into "${project.ext.genSrcDir}/${sourceSet.name}/java"
+        includeEmptyDirs = false
+        eachFile { path = path.replace('/testing/junit6/', '/testing/junit5/') }
+        filteringCharset = 'UTF-8'
+        filter { line -> line.replace('armeria.testing.junit6.', 'armeria.testing.junit5.') }
+    }
+    sourceSet.java.srcDir(generate)
+}
+
+tasks.generateSources.dependsOn(tasks.generateTestSources)
