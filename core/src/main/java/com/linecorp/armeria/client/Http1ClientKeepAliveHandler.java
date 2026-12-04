@@ -39,6 +39,7 @@ final class Http1ClientKeepAliveHandler extends Http1KeepAliveHandler {
                           .set(HttpHeaderNames.USER_AGENT, UserAgentUtil.USER_AGENT.toString())
                           .build();
 
+    private final Channel channel;
     private final HttpSession httpSession;
     private final Http1ResponseDecoder decoder;
     @Nullable
@@ -46,11 +47,12 @@ final class Http1ClientKeepAliveHandler extends Http1KeepAliveHandler {
 
     Http1ClientKeepAliveHandler(Channel channel, Http1ResponseDecoder decoder,
                                 Timer keepAliveTimer, long idleTimeoutMillis, long pingIntervalMillis,
-                                long maxConnectionAgeMillis, int maxNumRequestsPerConnection,
-                                boolean keepAliveOnPing) {
+                                long maxConnectionAgeMillis, long replacementTimeoutMillis,
+                                int maxNumRequestsPerConnection, boolean keepAliveOnPing) {
         super(channel, "client", keepAliveTimer, idleTimeoutMillis,
-              pingIntervalMillis, maxConnectionAgeMillis, maxNumRequestsPerConnection, keepAliveOnPing,
-              ConnectionEventListener.get(channel));
+              pingIntervalMillis, maxConnectionAgeMillis, replacementTimeoutMillis,
+              maxNumRequestsPerConnection, keepAliveOnPing, ConnectionEventListener.get(channel));
+        this.channel = channel;
         httpSession = HttpSession.get(requireNonNull(channel, "channel"));
         this.decoder = requireNonNull(decoder, "decoder");
     }
@@ -79,6 +81,16 @@ final class Http1ClientKeepAliveHandler extends Http1KeepAliveHandler {
     @Override
     protected boolean hasRequestsInProgress(ChannelHandlerContext ctx) {
         return httpSession.hasUnfinishedResponses();
+    }
+
+    @Override
+    protected boolean canBeReplaced() {
+        return HttpSessionHandler.canBeReplaced(channel);
+    }
+
+    @Override
+    protected void connectReplacement(Runnable whenSettled) {
+        HttpSessionHandler.connectReplacement(channel, whenSettled);
     }
 
     boolean isPing(int id) {

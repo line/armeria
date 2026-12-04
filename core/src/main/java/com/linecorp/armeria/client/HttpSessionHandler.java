@@ -291,6 +291,39 @@ final class HttpSessionHandler extends ChannelDuplexHandler implements HttpSessi
         return serializationFormat == SerializationFormat.WS;
     }
 
+    /**
+     * Returns whether the connection of the specified {@link Channel} can stay open until its replacement is
+     * established when it retires.
+     */
+    static boolean canBeReplaced(Channel channel) {
+        final HttpSessionHandler sessionHandler = channel.pipeline().get(HttpSessionHandler.class);
+        // A WebSocket connection is never shared, so its replacement would never be used.
+        return sessionHandler != null && !sessionHandler.isWebSocket();
+    }
+
+    /**
+     * Opens a new connection to the same endpoint as the specified {@link Channel}, so that requests move to
+     * it before this connection retires, and runs {@code whenSettled} once it has been established or has
+     * failed.
+     */
+    static void connectReplacement(Channel channel, Runnable whenSettled) {
+        assert channel.eventLoop().inEventLoop();
+        final HttpSessionHandler sessionHandler = channel.pipeline().get(HttpSessionHandler.class);
+        if (sessionHandler == null || !sessionHandler.isAcquirable()) {
+            whenSettled.run();
+            return;
+        }
+        sessionHandler.channelPool.connectReplacement(sessionHandler.desiredProtocol,
+                                                      sessionHandler.serializationFormat,
+                                                      sessionHandler.poolKey, whenSettled);
+    }
+
+    @Override
+    public void decrementNumUnfinishedResponses() {
+        assert responseDecoder != null;
+        responseDecoder.decrementUnfinishedResponses();
+    }
+
     @Override
     public int incrementAndGetNumRequestsSent() {
         return ++numRequestsSent;

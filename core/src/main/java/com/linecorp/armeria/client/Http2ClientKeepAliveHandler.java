@@ -26,18 +26,32 @@ import io.netty.channel.ChannelHandlerContext;
 import io.netty.handler.codec.http2.Http2FrameWriter;
 
 final class Http2ClientKeepAliveHandler extends Http2KeepAliveHandler {
+
+    private final Channel channel;
+
     Http2ClientKeepAliveHandler(Channel channel, Http2FrameWriter frameWriter, Timer keepAliveTimer,
                                 long idleTimeoutMillis, long pingIntervalMillis,
-                                long maxConnectionAgeMillis, int maxNumRequestsPerConnection,
-                                boolean keepAliveOnPing) {
+                                long maxConnectionAgeMillis, long replacementTimeoutMillis,
+                                int maxNumRequestsPerConnection, boolean keepAliveOnPing) {
 
         super(channel, frameWriter, "client", keepAliveTimer,
-              idleTimeoutMillis, pingIntervalMillis, maxConnectionAgeMillis, maxNumRequestsPerConnection,
-              keepAliveOnPing, ConnectionEventListener.get(channel));
+              idleTimeoutMillis, pingIntervalMillis, maxConnectionAgeMillis, replacementTimeoutMillis,
+              maxNumRequestsPerConnection, keepAliveOnPing, ConnectionEventListener.get(channel));
+        this.channel = channel;
     }
 
     @Override
     protected boolean hasRequestsInProgress(ChannelHandlerContext ctx) {
         return HttpSession.get(ctx.channel()).hasUnfinishedResponses();
+    }
+
+    @Override
+    protected boolean canBeReplaced() {
+        return HttpSessionHandler.canBeReplaced(channel);
+    }
+
+    @Override
+    protected void connectReplacement(Runnable whenSettled) {
+        HttpSessionHandler.connectReplacement(channel, whenSettled);
     }
 }

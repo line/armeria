@@ -245,6 +245,21 @@ public final class ClientFactoryOptions
             ClientFactoryOption.define("MAX_CONNECTION_AGE_MILLIS", clampedDefaultMaxClientConnectionAge());
 
     /**
+     * Whether a connection that reaches its max connection age or its max number of requests stays
+     * open until an attempt to open a replacement connection to the same endpoint completes, so that
+     * requests do not wait for a new connection when it retires. The next request that uses the retiring
+     * connection opens the replacement, so DNS changes and endpoint selection are respected. The retiring
+     * connection waits for that request, and then for the attempt, for at most the connect timeout each,
+     * so it retires at most twice the connect timeout late. A connection that no request selects in time is
+     * not replaced. WebSocket connections are not replaced. This is disabled by default.
+     *
+     * @see ClientFactoryBuilder#replaceRetiringConnections(boolean)
+     */
+    @UnstableApi
+    public static final ClientFactoryOption<Boolean> REPLACE_RETIRING_CONNECTIONS =
+            ClientFactoryOption.define("REPLACE_RETIRING_CONNECTIONS", false);
+
+    /**
      * The {@link OutlierDetection} which is used to detect unhealthy connections.
      * If an unhealthy connection is detected, it is disabled and a new connection will be created.
      * This option is disabled by default.
@@ -605,6 +620,17 @@ public final class ClientFactoryOptions
      */
     public long maxConnectionAgeMillis() {
         return get(MAX_CONNECTION_AGE_MILLIS);
+    }
+
+    /**
+     * Returns whether a connection that reaches its max connection age or its max number of requests stays
+     * open until an attempt to open a replacement connection to the same endpoint completes.
+     *
+     * @see #REPLACE_RETIRING_CONNECTIONS
+     */
+    @UnstableApi
+    public boolean replaceRetiringConnections() {
+        return get(REPLACE_RETIRING_CONNECTIONS);
     }
 
     /**
