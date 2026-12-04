@@ -321,29 +321,36 @@ final class HttpChannelPool implements AsyncCloseable {
 
     /**
      * Opens a new connection for {@code key} with no request behind it, so that requests move to it before
-     * an existing connection reaches its max age. Like a request, it shares an HTTP/2 connection attempt that
-     * is already in progress for {@code key} instead of opening another connection.
+     * an existing connection retires, and runs {@code whenSettled} once it has been established or has
+     * failed. Like a request, it shares an HTTP/2 connection attempt that is already in progress for
+     * {@code key} instead of opening another connection. The connect and session timeouts bound the attempt,
+     * so {@code whenSettled} always runs.
      */
     void connectReplacement(SessionProtocol desiredProtocol, SerializationFormat serializationFormat,
-                            PoolKey key) {
+                            PoolKey key, Runnable whenSettled) {
         assert eventLoop.inEventLoop();
         if (closeable.isClosing()) {
+            whenSettled.run();
             return;
         }
         acquireLater(desiredProtocol, serializationFormat, key, ClientConnectionTimings.builder())
                 .handle((pch, cause) -> {
-                    if (pch == null) {
-                        logger.debug("Failed to open a replacement connection for {}", key, cause);
+                    try {
+                        if (pch == null) {
+                            logger.debug("Failed to open a replacement connection for {}", key, cause);
+                            return null;
+                        }
+                        // An acquired channel has a response reserved for the request that acquired it, but
+                        // a replacement has no such request.
+                        HttpSession.get(pch.get()).decrementNumUnfinishedResponses();
+                        if (!pch.protocol().isMultiplex()) {
+                            // An HTTP/1 channel enters the pool when it is released.
+                            pch.release();
+                        }
                         return null;
+                    } finally {
+                        whenSettled.run();
                     }
-                    // An acquired channel has a response reserved for the request that acquired it, but
-                    // a replacement has no such request.
-                    HttpSession.get(pch.get()).decrementNumUnfinishedResponses();
-                    if (!pch.protocol().isMultiplex()) {
-                        // An HTTP/1 channel enters the pool when it is released.
-                        pch.release();
-                    }
-                    return null;
                 });
     }
 

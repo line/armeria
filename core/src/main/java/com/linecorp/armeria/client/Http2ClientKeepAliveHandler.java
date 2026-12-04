@@ -26,6 +26,9 @@ import io.netty.channel.ChannelHandlerContext;
 import io.netty.handler.codec.http2.Http2FrameWriter;
 
 final class Http2ClientKeepAliveHandler extends Http2KeepAliveHandler {
+
+    private final Channel channel;
+
     Http2ClientKeepAliveHandler(Channel channel, Http2FrameWriter frameWriter, Timer keepAliveTimer,
                                 long idleTimeoutMillis, long pingIntervalMillis,
                                 long maxConnectionAgeMillis, double maxConnectionAgeJitterRate,
@@ -34,11 +37,13 @@ final class Http2ClientKeepAliveHandler extends Http2KeepAliveHandler {
         super(channel, frameWriter, "client", keepAliveTimer,
               idleTimeoutMillis, pingIntervalMillis, maxConnectionAgeMillis, maxConnectionAgeJitterRate,
                                 long maxConnectionAgeMillis, long replacementLeadTimeMillis,
+                                long maxConnectionAgeMillis, long replacementTimeoutMillis,
                                 int maxNumRequestsPerConnection, boolean keepAliveOnPing) {
 
         super(channel, frameWriter, "client", keepAliveTimer,
-              idleTimeoutMillis, pingIntervalMillis, maxConnectionAgeMillis, replacementLeadTimeMillis,
+              idleTimeoutMillis, pingIntervalMillis, maxConnectionAgeMillis, replacementTimeoutMillis,
               maxNumRequestsPerConnection, keepAliveOnPing, ConnectionEventListener.get(channel));
+        this.channel = channel;
     }
 
     @Override
@@ -47,10 +52,12 @@ final class Http2ClientKeepAliveHandler extends Http2KeepAliveHandler {
     }
 
     @Override
-    protected void onMaxConnectionAgeApproaching(ChannelHandlerContext ctx) {
-        final HttpSessionHandler sessionHandler = ctx.pipeline().get(HttpSessionHandler.class);
-        if (sessionHandler != null) {
-            sessionHandler.connectReplacement();
-        }
+    protected boolean canBeReplaced() {
+        return HttpSessionHandler.canBeReplaced(channel);
+    }
+
+    @Override
+    protected void connectReplacement(Runnable whenSettled) {
+        HttpSessionHandler.connectReplacement(channel, whenSettled);
     }
 }

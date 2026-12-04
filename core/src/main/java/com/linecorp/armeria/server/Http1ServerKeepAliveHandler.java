@@ -33,6 +33,7 @@ final class Http1ServerKeepAliveHandler extends Http1KeepAliveHandler {
               maxConnectionAgeMillis, maxConnectionAgeJitterRate, maxNumRequestsPerConnection, false,
               ConnectionEventListener.NOOP);
               maxConnectionAgeMillis, /* replacementLeadTimeMillis(client-only) */ 0,
+              maxConnectionAgeMillis, /* replacementTimeoutMillis(client-only) */ 0,
               maxNumRequestsPerConnection, false, ConnectionEventListener.NOOP);
     }
 

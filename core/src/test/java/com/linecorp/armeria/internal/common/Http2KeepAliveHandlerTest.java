@@ -67,6 +67,7 @@ class Http2KeepAliveHandlerTest {
                 idleTimeoutMillis, pingIntervalMillis,
                 /* maxConnectionAgeMillis */ 0, /* maxConnectionAgeJitterRate */ 0.0,
                 /* maxConnectionAgeMillis */ 0, /* replacementLeadTimeMillis */ 0,
+                /* maxConnectionAgeMillis */ 0, /* replacementTimeoutMillis */ 0,
                 /* maxNumRequestsPerConnection */ 0,
                 keepAliveOnPing, ConnectionEventListener.NOOP) {
             @Override

@@ -274,13 +274,19 @@ public final class ClientFactoryOptions
      * The client-side max age of a connection, and how a connection is replaced before it reaches that age.
      * {@link ClientFactoryBuilder} keeps it consistent with {@link #MAX_CONNECTION_AGE_MILLIS}.
      * By default, the replacement is disabled.
+     * Whether a connection that reaches its max connection age or its max number of requests stays
+     * open until an attempt to open a replacement connection to the same endpoint completes, so that
+     * requests do not wait for a new connection when it retires. The next request that uses the retiring
+     * connection opens the replacement, so DNS changes and endpoint selection are respected. The retiring
+     * connection waits for that request, and then for the attempt, for at most the connect timeout each,
+     * so it retires at most twice the connect timeout late. A connection that no request selects in time is
+     * not replaced. WebSocket connections are not replaced. This is disabled by default.
      *
-     * @see ClientFactoryBuilder#maxConnectionAge(MaxConnectionAgeConfig)
+     * @see ClientFactoryBuilder#replaceRetiringConnections(boolean)
      */
     @UnstableApi
-    public static final ClientFactoryOption<MaxConnectionAgeConfig> MAX_CONNECTION_AGE_CONFIG =
-            ClientFactoryOption.define("MAX_CONNECTION_AGE_CONFIG",
-                                       new MaxConnectionAgeConfig(clampedDefaultMaxClientConnectionAge(), 0));
+    public static final ClientFactoryOption<Boolean> REPLACE_RETIRING_CONNECTIONS =
+            ClientFactoryOption.define("REPLACE_RETIRING_CONNECTIONS", false);
 
     /**
      * The {@link OutlierDetection} which is used to detect unhealthy connections.
@@ -659,12 +665,14 @@ public final class ClientFactoryOptions
      * the same endpoint, in milliseconds. {@code 0} means the replacement is disabled.
      * Returns the client-side max age of a connection, and how a connection is replaced before it reaches
      * that age.
+     * Returns whether a connection that reaches its max connection age or its max number of requests stays
+     * open until an attempt to open a replacement connection to the same endpoint completes.
      *
-     * @see #MAX_CONNECTION_AGE_CONFIG
+     * @see #REPLACE_RETIRING_CONNECTIONS
      */
     @UnstableApi
-    public MaxConnectionAgeConfig maxConnectionAgeConfig() {
-        return get(MAX_CONNECTION_AGE_CONFIG);
+    public boolean replaceRetiringConnections() {
+        return get(REPLACE_RETIRING_CONNECTIONS);
     }
 
     /**

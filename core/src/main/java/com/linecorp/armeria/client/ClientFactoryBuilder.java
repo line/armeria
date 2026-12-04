@@ -118,8 +118,6 @@ public final class ClientFactoryBuilder implements TlsSetters {
     }
 
     private final Map<ClientFactoryOption<?>, ClientFactoryOptionValue<?>> options = new LinkedHashMap<>();
-    @Nullable
-    private MaxConnectionAgeConfig maxConnectionAgeConfig;
 
     // Netty-related properties:
     @Nullable
@@ -844,15 +842,15 @@ public final class ClientFactoryBuilder implements TlsSetters {
      * after the specified {@code maxConnectionAgeMillis} since the connection was established.
      * This option is disabled by default, which means unlimited.
      *
-     * <p>This overrides a {@link MaxConnectionAgeConfig} set earlier with
-     * {@link #maxConnectionAge(MaxConnectionAgeConfig)}, which disables its connection replacement.
-     *
      * @param maxConnectionAgeMillis the maximum connection age in millis. {@code 0} disables the limit.
      * @throws IllegalArgumentException if the specified {@code maxConnectionAgeMillis} is smaller than
      *                                  {@value #MIN_MAX_CONNECTION_AGE_MILLIS} milliseconds.
      */
     public ClientFactoryBuilder maxConnectionAgeMillis(long maxConnectionAgeMillis) {
-        maxConnectionAgeConfig = MaxConnectionAgeConfig.builder(maxConnectionAgeMillis).build();
+        checkArgument(maxConnectionAgeMillis >= MIN_MAX_CONNECTION_AGE_MILLIS || maxConnectionAgeMillis == 0,
+                      "maxConnectionAgeMillis: %s (expected: >= %s or == 0)",
+                      maxConnectionAgeMillis, MIN_MAX_CONNECTION_AGE_MILLIS);
+        option(ClientFactoryOptions.MAX_CONNECTION_AGE_MILLIS, maxConnectionAgeMillis);
         return this;
     }
 
@@ -860,9 +858,6 @@ public final class ClientFactoryBuilder implements TlsSetters {
      * Sets the maximum allowed age of a connection for keep-alive. A connection is disconnected
      * after the specified {@code maxConnectionAge} since the connection was established.
      * This option is disabled by default, which means unlimited.
-     *
-     * <p>This overrides a {@link MaxConnectionAgeConfig} set earlier with
-     * {@link #maxConnectionAge(MaxConnectionAgeConfig)}, which disables its connection replacement.
      *
      * @param maxConnectionAge the maximum connection age. {@code 0} disables the limit.
      * @throws IllegalArgumentException if the specified {@code maxConnectionAge} is smaller than
@@ -904,20 +899,24 @@ public final class ClientFactoryBuilder implements TlsSetters {
      * Sets the maximum allowed age of a connection for keep-alive, and how a connection is replaced before
      * it reaches that age. This and {@link #maxConnectionAge(Duration)} or
      * {@link #maxConnectionAgeMillis(long)} override each other, so the last call wins.
+     * Sets whether a connection that reaches its max connection age or its max number of requests stays
+     * open until an attempt to open a replacement connection to the same endpoint completes, so that
+     * requests do not wait for a new connection when it retires. The next request that uses the retiring
+     * connection opens the replacement, so DNS changes and endpoint selection are respected. The retiring
+     * connection waits for that request, and then for the attempt, for at most the connect timeout each,
+     * so it retires at most twice the connect timeout late. A connection that no request selects in time is
+     * not replaced. WebSocket connections are not replaced. This is disabled by default.
      *
      * <pre>{@code
      * ClientFactory.builder()
-     *              .maxConnectionAge(MaxConnectionAgeConfig.builder(Duration.ofHours(1))
-     *                                                      .replacementLeadTime(Duration.ofSeconds(5))
-     *                                                      .build())
+     *              .maxConnectionAge(Duration.ofHours(1))
+     *              .replaceRetiringConnections(true)
      *              .build();
      * }</pre>
-     *
-     * @see MaxConnectionAgeConfigBuilder
      */
     @UnstableApi
-    public ClientFactoryBuilder maxConnectionAge(MaxConnectionAgeConfig maxConnectionAgeConfig) {
-        this.maxConnectionAgeConfig = requireNonNull(maxConnectionAgeConfig, "maxConnectionAgeConfig");
+    public ClientFactoryBuilder replaceRetiringConnections(boolean replaceRetiringConnections) {
+        option(ClientFactoryOptions.REPLACE_RETIRING_CONNECTIONS, replaceRetiringConnections);
         return this;
     }
 
@@ -1119,29 +1118,6 @@ public final class ClientFactoryBuilder implements TlsSetters {
         return this;
     }
 
-    /**
-     * Returns the max connection age settings to apply, or {@code null} to keep the defaults. Like
-     * {@link #tlsProvider(TlsProvider)}, a value set with a setter wins over the raw option values.
-     * Without a setter, {@link ClientFactoryOptions#MAX_CONNECTION_AGE_CONFIG} wins over
-     * {@link ClientFactoryOptions#MAX_CONNECTION_AGE_MILLIS}, so that options copied from another factory
-     * stay consistent.
-     */
-    @Nullable
-    private MaxConnectionAgeConfig effectiveMaxConnectionAgeConfig() {
-        if (maxConnectionAgeConfig != null) {
-            return maxConnectionAgeConfig;
-        }
-        final ClientFactoryOptionValue<?> config = options.get(ClientFactoryOptions.MAX_CONNECTION_AGE_CONFIG);
-        if (config != null) {
-            return (MaxConnectionAgeConfig) config.value();
-        }
-        final ClientFactoryOptionValue<?> millis = options.get(ClientFactoryOptions.MAX_CONNECTION_AGE_MILLIS);
-        if (millis != null) {
-            return new MaxConnectionAgeConfig((Long) millis.value(), 0);
-        }
-        return null;
-    }
-
     private ClientFactoryOptions buildOptions() {
         options.computeIfAbsent(ClientFactoryOptions.EVENT_LOOP_SCHEDULER_FACTORY, k -> {
             final Function<? super EventLoopGroup, ? extends EventLoopScheduler> eventLoopSchedulerFactory =
@@ -1184,15 +1160,6 @@ public final class ClientFactoryBuilder implements TlsSetters {
             if (tlsConfig != null) {
                 option(ClientFactoryOptions.TLS_CONFIG, tlsConfig);
             }
-        }
-
-        final MaxConnectionAgeConfig ageConfig = effectiveMaxConnectionAgeConfig();
-        if (ageConfig != null) {
-            options.put(ClientFactoryOptions.MAX_CONNECTION_AGE_MILLIS,
-                        ClientFactoryOptions.MAX_CONNECTION_AGE_MILLIS.newValue(
-                                ageConfig.maxConnectionAgeMillis()));
-            options.put(ClientFactoryOptions.MAX_CONNECTION_AGE_CONFIG,
-                        ClientFactoryOptions.MAX_CONNECTION_AGE_CONFIG.newValue(ageConfig));
         }
 
         final ClientFactoryOptions newOptions = ClientFactoryOptions.of(options.values());

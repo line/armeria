@@ -33,7 +33,7 @@ final class Http2ServerKeepAliveHandler extends Http2KeepAliveHandler {
               idleTimeoutMillis, pingIntervalMillis, maxConnectionAgeMillis, maxConnectionAgeJitterRate,
               maxNumRequestsPerConnection, keepAliveOnPing, ConnectionEventListener.NOOP);
               idleTimeoutMillis, pingIntervalMillis, maxConnectionAgeMillis,
-              /* replacementLeadTimeMillis(client-only) */ 0, maxNumRequestsPerConnection,
+              /* replacementTimeoutMillis(client-only) */ 0, maxNumRequestsPerConnection,
               keepAliveOnPing, ConnectionEventListener.NOOP);
     }
 

@@ -97,6 +97,8 @@ final class Http1ResponseDecoder extends AbstractHttpResponseDecoder implements 
                     pingIntervalMillis, maxConnectionAgeMillis,
                     clientFactory.connectionReplacementLeadTimeMillis(), maxNumRequestsPerConnection,
                     keepAliveOnPing);
+                    pingIntervalMillis, maxConnectionAgeMillis, clientFactory.replacementTimeoutMillis(),
+                    maxNumRequestsPerConnection, keepAliveOnPing);
         } else {
             keepAliveHandler = new NoopKeepAliveHandler();
         }

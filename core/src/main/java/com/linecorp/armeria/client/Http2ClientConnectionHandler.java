@@ -76,8 +76,7 @@ final class Http2ClientConnectionHandler extends AbstractHttp2ConnectionHandler 
                 idleTimeoutMillis, pingIntervalMillis, maxConnectionAgeMillis, maxConnectionAgeJitterRate,
                 maxNumRequestsPerConnection, keepAliveOnPing);
                 idleTimeoutMillis, pingIntervalMillis, maxConnectionAgeMillis,
-                clientFactory.connectionReplacementLeadTimeMillis(), maxNumRequestsPerConnection,
-                keepAliveOnPing);
+                clientFactory.replacementTimeoutMillis(), maxNumRequestsPerConnection, keepAliveOnPing);
     }
 
     Http2ResponseDecoder responseDecoder() {

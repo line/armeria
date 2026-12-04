@@ -39,6 +39,7 @@ final class Http1ClientKeepAliveHandler extends Http1KeepAliveHandler {
                           .set(HttpHeaderNames.USER_AGENT, UserAgentUtil.USER_AGENT.toString())
                           .build();
 
+    private final Channel channel;
     private final HttpSession httpSession;
     private final Http1ResponseDecoder decoder;
     @Nullable
@@ -51,10 +52,12 @@ final class Http1ClientKeepAliveHandler extends Http1KeepAliveHandler {
         super(channel, "client", keepAliveTimer, idleTimeoutMillis,
               pingIntervalMillis, maxConnectionAgeMillis, maxConnectionAgeJitterRate,
                                 long maxConnectionAgeMillis, long replacementLeadTimeMillis,
+                                long maxConnectionAgeMillis, long replacementTimeoutMillis,
                                 int maxNumRequestsPerConnection, boolean keepAliveOnPing) {
         super(channel, "client", keepAliveTimer, idleTimeoutMillis,
-              pingIntervalMillis, maxConnectionAgeMillis, replacementLeadTimeMillis,
+              pingIntervalMillis, maxConnectionAgeMillis, replacementTimeoutMillis,
               maxNumRequestsPerConnection, keepAliveOnPing, ConnectionEventListener.get(channel));
+        this.channel = channel;
         httpSession = HttpSession.get(requireNonNull(channel, "channel"));
         this.decoder = requireNonNull(decoder, "decoder");
     }
@@ -86,11 +89,13 @@ final class Http1ClientKeepAliveHandler extends Http1KeepAliveHandler {
     }
 
     @Override
-    protected void onMaxConnectionAgeApproaching(ChannelHandlerContext ctx) {
-        final HttpSessionHandler sessionHandler = ctx.pipeline().get(HttpSessionHandler.class);
-        if (sessionHandler != null) {
-            sessionHandler.connectReplacement();
-        }
+    protected boolean canBeReplaced() {
+        return HttpSessionHandler.canBeReplaced(channel);
+    }
+
+    @Override
+    protected void connectReplacement(Runnable whenSettled) {
+        HttpSessionHandler.connectReplacement(channel, whenSettled);
     }
 
     boolean isPing(int id) {

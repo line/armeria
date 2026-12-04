@@ -313,6 +313,8 @@ class KeepAliveHandlerTest {
                 new AbstractKeepAliveHandler(channel, "test", keepAliveTimer, idleTimeout,
                                              0, 0, 0.0, 0, false, ConnectionEventListener.NOOP) {
                                              0, 0, 0, 0, false, ConnectionEventListener.NOOP) {
+                                             0, 0, 0, 0, false,
+                                             ConnectionEventListener.NOOP) {
 
                     @Override
                     public boolean isHttp2() {
@@ -476,6 +478,8 @@ class KeepAliveHandlerTest {
                                              maxConnectionAgeMillis, 0.0,
                                              maxNumRequestsPerConnection, false,
                                              maxConnectionAgeMillis, 0, maxNumRequestsPerConnection, false,
+                                             maxConnectionAgeMillis, 0, maxNumRequestsPerConnection,
+                                             false,
                                              ConnectionEventListener.NOOP) {
                     @Override
                     public boolean isHttp2() {
@@ -536,6 +540,8 @@ class KeepAliveHandlerTest {
                                              maxConnectionAgeMillis, 0.0,
                                              maxNumRequestsPerConnection, false,
                                              maxConnectionAgeMillis, 0, maxNumRequestsPerConnection, false,
+                                             maxConnectionAgeMillis, 0, maxNumRequestsPerConnection,
+                                             false,
                                              ConnectionEventListener.NOOP) {
                     @Override
                     public boolean isHttp2() {
