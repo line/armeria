@@ -1,3 +1,5 @@
+import versions from '../../../../gen-src/versions.json';
+
 # Unit-testing `Client` and `Service`
 
 A unit test of a client or a service will require you to prepare two objects:
@@ -138,3 +140,23 @@ executor.scheduleWithFixedDelay(() -> {
     }
 }, 1, 1, TimeUnit.MINUTES);
 ```
+
+## Testing with a server on JUnit 6
+
+To run a test server with JUnit 6, use Java 17 or later for the tests and add
+`armeria-junit6` to your test dependencies.
+
+<CodeBlock language="groovy" filename="build.gradle">{`dependencies {
+    testImplementation "com.linecorp.armeria:armeria-junit6:${versions['com.linecorp.armeria:armeria-bom']}"
+    testImplementation "org.junit.jupiter:junit-jupiter"
+    testRuntimeOnly "org.junit.platform:junit-platform-launcher"
+}
+
+test {
+    useJUnitPlatform()
+}`}</CodeBlock>
+
+Import `com.linecorp.armeria.testing.junit6.server.ServerExtension` and register it with
+`@RegisterExtension`. If you are migrating from `armeria-junit5`, change the Armeria dependency
+and the `testing.junit5` imports to `testing.junit6`. Existing server configuration and test
+methods work the same way. Projects using JUnit 5 can continue to use `armeria-junit5` on Java 8 or later.

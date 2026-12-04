@@ -86,8 +86,9 @@ json-unit = "2.40.1"
 jsoup = "1.23.2"
 jspecify = "1.0.1"
 junit4 = "4.13.2"
-# junit6 requires java 17
+# Keep the JUnit 5 module compatible with Java 8.
 junit5 = "5.14.4"
+junit6 = "6.1.3"
 # Don't upgrade junit-pioneer to 2.x.x that requires Java 11
 junit-pioneer = "1.9.1"
 jwt = "4.6.2"
@@ -812,6 +813,10 @@ module = "org.junit.vintage:junit-vintage-engine"
 module = "org.junit.platform:junit-platform-commons"
 [libraries.junit5-platform-launcher]
 module = "org.junit.platform:junit-platform-launcher"
+
+[libraries.junit6-jupiter-api]
+module = "org.junit.jupiter:junit-jupiter-api"
+version.ref = "junit6"
 
 [libraries.junit-pioneer]
 module = "org.junit-pioneer:junit-pioneer"

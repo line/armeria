@@ -26,10 +26,15 @@ dependencies {
 }
 
 tasks.javadoc.configure {
-    aggregatedProjects.each {
-        source it.sourceSets.main.allJava
-        source it.sourceSets.optional.allJava
-        dependsOn it.tasks.compileJava
+    aggregatedProjects.each { subproject ->
+        source subproject.sourceSets.main.allJava.matching {
+            // The older JUnit modules copy this package from junit6.
+            if (subproject.name in ['junit4', 'junit5']) {
+                exclude 'com/linecorp/armeria/testing/server/**'
+            }
+        }
+        source subproject.sourceSets.optional.allJava
+        dependsOn subproject.tasks.compileJava
     }
     classpath = configurations.javadocClasspath
 }

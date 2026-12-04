@@ -1,0 +1,3 @@
+dependencies {
+    api libs.junit6.jupiter.api
+}
