@@ -40,6 +40,7 @@ import com.google.common.collect.MapMaker;
 import com.linecorp.armeria.client.endpoint.EndpointGroup;
 import com.linecorp.armeria.client.proxy.ProxyConfigSelector;
 import com.linecorp.armeria.client.redirect.RedirectConfig;
+import com.linecorp.armeria.common.Flags;
 import com.linecorp.armeria.common.Http1HeaderNaming;
 import com.linecorp.armeria.common.NonBlocking;
 import com.linecorp.armeria.common.RequestContext;
@@ -100,7 +101,7 @@ final class HttpClientFactory implements ClientFactory {
     private final boolean keepAliveOnPing;
     private final long pingIntervalMillis;
     private final long maxConnectionAgeMillis;
-    private final long connectionReplacementLeadTimeMillis;
+    private final long replacementTimeoutMillis;
     private final int maxNumRequestsPerConnection;
     private final boolean useHttp2Preface;
     private final boolean useHttp2WithoutAlpn;
@@ -186,7 +187,15 @@ final class HttpClientFactory implements ClientFactory {
         proxyConfigSelector = options.proxyConfigSelector();
         http1HeaderNaming = options.http1HeaderNaming();
         maxConnectionAgeMillis = options.maxConnectionAgeMillis();
-        connectionReplacementLeadTimeMillis = options.maxConnectionAgeConfig().replacementLeadTimeMillis();
+        if (options.replaceRetiringConnections()) {
+            // A retiring connection waits for the replacement as long as a request would wait to connect.
+            final Integer connectTimeoutMillis =
+                    (Integer) options.channelOptions().get(ChannelOption.CONNECT_TIMEOUT_MILLIS);
+            replacementTimeoutMillis = connectTimeoutMillis != null ? connectTimeoutMillis
+                                                                    : Flags.defaultConnectTimeoutMillis();
+        } else {
+            replacementTimeoutMillis = 0;
+        }
         maxNumRequestsPerConnection = options.maxNumRequestsPerConnection();
         channelPipelineCustomizer = options.channelPipelineCustomizer();
         this.autoCloseConnectionPoolListener = autoCloseConnectionPoolListener;
@@ -267,8 +276,12 @@ final class HttpClientFactory implements ClientFactory {
         return maxConnectionAgeMillis;
     }
 
-    long connectionReplacementLeadTimeMillis() {
-        return connectionReplacementLeadTimeMillis;
+    /**
+     * Returns how long a retiring connection waits for its replacement, or {@code 0} if retiring connections
+     * are not replaced.
+     */
+    long replacementTimeoutMillis() {
+        return replacementTimeoutMillis;
     }
 
     int maxNumRequestsPerConnection() {

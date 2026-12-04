@@ -31,7 +31,7 @@ final class Http2ServerKeepAliveHandler extends Http2KeepAliveHandler {
                                 boolean keepAliveOnPing) {
         super(channel, frameWriter, "server", keepAliveTimer,
               idleTimeoutMillis, pingIntervalMillis, maxConnectionAgeMillis,
-              /* replacementLeadTimeMillis(client-only) */ 0, maxNumRequestsPerConnection,
+              /* replacementTimeoutMillis(client-only) */ 0, maxNumRequestsPerConnection,
               keepAliveOnPing, ConnectionEventListener.NOOP);
     }
 
