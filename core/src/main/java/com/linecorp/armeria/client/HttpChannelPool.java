@@ -321,9 +321,8 @@ final class HttpChannelPool implements AsyncCloseable {
     /**
      * Opens a new connection for {@code key} with no request behind it, so that requests move to it before
      * an existing connection retires, and runs {@code whenSettled} once it has been established or has
-     * failed. Like a request, it shares an HTTP/2 connection attempt that is already in progress for
-     * {@code key} instead of opening another connection. The connect and session timeouts bound the attempt,
-     * so {@code whenSettled} always runs.
+     * failed. If an HTTP/2 connection attempt is already in progress for {@code key}, it waits for that
+     * attempt instead of opening another connection.
      */
     void connectReplacement(SessionProtocol desiredProtocol, SerializationFormat serializationFormat,
                             PoolKey key, Runnable whenSettled) {
@@ -331,6 +330,18 @@ final class HttpChannelPool implements AsyncCloseable {
         if (closeable.isClosing()) {
             whenSettled.run();
             return;
+        }
+        if (!desiredProtocol.isExplicitHttp1()) {
+            final ChannelAcquisitionFuture pendingAcquisition = getPendingAcquisition(desiredProtocol, key);
+            if (pendingAcquisition != null) {
+                // Piggybacking would open another connection if the attempt fails, but a replacement is
+                // not retried.
+                pendingAcquisition.handle((unused1, unused2) -> {
+                    whenSettled.run();
+                    return null;
+                });
+                return;
+            }
         }
         acquireLater(desiredProtocol, serializationFormat, key, ClientConnectionTimings.builder())
                 .handle((pch, cause) -> {
