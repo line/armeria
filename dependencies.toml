@@ -1125,6 +1125,8 @@ module = "io.reactivex.rxjava3:rxjava"
 version.ref = "rxjava3"
 javadocs = "http://reactivex.io/RxJava/3.x/javadoc/"
 
+[libraries.shibboleth-support]
+module = "net.shibboleth:shib-support"
 [libraries.shibboleth-utilities]
 module = "net.shibboleth.utilities:java-support"
 version.ref = "shibboleth-utilities"
@@ -1156,36 +1158,34 @@ version.ref = "opensaml"
 module = "org.opensaml:opensaml-soap-impl"
 version.ref = "opensaml"
 
+# An entry in [boms] would apply OpenSAML 5 constraints to saml's OpenSAML 3 classpath.
+[libraries.opensaml5-bom]
+module = "org.opensaml:opensaml-bom"
+version.ref = "opensaml5"
 [libraries.opensaml5-core-api]
 module = "org.opensaml:opensaml-core-api"
-version.ref = "opensaml5"
 [libraries.opensaml5-core-impl]
 module = "org.opensaml:opensaml-core-impl"
-version.ref = "opensaml5"
 [libraries.opensaml5-messaging-api]
 module = "org.opensaml:opensaml-messaging-api"
-version.ref = "opensaml5"
 [libraries.opensaml5-messaging-impl]
 module = "org.opensaml:opensaml-messaging-impl"
-version.ref = "opensaml5"
 [libraries.opensaml5-saml-api]
 module = "org.opensaml:opensaml-saml-api"
-version.ref = "opensaml5"
 [libraries.opensaml5-saml-impl]
 module = "org.opensaml:opensaml-saml-impl"
-version.ref = "opensaml5"
 [libraries.opensaml5-security-api]
 module = "org.opensaml:opensaml-security-api"
-version.ref = "opensaml5"
+[libraries.opensaml5-security-impl]
+module = "org.opensaml:opensaml-security-impl"
 [libraries.opensaml5-soap-api]
 module = "org.opensaml:opensaml-soap-api"
-version.ref = "opensaml5"
 [libraries.opensaml5-soap-impl]
 module = "org.opensaml:opensaml-soap-impl"
-version.ref = "opensaml5"
 [libraries.opensaml5-xmlsec-api]
 module = "org.opensaml:opensaml-xmlsec-api"
-version.ref = "opensaml5"
+[libraries.opensaml5-xmlsec-impl]
+module = "org.opensaml:opensaml-xmlsec-impl"
 
 [libraries.okhttp2]
 module = "com.squareup.okhttp:okhttp"

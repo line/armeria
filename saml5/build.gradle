@@ -1,6 +1,19 @@
+repositories {
+    maven {
+        name = 'ShibbolethReleases'
+        url = uri('https://build.shibboleth.net/maven/releases/')
+        content {
+            includeGroupByRegex 'org[.]opensaml.*'
+            includeGroupByRegex 'net[.]shibboleth.*'
+        }
+    }
+}
+
 dependencies {
     api libs.jwt
     implementation libs.caffeine
+    implementation libs.shibboleth.support
+    api platform(libs.opensaml5.bom)
     api libs.opensaml5.core.api
     implementation libs.opensaml5.core.impl
     api libs.opensaml5.saml.api
@@ -8,8 +21,10 @@ dependencies {
     api libs.opensaml5.messaging.api
     implementation libs.opensaml5.messaging.impl
     api libs.opensaml5.security.api
+    implementation libs.opensaml5.security.impl
     api libs.opensaml5.soap.api
     implementation libs.opensaml5.soap.impl
     api libs.opensaml5.xmlsec.api
+    implementation libs.opensaml5.xmlsec.impl
     testImplementation libs.jsoup
 }
