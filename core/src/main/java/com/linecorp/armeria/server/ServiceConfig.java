@@ -392,8 +392,6 @@ public final class ServiceConfig {
      * the outermost one first. See {@link Flags#useLegacyRouteDecoratorOrdering()}.
      * A decorator added for all services, e.g. {@link ServerBuilder#decorator(Function)}, is also
      * a route decorator that matches every request.
-     * Use {@link ServiceRequestContext#transientServiceOptions()} to get the {@link TransientServiceOption}s
-     * that are enabled for a request.
      */
     public Set<TransientServiceOption> transientServiceOptions() {
         return transientServiceOptions;

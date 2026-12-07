@@ -270,9 +270,6 @@ public interface ServiceRequestContext extends RequestContext {
      * handling the current {@link Request}. This method is particularly useful when attempting to finding a
      * dynamic decorator set using {@link ServerBuilder#decorator(DecoratingHttpServiceFunction)} or
      * {@link ServerBuilder#decorator(Route, DecoratingHttpServiceFunction)}.
-     * The specified {@link Class} does not need to be an {@link HttpService}. For example,
-     * {@code findService(TransientService.class)} finds the {@link TransientService} handling
-     * the current {@link Request}.
      *
      * <p>Note that {@link HttpService#as(Class)} by itself cannot find a dynamic decorator added directly
      * to a {@link ServerBuilder}.
@@ -283,10 +280,9 @@ public interface ServiceRequestContext extends RequestContext {
 
     /**
      * Returns the {@link Set} of {@link TransientServiceOption}s that are enabled for the current
-     * {@link Request}. The {@link TransientServiceOption}s of the first {@link TransientService} found from
-     * the route decorators matching the current {@link Request}, in the same order as
-     * {@link #findService(Class)}, are returned. If none of them is a {@link TransientService},
-     * {@link ServiceConfig#transientServiceOptions()} is returned.
+     * {@link Request}, i.e. the {@link TransientServiceOption}s of the {@link TransientService} found by
+     * {@link #findService(Class)}. If no {@link TransientService} is found,
+     * {@link TransientServiceOption#allOf()} is returned.
      */
     @UnstableApi
     Set<TransientServiceOption> transientServiceOptions();

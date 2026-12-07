@@ -168,14 +168,12 @@ public final class RouteDecoratingService implements HttpService {
 
         private final Router<RouteDecoratingService> router;
         private final List<RouteDecoratingService> routeDecoratingServices;
-        private final boolean hasTransientServiceDecorator;
 
         InitialDispatcherService(HttpService delegate, Router<RouteDecoratingService> router,
                                  List<RouteDecoratingService> routeDecoratingServices) {
             super(delegate);
             this.router = router;
             this.routeDecoratingServices = routeDecoratingServices;
-            boolean hasTransientServiceDecorator = false;
             for (RouteDecoratingService routeDecoratingService : routeDecoratingServices) {
                 final TransientService<?, ?> transientService =
                         routeDecoratingService.decorator().as(TransientService.class);
@@ -184,10 +182,8 @@ public final class RouteDecoratingService implements HttpService {
                     // rather than in the middle of handling a request.
                     requireNonNull(transientService.transientServiceOptions(),
                                    "transientServiceOptions() returned null by " + transientService);
-                    hasTransientServiceDecorator = true;
                 }
             }
-            this.hasTransientServiceDecorator = hasTransientServiceDecorator;
         }
 
         @Override
@@ -217,29 +213,8 @@ public final class RouteDecoratingService implements HttpService {
             return service.serve(ctx, req);
         }
 
-        /**
-         * Finds the service of the specified type from the route decorators matching the request first,
-         * and then from the decorated service.
-         */
         @Nullable
         public <T> T findService(ServiceRequestContext ctx, Class<? extends T> serviceClass) {
-            final T service = findRouteDecorator(ctx, serviceClass);
-            if (service != null) {
-                return service;
-            }
-            return unwrap().as(serviceClass);
-        }
-
-        /**
-         * Finds the service of the specified type only from the route decorators matching the request.
-         */
-        @Nullable
-        public <T> T findRouteDecorator(ServiceRequestContext ctx, Class<? extends T> serviceClass) {
-            if (!hasTransientServiceDecorator && TransientService.class.isAssignableFrom(serviceClass)) {
-                // None of the route decorators is a TransientService, so none of them can be
-                // the specified type. Skip the lookup which is otherwise done for every request.
-                return null;
-            }
             for (Routed<RouteDecoratingService> routed : router.findAll(ctx.routingContext())) {
                 if (routed.isPresent()) {
                     final T service = routed.value().decorator().as(serviceClass);
@@ -248,7 +223,7 @@ public final class RouteDecoratingService implements HttpService {
                     }
                 }
             }
-            return null;
+            return unwrap().as(serviceClass);
         }
 
         @Override

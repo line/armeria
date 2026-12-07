@@ -275,27 +275,16 @@ public final class DefaultServiceRequestContext
     public Set<TransientServiceOption> transientServiceOptions() {
         Set<TransientServiceOption> transientServiceOptions = this.transientServiceOptions;
         if (transientServiceOptions == null) {
-            transientServiceOptions = transientServiceOptions0();
-            // The result is always the same for the same request, so it is fine to overwrite the value
-            // computed concurrently by another thread.
+            final TransientService<?, ?> service = findService(TransientService.class);
+            if (service != null) {
+                transientServiceOptions =
+                        requireNonNull(service.transientServiceOptions(), "transientServiceOptions");
+            } else {
+                transientServiceOptions = TransientServiceOption.allOf();
+            }
             this.transientServiceOptions = transientServiceOptions;
         }
         return transientServiceOptions;
-    }
-
-    private Set<TransientServiceOption> transientServiceOptions0() {
-        final HttpService service = config().service();
-        if (service instanceof InitialDispatcherService) {
-            // Only the route decorators are looked up because the options of the service were stored in
-            // the ServiceConfig in advance.
-            final TransientService<?, ?> transientService =
-                    ((InitialDispatcherService) service).findRouteDecorator(this, TransientService.class);
-            if (transientService != null) {
-                return requireNonNull(transientService.transientServiceOptions(),
-                                      "transientServiceOptions() returned null by " + transientService);
-            }
-        }
-        return config().transientServiceOptions();
     }
 
     @Override
