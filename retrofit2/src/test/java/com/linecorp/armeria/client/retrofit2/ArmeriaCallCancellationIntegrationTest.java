@@ -249,10 +249,16 @@ class ArmeriaCallCancellationIntegrationTest {
     @EnumSource(value = SessionProtocol.class, names = { "H1C", "H2C" })
     void cancelFutureStopsServerRequest(SessionProtocol protocol) throws Exception {
         final Exchange exchange = new Exchange();
-        final CompletableFuture<ResponseBody> response =
-                builder(protocol).build().create(Service.class).future(exchange.path);
+        final CompletableFuture<ResponseBody> response;
+        final ClientRequestContext clientCtx;
+        try (ClientRequestContextCaptor captor = Clients.newContextCaptor()) {
+            response = builder(protocol).build().create(Service.class).future(exchange.path);
+            clientCtx = captor.get();
+        }
         final ServiceRequestContext serverCtx = exchange.started.get(5, TimeUnit.SECONDS);
-        assertThat(response.cancel(true)).isTrue();
+        // Cancel on the event loop so Retrofit's failure callback can complete the future inline.
+        clientCtx.eventLoop().submit(() -> response.cancel(true)).get(5, TimeUnit.SECONDS);
+        assertThat(response).isCompletedExceptionally();
         assertServerCancelled(serverCtx);
     }
 
@@ -352,7 +358,7 @@ class ArmeriaCallCancellationIntegrationTest {
                                                       .factory(factory).build();
                 try (ClientRequestContextCaptor captor = Clients.newContextCaptor()) {
                     probeClient.get(probe.path).aggregate().get(5, TimeUnit.SECONDS);
-                    assertThat(captor.get().log().whenComplete().join().channel())
+                    assertThat(captor.get().log().whenComplete().get(5, TimeUnit.SECONDS).channel())
                             .isSameAs(attemptCtx.log().partial().channel());
                 }
                 call.cancel();
