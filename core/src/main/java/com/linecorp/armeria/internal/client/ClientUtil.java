@@ -20,6 +20,7 @@ import static java.util.Objects.requireNonNull;
 import java.net.URI;
 import java.util.concurrent.CompletableFuture;
 import java.util.function.BiFunction;
+import java.util.function.Consumer;
 import java.util.function.Function;
 
 import com.linecorp.armeria.client.Client;
@@ -200,9 +201,19 @@ public final class ClientUtil {
         }
     }
 
-    public static Throwable normalizeCancellationCause(Throwable cause) {
-        final Throwable peeled = Exceptions.peel(cause);
-        return peeled instanceof CancelledSubscriptionException ? AbortedStreamException.get() : peeled;
+    /**
+     * Runs the cancellation action if the first completion is exceptional.
+     */
+    public static void propagateCancellation(CompletableFuture<?> responseCompletion,
+                                             CompletableFuture<?> attemptCompletion,
+                                             Consumer<? super Throwable> cancel) {
+        CompletableFuture.anyOf(responseCompletion, attemptCompletion)
+                         .exceptionally(cause -> {
+                             final Throwable peeled = Exceptions.peel(cause);
+                             cancel.accept(peeled instanceof CancelledSubscriptionException ?
+                                           AbortedStreamException.get() : peeled);
+                             return null;
+                         });
     }
 
     private static <O extends Response> void completeLogIfIncomplete(ClientRequestContext ctx, O response) {
