@@ -26,7 +26,6 @@ import static com.linecorp.armeria.server.saml.SamlMessageUtil.validateSignature
 
 import java.util.Map;
 
-import org.joda.time.DateTime;
 import org.opensaml.messaging.context.MessageContext;
 import org.opensaml.saml.saml2.core.Issuer;
 import org.opensaml.saml.saml2.core.LogoutRequest;
@@ -91,7 +90,7 @@ final class SamlSingleLogoutFunction implements SamlServiceFunction {
     public HttpResponse serve(ServiceRequestContext ctx, AggregatedHttpRequest req,
                               String defaultHostname, SamlPortConfig portConfig) {
         try {
-            final MessageContext<LogoutRequest> messageContext;
+            final MessageContext/*<LogoutRequest>*/ messageContext;
             if (endpoint.bindingProtocol() == SamlBindingProtocol.HTTP_REDIRECT) {
                 messageContext = HttpRedirectBindingUtil.toSamlObject(req, SAML_REQUEST,
                                                                       idpConfigs, defaultIdpConfig,
@@ -103,7 +102,7 @@ final class SamlSingleLogoutFunction implements SamlServiceFunction {
 
             final String endpointUri = endpoint.toUriString(portConfig.scheme().uriText(),
                                                             defaultHostname, portConfig.port());
-            final LogoutRequest logoutRequest = messageContext.getMessage();
+            final LogoutRequest logoutRequest = SamlVersionSupport.message(messageContext, LogoutRequest.class);
             final SamlIdentityProviderConfig idp = validateAndGetIdPConfig(logoutRequest, endpointUri);
 
             if (endpoint.bindingProtocol() != SamlBindingProtocol.HTTP_REDIRECT) {
@@ -219,7 +218,7 @@ final class SamlSingleLogoutFunction implements SamlServiceFunction {
         final LogoutResponse logoutResponse = build(LogoutResponse.DEFAULT_ELEMENT_NAME);
         logoutResponse.setIssuer(me);
         logoutResponse.setID(requestIdManager.newId());
-        logoutResponse.setIssueInstant(DateTime.now());
+        logoutResponse.setIssueInstant(SamlVersionSupport.toSamlTime(SamlVersionSupport.now()));
         logoutResponse.setStatus(status);
         logoutResponse.setInResponseTo(logoutRequest.getID());
 

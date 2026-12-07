@@ -20,7 +20,7 @@ import static com.linecorp.armeria.server.saml.HttpRedirectBindingUtil.fromDefla
 import static com.linecorp.armeria.server.saml.HttpRedirectBindingUtil.toDeflatedBase64;
 import static com.linecorp.armeria.server.saml.SamlMessageUtil.build;
 import static com.linecorp.armeria.server.saml.SamlMessageUtil.serialize;
-import static net.shibboleth.utilities.java.support.xml.SerializeSupport.nodeToString;
+import static net.shibboleth.shared.xml.SerializeSupport.nodeToString;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
@@ -32,7 +32,6 @@ import java.nio.charset.StandardCharsets;
 import java.util.Base64;
 import java.util.zip.Deflater;
 
-import org.joda.time.DateTime;
 import org.junit.jupiter.api.Test;
 import org.opensaml.core.xml.XMLObject;
 import org.opensaml.saml.saml2.core.Issuer;
@@ -143,7 +142,7 @@ class HttpRedirectBindingUtilTest {
     private static LogoutRequest newLogoutRequest() {
         final LogoutRequest logoutRequest = build(LogoutRequest.DEFAULT_ELEMENT_NAME);
         logoutRequest.setID("test-logout-id");
-        logoutRequest.setIssueInstant(DateTime.now());
+        logoutRequest.setIssueInstant(SamlVersionSupport.toSamlTime(SamlVersionSupport.now()));
 
         final Issuer issuer = build(Issuer.DEFAULT_ELEMENT_NAME);
         issuer.setValue("http://idp.example.com/redirect");
