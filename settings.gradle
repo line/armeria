@@ -233,6 +233,7 @@ includeWithFlags ':xds-validator',                       'java', 'publish', 'rel
 includeWithFlags ':xds-pgv-shaded',                      'java', 'publish', 'relocate', 'no_aggregation'
 includeWithFlags ':zookeeper3',                          'java', 'publish', 'relocate', 'native'
 includeWithFlags ':saml',                                'java', 'publish', 'relocate', 'native'
+includeWithFlags ':saml5',                               'java17', 'publish', 'relocate', 'native', 'no_aggregation'
 includeWithFlags ':bucket4j',                            'java', 'publish', 'relocate', 'native'
 includeWithFlags ':consul',                              'java', 'publish', 'relocate', 'native'
 includeWithFlags ':nacos',                               'java', 'publish', 'relocate', 'native'
@@ -290,8 +291,6 @@ includeWithFlags ':it:xds-controlplane-api',                   'java17'
 includeWithFlags ':it:xds-istio',                              'java17', 'relocate'
 includeWithFlags ':it:xds-bootstrap-customizer',               'java17', 'relocate'
 includeWithFlags ':it:xds-no-validation',                      'java17', 'relocate'
-includeWithFlags ':jetty9.3',                                  'java', 'relocate'
-project(':jetty9.3').projectDir = file('jetty/jetty9.3')
 includeWithFlags ':testing-internal',                          'java', 'relocate'
 includeWithFlags ':thrift0.12',                                'java', 'relocate'
 project(':thrift0.12').projectDir = file('thrift/thrift0.12')

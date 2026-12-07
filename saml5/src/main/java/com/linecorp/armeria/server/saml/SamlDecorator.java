@@ -26,7 +26,6 @@ import static java.util.Objects.requireNonNull;
 
 import java.util.concurrent.CompletionStage;
 
-import org.joda.time.DateTime;
 import org.opensaml.messaging.context.MessageContext;
 import org.opensaml.saml.common.messaging.context.SAMLBindingContext;
 import org.opensaml.saml.saml2.core.AuthnContext;
@@ -131,8 +130,8 @@ final class SamlDecorator extends SimpleDecoratingHttpService {
                 final String defaultHostname =
                         firstNonNull(sp.hostname(), ctx.config().virtualHost().defaultHostname());
                 final AuthnRequest request = createAuthRequest(idp, defaultHostname);
-                final MessageContext<AuthnRequest> messageContext = new MessageContext<>();
-                messageContext.setMessage(request);
+                final MessageContext/*<AuthnRequest>*/ messageContext =
+                        SamlVersionSupport.newMessageContext(request);
                 return new MessageContextAndIdpConfig(messageContext, idp);
             }).thenCompose(arg -> {
                 return ssoHandler.beforeInitiatingSso(ctx, req, arg.messageContext, arg.idpConfig)
@@ -148,14 +147,14 @@ final class SamlDecorator extends SimpleDecoratingHttpService {
                 try {
                     if (endpoint.bindingProtocol() == SamlBindingProtocol.HTTP_REDIRECT) {
                         return responseWithLocation(toRedirectionUrl(
-                                arg.messageContext.getMessage(),
+                                SamlVersionSupport.message(arg.messageContext, AuthnRequest.class),
                                 endpoint.toUriString(), SAML_REQUEST,
                                 signingCredential, sp.signatureAlgorithm(),
                                 relayState));
                     } else {
                         // signing can incur a blocking call
                         final String value = toSignedBase64(
-                                arg.messageContext.getMessage(),
+                                SamlVersionSupport.message(arg.messageContext, AuthnRequest.class),
                                 signingCredential,
                                 sp.signatureAlgorithm());
                         final HttpData body = getSsoForm(endpoint.toUriString(),
@@ -191,7 +190,7 @@ final class SamlDecorator extends SimpleDecoratingHttpService {
         issuer.setValue(myEntityId);
         authnRequest.setIssuer(issuer);
 
-        authnRequest.setIssueInstant(DateTime.now());
+        authnRequest.setIssueInstant(SamlVersionSupport.toSamlTime(SamlVersionSupport.now()));
         authnRequest.setDestination(idp.ssoEndpoint().toUriString());
         authnRequest.setID(requestIdManager.newId());
 
@@ -213,7 +212,7 @@ final class SamlDecorator extends SimpleDecoratingHttpService {
         authnRequest.setNameIDPolicy(nameIdPolicy);
 
         final AuthnContextClassRef passwordAuthnCtxRef = build(AuthnContextClassRef.DEFAULT_ELEMENT_NAME);
-        passwordAuthnCtxRef.setAuthnContextClassRef(AuthnContext.PASSWORD_AUTHN_CTX);
+        SamlVersionSupport.setAuthnContextUri(passwordAuthnCtxRef, AuthnContext.PASSWORD_AUTHN_CTX);
 
         final RequestedAuthnContext requestedAuthnContext = build(RequestedAuthnContext.DEFAULT_ELEMENT_NAME);
         requestedAuthnContext.setComparison(AuthnContextComparisonTypeEnumeration.EXACT);
@@ -228,10 +227,10 @@ final class SamlDecorator extends SimpleDecoratingHttpService {
      * An immutable object holder for {@link MessageContext} and {@link SamlIdentityProviderConfig}.
      */
     private static final class MessageContextAndIdpConfig {
-        private final MessageContext<AuthnRequest> messageContext;
+        private final MessageContext/*<AuthnRequest>*/ messageContext;
         private final SamlIdentityProviderConfig idpConfig;
 
-        private MessageContextAndIdpConfig(MessageContext<AuthnRequest> messageContext,
+        private MessageContextAndIdpConfig(MessageContext/*<AuthnRequest>*/ messageContext,
                                            SamlIdentityProviderConfig idpConfig) {
             this.messageContext = messageContext;
             this.idpConfig = idpConfig;

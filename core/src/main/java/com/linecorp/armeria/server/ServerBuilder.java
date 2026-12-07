@@ -45,11 +45,13 @@ import java.util.ArrayList;
 import java.util.Collection;
 import java.util.Collections;
 import java.util.Comparator;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Map.Entry;
 import java.util.Optional;
 import java.util.ServiceLoader;
+import java.util.Set;
 import java.util.concurrent.Executor;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
@@ -199,7 +201,7 @@ public final class ServerBuilder implements ConnectionLevelSetters, TlsSetters,
     @VisibleForTesting
     final VirtualHostBuilder virtualHostTemplate = new VirtualHostBuilder(this, false);
     private final VirtualHostBuilder defaultVirtualHostBuilder = new VirtualHostBuilder(this, true);
-    private final List<VirtualHostBuilder> virtualHostBuilders = new ArrayList<>();
+    private final Set<VirtualHostBuilder> virtualHostBuilders = new LinkedHashSet<>();
 
     EventLoopGroup workerGroup = CommonPools.workerGroup();
     private boolean shutdownWorkerGroupOnStop;
@@ -1947,7 +1949,9 @@ public final class ServerBuilder implements ConnectionLevelSetters, TlsSetters,
         // Look for a virtual host that has already been made and reuse it.
         final Optional<VirtualHostBuilder> vhost =
                 virtualHostBuilders.stream()
-                                   .filter(v -> v.port() == port && v.defaultVirtualHost())
+                                   .filter(v -> v.port() == port &&
+                                                v.defaultVirtualHost() &&
+                                                v.serverPort() == null)
                                    .findFirst();
         if (vhost.isPresent()) {
             return vhost.get();
@@ -1961,7 +1965,7 @@ public final class ServerBuilder implements ConnectionLevelSetters, TlsSetters,
     /**
      * Adds the <a href="https://en.wikipedia.org/wiki/Virtual_hosting#Port-based">port-based virtual host</a>
      * with the specified {@link ServerPort}. This method can be used to bind a virtual host to a
-     * random port (port 0).
+     * random port (port 0). For a fixed TCP port, this method is equivalent to {@link #virtualHost(int)}.
      *
      * <p>Note that you cannot configure TLS to the port-based virtual host. Configure it to the
      * {@link ServerBuilder} or a {@linkplain #virtualHost(String) name-based virtual host}.
@@ -1989,6 +1993,12 @@ public final class ServerBuilder implements ConnectionLevelSetters, TlsSetters,
     @UnstableApi
     public VirtualHostBuilder virtualHost(ServerPort serverPort) {
         requireNonNull(serverPort, "serverPort");
+
+        // Both overloads must reuse the same builder for a fixed TCP port.
+        final int port = serverPort.localAddress().getPort();
+        if (port > 0 && !serverPort.isDomainSocket()) {
+            return virtualHost(port);
+        }
 
         // Look for a virtual host that has already been made with the same ServerPort instance.
         final Optional<VirtualHostBuilder> vhost =
@@ -2594,21 +2604,12 @@ public final class ServerBuilder implements ConnectionLevelSetters, TlsSetters,
                        port.protocols(), HTTP, HTTPS);
         }
 
-        // The port numbers of port-based virtual hosts must exist in 'ServerPort's.
-        final List<VirtualHost> portBasedVirtualHosts = virtualHosts.stream()
-                                                                    .filter(v -> v.port() > 0)
-                                                                    .collect(toImmutableList());
+        // A virtual host configured by port number must have a matching TCP listener.
         final List<Integer> portNumbers = this.ports.stream()
+                                                    .filter(port -> !port.isDomainSocket())
                                                     .map(port -> port.localAddress().getPort())
                                                     .filter(port -> port > 0)
                                                     .collect(toImmutableList());
-        for (VirtualHost virtualHost : portBasedVirtualHosts) {
-            final int virtualHostPort = virtualHost.port();
-            final boolean portMatched = portNumbers.stream().anyMatch(port -> port == virtualHostPort);
-            checkState(portMatched, "virtual host port: %s (expected: one of %s)",
-                       virtualHostPort, portNumbers);
-        }
-
         for (VirtualHostBuilder vhb : virtualHostBuilders) {
             final ServerPort serverPort = vhb.serverPort();
             if (serverPort != null) {
@@ -2617,6 +2618,9 @@ public final class ServerBuilder implements ConnectionLevelSetters, TlsSetters,
                            "The ServerPort for a virtual host is not in the server's port list. " +
                            "Please add the ServerPort using port(ServerPort) before creating a virtual host." +
                            "(serverPort: %s)", serverPort);
+            } else if (vhb.port() > 0) {
+                checkState(portNumbers.contains(vhb.port()), "virtual host port: %s (expected: one of %s)",
+                           vhb.port(), portNumbers);
             }
         }
 

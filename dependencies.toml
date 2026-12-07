@@ -75,7 +75,6 @@ jetty11 = "11.0.26"
 jetty11-jstl = "11.0.0"
 # Jetty 12.1 changes the HttpConnection constructor and EndPoint interface.
 jetty12 = "12.0.40"
-jetty93 = "9.3.30.v20211001"
 jetty94 = "9.4.58.v20250814"
 jetty-alpn-api = "1.1.3.v20160715"
 jkube = "1.20.0"
@@ -128,8 +127,9 @@ nullaway-gradle-plugin = "3.3.0"
 okhttp2 = "2.7.5" # For testing
 okhttp3 = { strictly = "3.14.9" } # Not just for testing. Used in the Retrofit mudule.
 okhttp5 = "5.5.1" # For testing
-# Don"t upgrade OpenSAML to 4.x that requires Java 11.
+# Don't upgrade OpenSAML to 4.x that requires Java 11.
 opensaml = "3.4.6"
+opensaml5 = "5.2.3"
 osdetector = "1.7.3"
 # Used for kubernetes-chaos-tests
 picocli = "4.7.7"
@@ -747,25 +747,6 @@ version.ref = "jetty12"
 module = "org.eclipse.jetty.ee10:jetty-ee10-servlet"
 version.ref = "jetty12"
 
-[libraries.jetty93-annotations]
-module = "org.eclipse.jetty:jetty-annotations"
-exclusions = ["org.ow2.asm:asm", "org.ow2.asm:asm-commons"]
-version.ref = "jetty93"
-[libraries.jetty93-server]
-module = "org.eclipse.jetty:jetty-server"
-javadocs = "https://javadoc.io/doc/org.eclipse.jetty/jetty-server/9.3.30.v20211001/"
-version.ref = "jetty93"
-# jetty-webapp for testing interoperability with other servers.
-[libraries.jetty93-webapp]
-module = "org.eclipse.jetty:jetty-webapp"
-version.ref = "jetty93"
-[libraries.jetty93-apache-jsp]
-module = "org.eclipse.jetty:apache-jsp"
-version.ref = "jetty93"
-[libraries.jetty93-apache-jstl]
-module = "org.eclipse.jetty:apache-jstl"
-version.ref = "jetty93"
-
 [libraries.jetty94-annotations]
 module = "org.eclipse.jetty:jetty-annotations"
 exclusions = ["org.ow2.asm:asm", "org.ow2.asm:asm-commons"]
@@ -1130,6 +1111,8 @@ module = "io.reactivex.rxjava3:rxjava"
 version.ref = "rxjava3"
 javadocs = "http://reactivex.io/RxJava/3.x/javadoc/"
 
+[libraries.shibboleth-support]
+module = "net.shibboleth:shib-support"
 [libraries.shibboleth-utilities]
 module = "net.shibboleth.utilities:java-support"
 version.ref = "shibboleth-utilities"
@@ -1160,6 +1143,35 @@ version.ref = "opensaml"
 [libraries.opensaml-soap-impl]
 module = "org.opensaml:opensaml-soap-impl"
 version.ref = "opensaml"
+
+# An entry in [boms] would apply OpenSAML 5 constraints to saml's OpenSAML 3 classpath.
+[libraries.opensaml5-bom]
+module = "org.opensaml:opensaml-bom"
+version.ref = "opensaml5"
+[libraries.opensaml5-core-api]
+module = "org.opensaml:opensaml-core-api"
+[libraries.opensaml5-core-impl]
+module = "org.opensaml:opensaml-core-impl"
+[libraries.opensaml5-messaging-api]
+module = "org.opensaml:opensaml-messaging-api"
+[libraries.opensaml5-messaging-impl]
+module = "org.opensaml:opensaml-messaging-impl"
+[libraries.opensaml5-saml-api]
+module = "org.opensaml:opensaml-saml-api"
+[libraries.opensaml5-saml-impl]
+module = "org.opensaml:opensaml-saml-impl"
+[libraries.opensaml5-security-api]
+module = "org.opensaml:opensaml-security-api"
+[libraries.opensaml5-security-impl]
+module = "org.opensaml:opensaml-security-impl"
+[libraries.opensaml5-soap-api]
+module = "org.opensaml:opensaml-soap-api"
+[libraries.opensaml5-soap-impl]
+module = "org.opensaml:opensaml-soap-impl"
+[libraries.opensaml5-xmlsec-api]
+module = "org.opensaml:opensaml-xmlsec-api"
+[libraries.opensaml5-xmlsec-impl]
+module = "org.opensaml:opensaml-xmlsec-impl"
 
 [libraries.okhttp2]
 module = "com.squareup.okhttp:okhttp"
