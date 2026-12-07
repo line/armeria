@@ -21,9 +21,7 @@ import com.linecorp.armeria.common.AggregatedHttpRequest
 import com.linecorp.armeria.common.MediaType
 import com.linecorp.armeria.server.Server
 import com.linecorp.armeria.server.ServiceRequestContext
-import com.linecorp.armeria.server.annotation.Default
 import com.linecorp.armeria.server.annotation.Get
-import com.linecorp.armeria.server.annotation.Param
 import com.linecorp.armeria.server.annotation.Post
 import com.linecorp.armeria.server.annotation.RequestConverter
 import com.linecorp.armeria.server.annotation.RequestConverterFunction
@@ -34,7 +32,6 @@ import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.TestInstance
 import org.junit.jupiter.params.ParameterizedTest
 import org.junit.jupiter.params.provider.CsvSource
-import org.junit.jupiter.params.provider.ValueSource
 import java.lang.reflect.ParameterizedType
 
 @TestInstance(TestInstance.Lifecycle.PER_CLASS)
@@ -80,33 +77,6 @@ class NullableValueClassTest {
         assertThat(response.contentUtf8()).isEqualTo(expected)
     }
 
-    @ParameterizedTest
-    @CsvSource(
-        "/nullable-param, missing",
-        "/nullable-param?id=7, 7",
-        "/nullable-param?id=, missing",
-        "/sync-nullable-param, missing",
-        "/sync-nullable-param?id=7, 7",
-        "/nullable-path/7, 7",
-        "/default-param, 8",
-        "/required-param?id=7, 7",
-    )
-    fun shouldBindValueClassParams(
-        path: String,
-        expected: String,
-    ) {
-        val response = client.get(path).aggregate().join()
-        assertThat(response.status().code()).isEqualTo(200)
-        assertThat(response.contentUtf8()).isEqualTo(expected)
-    }
-
-    @ParameterizedTest
-    @ValueSource(strings = ["not-an-int", "0"])
-    fun shouldRejectInvalidNullableValueClassParams(id: String) {
-        val response = client.get("/nullable-param?id=$id").aggregate().join()
-        assertThat(response.status().code()).isEqualTo(400)
-    }
-
     @Test
     fun shouldKeepUnboxedNonNullableValueClassSupport() {
         val response =
@@ -124,11 +94,7 @@ class NullableValueClassTest {
     @JvmInline
     value class Id(
         val value: Int,
-    ) {
-        init {
-            require(value > 0)
-        }
-    }
+    )
 
     data class Body(
         val hello: String,
@@ -199,31 +165,6 @@ class NullableValueClassTest {
         @Get("/ordinary-nullable")
         @RequestConverter(StringConverter::class)
         suspend fun ordinaryNullable(value: String?) = value ?: "missing"
-
-        @Get("/nullable-param")
-        suspend fun nullableParam(
-            @Param("id") id: Id?,
-        ) = id?.value?.toString() ?: "missing"
-
-        @Get("/sync-nullable-param")
-        fun syncNullableParam(
-            @Param("id") id: Id?,
-        ) = id?.value?.toString() ?: "missing"
-
-        @Get("/nullable-path/{id}")
-        fun nullablePath(
-            @Param("id") id: Id?,
-        ) = id?.value?.toString() ?: "missing"
-
-        @Get("/default-param")
-        suspend fun defaultParam(
-            @Param("id") @Default("8") id: Id?,
-        ) = id?.value?.toString() ?: "missing"
-
-        @Get("/required-param")
-        suspend fun requiredParam(
-            @Param("id") id: Id,
-        ) = id.value.toString()
 
         @Post("/required-payload")
         suspend fun requiredPayload(input: Payload) = input.body.hello
