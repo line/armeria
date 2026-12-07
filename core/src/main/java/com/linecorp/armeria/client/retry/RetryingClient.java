@@ -277,9 +277,8 @@ public final class RetryingClient extends AbstractRetryingClient<HttpRequest, Ht
             });
             return;
         }
-        final CompletableFuture<Void> responseCompletion = returnedRes.whenComplete();
-        if (responseCompletion.isDone()) {
-            responseCompletion.handle((result, cause) -> {
+        if (returnedRes.isComplete()) {
+            returnedRes.whenComplete().handle((result, cause) -> {
                 final Throwable abortCause;
                 if (cause != null) {
                     abortCause = cause;
@@ -316,8 +315,12 @@ public final class RetryingClient extends AbstractRetryingClient<HttpRequest, Ht
             return;
         }
 
-        ClientUtil.propagateCancellation(responseCompletion, derivedCtx.log().whenComplete(),
-                                         derivedCtx::cancel);
+        CompletableFuture.anyOf(returnedRes.whenComplete(),
+                                derivedCtx.log().whenComplete())
+                         .exceptionally(cause -> {
+                             derivedCtx.cancel(ClientUtil.normalizeCancellationCause(cause));
+                             return null;
+                         });
 
         final RetryConfig<HttpResponse> config = mappedRetryConfig(ctx);
         if (!initialAttempt) {
@@ -347,7 +350,11 @@ public final class RetryingClient extends AbstractRetryingClient<HttpRequest, Ht
                                            (context, cause) -> HttpResponse.ofFailure(cause), ctxReq, false);
         }
 
-        ClientUtil.propagateCancellation(responseCompletion, response.whenComplete(), response::abort);
+        CompletableFuture.anyOf(returnedRes.whenComplete(), response.whenComplete())
+                         .exceptionally(cause -> {
+                             response.abort(ClientUtil.normalizeCancellationCause(cause));
+                             return null;
+                         });
 
         if (!ctx.exchangeType().isResponseStreaming() || config.requiresResponseTrailers()) {
             response.aggregate().handle((aggregated, cause) -> {
@@ -424,11 +431,14 @@ public final class RetryingClient extends AbstractRetryingClient<HttpRequest, Ht
                                                            retryConfig.maxContentLength());
                         final HttpResponse duplicated = duplicator.duplicate();
                         duplicator.close();
-                        ClientUtil.propagateCancellation(returnedRes.whenComplete(), duplicated.whenComplete(),
-                                                         cause -> {
-                                                             truncatingHttpResponse.abort(cause);
-                                                             duplicated.abort(cause);
-                                                         });
+                        CompletableFuture.anyOf(returnedRes.whenComplete(), duplicated.whenComplete())
+                                         .exceptionally(cause -> {
+                                             final Throwable abortCause =
+                                                     ClientUtil.normalizeCancellationCause(cause);
+                                             truncatingHttpResponse.abort(abortCause);
+                                             duplicated.abort(abortCause);
+                                             return null;
+                                         });
 
                         final RetryRuleWithContent<HttpResponse> ruleWithContent =
                                 retryConfig.retryRuleWithContent();

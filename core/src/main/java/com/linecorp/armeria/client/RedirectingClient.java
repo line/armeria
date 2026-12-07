@@ -171,9 +171,8 @@ final class RedirectingClient extends SimpleDecoratingHttpClient {
             return;
         }
 
-        final CompletableFuture<Void> responseCompletion = redirectCtx.responseWhenComplete();
-        if (responseCompletion.isDone()) {
-            responseCompletion.handle((result, cause) -> {
+        if (redirectCtx.responseWhenComplete().isDone()) {
+            redirectCtx.responseWhenComplete().handle((result, cause) -> {
                 final Throwable abortCause;
                 if (cause != null) {
                     abortCause = cause;
@@ -198,15 +197,23 @@ final class RedirectingClient extends SimpleDecoratingHttpClient {
             return;
         }
 
-        ClientUtil.propagateCancellation(responseCompletion, derivedCtx.log().whenComplete(),
-                                         derivedCtx::cancel);
+        CompletableFuture.anyOf(redirectCtx.responseWhenComplete(),
+                                derivedCtx.log().whenComplete())
+                         .exceptionally(cause -> {
+                             derivedCtx.cancel(ClientUtil.normalizeCancellationCause(cause));
+                             return null;
+                         });
 
         final HttpRequest req = derivedCtx.request();
         assert req != null;
         final HttpResponse response = executeWithFallback(unwrap(), derivedCtx,
                                                           (context, cause) -> HttpResponse.ofFailure(cause),
                                                           req, true);
-        ClientUtil.propagateCancellation(responseCompletion, response.whenComplete(), response::abort);
+        CompletableFuture.anyOf(redirectCtx.responseWhenComplete(), response.whenComplete())
+                         .exceptionally(cause -> {
+                             response.abort(ClientUtil.normalizeCancellationCause(cause));
+                             return null;
+                         });
         derivedCtx.log().whenAvailable(RequestLogProperty.RESPONSE_HEADERS).thenAccept(log -> {
             if (log.isAvailable(RequestLogProperty.RESPONSE_CAUSE)) {
                 final Throwable cause = log.responseCause();
