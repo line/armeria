@@ -91,7 +91,7 @@ final class AnnotatedServiceTypeUtil {
                 @Nullable
                 @Override
                 protected Function<String, ?> computeValue(Class<?> type) {
-                    return getCreatorMethod(type);
+                    return getStringConverter(type);
                 }
             };
 
@@ -132,27 +132,19 @@ final class AnnotatedServiceTypeUtil {
         }
     }
 
-    /**
-     * Try to get a function that can create an instance of type {@code clazz} with a single
-     * {@link String} argument.
-     * @param <T> the expected resulting type
-     * @param clazz the class being introspected
-     * @return a function that takes a {@link String} and produces a {@code T}
-     */
-    @SuppressWarnings("unchecked")
     @Nullable
-    static <T> Function<String, T> getCreatorMethod(Class<T> clazz) {
+    private static Function<String, ?> getStringConverter(Class<?> clazz) {
         final MethodHandle methodHandle = Stream.of("of", "valueOf", "fromString")
                      .map((methodName) -> getPublicStaticMethodHandle(clazz, methodName))
                      .filter(Objects::nonNull)
                      .findFirst()
                      .orElseGet(() -> getStringConstructorMethodHandle(clazz));
         if (methodHandle == null) {
-            return null;
+            return KotlinUtil.valueClassConverter(clazz, AnnotatedServiceTypeUtil::stringToType);
         }
         return str -> {
             try {
-                return (T) methodHandle.invokeWithArguments(str);
+                return methodHandle.invokeWithArguments(str);
             } catch (InvocationTargetException e) {
                 final Throwable cause = e.getCause();
                 assert cause != null;
