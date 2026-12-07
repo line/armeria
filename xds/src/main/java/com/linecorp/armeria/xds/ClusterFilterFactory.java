@@ -16,6 +16,8 @@
 
 package com.linecorp.armeria.xds;
 
+import static com.linecorp.armeria.internal.client.ClientUtil.normalizeSniHostname;
+
 import java.util.Set;
 
 import com.google.common.base.MoreObjects;
@@ -142,6 +144,20 @@ final class ClusterFilterFactory {
             clientTlsSpec = clientTlsSpec.toBuilder().alpnProtocols(alpnOverride).build();
         }
         ctx.setClientTlsSpec(clientTlsSpec);
+
+        final RouteCluster routeCluster = ctx.attr(XdsCommonUtil.ROUTE_CLUSTER);
+        final HttpProtocolOptions protocolOptions =
+                routeCluster != null ? routeCluster.clusterSnapshot().httpProtocolOptions() : null;
+        String sniHostname = null;
+        if (protocolOptions != null && protocolOptions.getUpstreamHttpProtocolOptions().getAutoSni()) {
+            sniHostname = normalizeSniHostname(ctx.host());
+        }
+        if (sniHostname == null) {
+            sniHostname = normalizeSniHostname(transportSocket.sniHostname(endpoint));
+        }
+        if (sniHostname != null) {
+            ctx.setSniHostname(sniHostname);
+        }
     }
 
     @Override
