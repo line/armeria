@@ -431,6 +431,14 @@ public final class RetryingClient extends AbstractRetryingClient<HttpRequest, Ht
                                                            retryConfig.maxContentLength());
                         final HttpResponse duplicated = duplicator.duplicate();
                         duplicator.close();
+                        CompletableFuture.anyOf(returnedRes.whenComplete(), duplicated.whenComplete())
+                                         .exceptionally(cause -> {
+                                             final Throwable abortCause =
+                                                     ClientUtil.normalizeCancellationCause(cause);
+                                             truncatingHttpResponse.abort(abortCause);
+                                             duplicated.abort(abortCause);
+                                             return null;
+                                         });
 
                         final RetryRuleWithContent<HttpResponse> ruleWithContent =
                                 retryConfig.retryRuleWithContent();
