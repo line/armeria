@@ -316,7 +316,7 @@ public final class RetryingClient extends AbstractRetryingClient<HttpRequest, Ht
         }
 
         CompletableFuture.anyOf(returnedRes.whenComplete(),
-                                derivedCtx.log().whenComplete().thenApply(unused -> null))
+                                derivedCtx.log().whenComplete())
                          .exceptionally(cause -> {
                              derivedCtx.cancel(ClientUtil.normalizeCancellationCause(cause));
                              return null;

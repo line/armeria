@@ -198,7 +198,7 @@ final class RedirectingClient extends SimpleDecoratingHttpClient {
         }
 
         CompletableFuture.anyOf(redirectCtx.responseWhenComplete(),
-                                derivedCtx.log().whenComplete().thenApply(unused -> null))
+                                derivedCtx.log().whenComplete())
                          .exceptionally(cause -> {
                              derivedCtx.cancel(ClientUtil.normalizeCancellationCause(cause));
                              return null;

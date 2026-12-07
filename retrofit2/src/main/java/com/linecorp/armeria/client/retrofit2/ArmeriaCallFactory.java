@@ -182,8 +182,13 @@ final class ArmeriaCallFactory implements Factory {
                 throw new IllegalStateException("executed already");
             }
             executionStateUpdater.compareAndSet(this, ExecutionState.IDLE, ExecutionState.RUNNING);
-            final HttpResponse newResponse = isCanceled() ? HttpResponse.ofFailure(
-                    AbstractSubscriber.newCancelledException()) : doCall(callFactory, request);
+            if (isCanceled()) {
+                final HttpResponse cancelledResponse = HttpResponse.ofFailure(
+                        AbstractSubscriber.newCancelledException());
+                httpResponse = cancelledResponse;
+                return cancelledResponse;
+            }
+            final HttpResponse newResponse = doCall(callFactory, request);
             httpResponse = newResponse;
             if (isCanceled()) {
                 newResponse.abort();
