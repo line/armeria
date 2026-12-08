@@ -102,8 +102,6 @@ final class HttpClientFactory implements ClientFactory {
     private final long pingIntervalMillis;
     private final long maxConnectionAgeMillis;
     private final double maxConnectionAgeJitterRate;
-    private final boolean replaceConnectionOnMaxAge;
-    private final long connectionReplacementLeadTimeMillis;
     private final long replacementTimeoutMillis;
     private final int maxNumRequestsPerConnection;
     private final boolean useHttp2Preface;
@@ -191,9 +189,6 @@ final class HttpClientFactory implements ClientFactory {
         http1HeaderNaming = options.http1HeaderNaming();
         maxConnectionAgeMillis = options.maxConnectionAgeMillis();
         maxConnectionAgeJitterRate = options.maxConnectionAgeJitterRate();
-        replaceConnectionOnMaxAge = options.replaceConnectionOnMaxAge();
-        connectionReplacementLeadTimeMillis = options.connectionReplacementLeadTimeMillis();
-        connectionReplacementLeadTimeMillis = options.maxConnectionAgeConfig().replacementLeadTimeMillis();
         if (options.replaceRetiringConnections()) {
             // A retiring connection waits for the replacement as long as a request would wait to connect.
             final Integer connectTimeoutMillis =
@@ -285,10 +280,8 @@ final class HttpClientFactory implements ClientFactory {
 
     double maxConnectionAgeJitterRate() {
         return maxConnectionAgeJitterRate;
-    boolean replaceConnectionOnMaxAge() {
-        return replaceConnectionOnMaxAge;
-    long connectionReplacementLeadTimeMillis() {
-        return connectionReplacementLeadTimeMillis;
+    }
+
     /**
      * Returns how long a retiring connection waits for its replacement, or {@code 0} if retiring connections
      * are not replaced.

@@ -48,15 +48,12 @@ final class Http1ClientKeepAliveHandler extends Http1KeepAliveHandler {
     Http1ClientKeepAliveHandler(Channel channel, Http1ResponseDecoder decoder,
                                 Timer keepAliveTimer, long idleTimeoutMillis, long pingIntervalMillis,
                                 long maxConnectionAgeMillis, double maxConnectionAgeJitterRate,
-                                int maxNumRequestsPerConnection, boolean keepAliveOnPing) {
+                                long replacementTimeoutMillis, int maxNumRequestsPerConnection,
+                                boolean keepAliveOnPing) {
         super(channel, "client", keepAliveTimer, idleTimeoutMillis,
               pingIntervalMillis, maxConnectionAgeMillis, maxConnectionAgeJitterRate,
-                                long maxConnectionAgeMillis, long replacementLeadTimeMillis,
-                                long maxConnectionAgeMillis, long replacementTimeoutMillis,
-                                int maxNumRequestsPerConnection, boolean keepAliveOnPing) {
-        super(channel, "client", keepAliveTimer, idleTimeoutMillis,
-              pingIntervalMillis, maxConnectionAgeMillis, replacementTimeoutMillis,
-              maxNumRequestsPerConnection, keepAliveOnPing, ConnectionEventListener.get(channel));
+              replacementTimeoutMillis, maxNumRequestsPerConnection, keepAliveOnPing,
+              ConnectionEventListener.get(channel));
         this.channel = channel;
         httpSession = HttpSession.get(requireNonNull(channel, "channel"));
         this.decoder = requireNonNull(decoder, "decoder");

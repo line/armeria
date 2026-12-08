@@ -348,6 +348,8 @@ class ClientConnectionReplacementTest {
                             .connectionPoolListener(listener)
                             .connectTimeoutMillis(CONNECT_TIMEOUT_MILLIS)
                             .maxConnectionAgeMillis(MAX_CONNECTION_AGE_MILLIS)
+                            // The timing assertions assume every connection retires at the same age.
+                            .maxConnectionAgeJitterRate(0)
                             .replaceRetiringConnections(true)
                             .tlsNoVerify();
     }

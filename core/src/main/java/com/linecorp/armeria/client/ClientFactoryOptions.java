@@ -257,23 +257,8 @@ public final class ClientFactoryOptions
                                        Flags.defaultMaxClientConnectionAgeJitterRate(),
                                        KeepAliveHandlerUtil::validateMaxConnectionAgeJitterRate,
                                        (oldValue, newValue) -> newValue);
-     * Whether an HTTP/2 connection that reached its max connection age keeps serving requests until
-     * a new connection to the same endpoint is established or fails to connect, so that the max age
-     * rotation does not make a request wait for a new connection. The old connection is closed once its
-     * new connection is ready. The connections to an endpoint are replaced one after another, so the old
-     * connection may outlive its max age by the time it takes to establish a new connection for each
-     * connection to that endpoint. Only a connection that served at least one request is replaced, so that
-     * an endpoint that stopped receiving requests is not kept connected forever. HTTP/1 and WebSocket
-     * connections are always closed at their max age.
-     * This option has no effect unless {@link #MAX_CONNECTION_AGE_MILLIS} is set, and is disabled by
-     * default.
-     * How long before a connection reaches its max age the client opens a replacement connection to the same
-     * endpoint, in milliseconds. {@code 0}, the default, disables the replacement. It must not be greater
-     * than {@link #MAX_CONNECTION_AGE_MILLIS} unless the max age is disabled, or
-     * {@link ClientFactoryBuilder#build()} fails.
-     * The client-side max age of a connection, and how a connection is replaced before it reaches that age.
-     * {@link ClientFactoryBuilder} keeps it consistent with {@link #MAX_CONNECTION_AGE_MILLIS}.
-     * By default, the replacement is disabled.
+
+    /**
      * Whether a connection that reaches its max connection age or its max number of requests stays
      * open until an attempt to open a replacement connection to the same endpoint completes, so that
      * requests do not wait for a new connection when it retires. The next request that uses the retiring
@@ -659,12 +644,9 @@ public final class ClientFactoryOptions
     @UnstableApi
     public double maxConnectionAgeJitterRate() {
         return get(MAX_CONNECTION_AGE_JITTER_RATE);
-     * Returns whether an HTTP/2 connection that reached its max age keeps serving requests until a new
-     * connection to the same endpoint is established.
-     * Returns how long before a connection reaches its max age the client opens a replacement connection to
-     * the same endpoint, in milliseconds. {@code 0} means the replacement is disabled.
-     * Returns the client-side max age of a connection, and how a connection is replaced before it reaches
-     * that age.
+    }
+
+    /**
      * Returns whether a connection that reaches its max connection age or its max number of requests stays
      * open until an attempt to open a replacement connection to the same endpoint completes.
      *

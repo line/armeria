@@ -32,17 +32,13 @@ final class Http2ClientKeepAliveHandler extends Http2KeepAliveHandler {
     Http2ClientKeepAliveHandler(Channel channel, Http2FrameWriter frameWriter, Timer keepAliveTimer,
                                 long idleTimeoutMillis, long pingIntervalMillis,
                                 long maxConnectionAgeMillis, double maxConnectionAgeJitterRate,
-                                int maxNumRequestsPerConnection, boolean keepAliveOnPing) {
+                                long replacementTimeoutMillis, int maxNumRequestsPerConnection,
+                                boolean keepAliveOnPing) {
 
         super(channel, frameWriter, "client", keepAliveTimer,
               idleTimeoutMillis, pingIntervalMillis, maxConnectionAgeMillis, maxConnectionAgeJitterRate,
-                                long maxConnectionAgeMillis, long replacementLeadTimeMillis,
-                                long maxConnectionAgeMillis, long replacementTimeoutMillis,
-                                int maxNumRequestsPerConnection, boolean keepAliveOnPing) {
-
-        super(channel, frameWriter, "client", keepAliveTimer,
-              idleTimeoutMillis, pingIntervalMillis, maxConnectionAgeMillis, replacementTimeoutMillis,
-              maxNumRequestsPerConnection, keepAliveOnPing, ConnectionEventListener.get(channel));
+              replacementTimeoutMillis, maxNumRequestsPerConnection, keepAliveOnPing,
+              ConnectionEventListener.get(channel));
         this.channel = channel;
     }
 

@@ -104,11 +104,7 @@ public abstract class AbstractKeepAliveHandler implements KeepAliveHandler {
     protected AbstractKeepAliveHandler(Channel channel, String name, Timer keepAliveTimer,
                                        long idleTimeoutMillis, long pingIntervalMillis,
                                        long maxConnectionAgeMillis, double maxConnectionAgeJitterRate,
-                                       long maxNumRequestsPerConnection, boolean keepAliveOnPing,
-                                       ConnectionEventListener listener) {
-                                       long maxConnectionAgeMillis, long replacementLeadTimeMillis,
-                                       long maxConnectionAgeMillis, long replacementTimeoutMillis,
-                                       long maxNumRequestsPerConnection,
+                                       long replacementTimeoutMillis, long maxNumRequestsPerConnection,
                                        boolean keepAliveOnPing, ConnectionEventListener listener) {
         this.channel = channel;
         this.name = name;

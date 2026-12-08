@@ -64,17 +64,11 @@ public abstract class Http2KeepAliveHandler extends AbstractKeepAliveHandler {
     protected Http2KeepAliveHandler(Channel channel, Http2FrameWriter frameWriter, String name,
                                     Timer keepAliveTimer, long idleTimeoutMillis, long pingIntervalMillis,
                                     long maxConnectionAgeMillis, double maxConnectionAgeJitterRate,
-                                    int maxNumRequestsPerConnection, boolean keepAliveOnPing,
-                                    ConnectionEventListener listener) {
+                                    long replacementTimeoutMillis, int maxNumRequestsPerConnection,
+                                    boolean keepAliveOnPing, ConnectionEventListener listener) {
         super(channel, name, keepAliveTimer, idleTimeoutMillis, pingIntervalMillis,
-              maxConnectionAgeMillis, maxConnectionAgeJitterRate, maxNumRequestsPerConnection,
-                                    long maxConnectionAgeMillis, long replacementLeadTimeMillis,
-                                    long maxConnectionAgeMillis, long replacementTimeoutMillis,
-                                    int maxNumRequestsPerConnection, boolean keepAliveOnPing,
-                                    ConnectionEventListener listener) {
-        super(channel, name, keepAliveTimer, idleTimeoutMillis, pingIntervalMillis,
-              maxConnectionAgeMillis, replacementTimeoutMillis, maxNumRequestsPerConnection,
-              keepAliveOnPing, listener);
+              maxConnectionAgeMillis, maxConnectionAgeJitterRate, replacementTimeoutMillis,
+              maxNumRequestsPerConnection, keepAliveOnPing, listener);
         this.channel = requireNonNull(channel, "channel");
         this.frameWriter = requireNonNull(frameWriter, "frameWriter");
     }
