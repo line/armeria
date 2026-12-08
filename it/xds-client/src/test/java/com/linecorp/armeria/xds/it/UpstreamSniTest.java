@@ -20,11 +20,14 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.junit.jupiter.params.provider.Arguments.arguments;
 
+import java.security.MessageDigest;
 import java.security.SecureRandom;
 import java.time.Instant;
 import java.time.temporal.ChronoUnit;
+import java.util.Base64;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.TimeUnit;
+import java.util.function.Consumer;
 import java.util.stream.Stream;
 
 import javax.net.ssl.ExtendedSSLSession;
@@ -35,10 +38,13 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.RegisterExtension;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.Arguments;
+import org.junit.jupiter.params.provider.CsvSource;
 import org.junit.jupiter.params.provider.MethodSource;
 import org.junit.jupiter.params.provider.ValueSource;
 
 import com.google.common.collect.ImmutableList;
+import com.google.common.io.BaseEncoding;
+import com.google.protobuf.Any;
 
 import com.linecorp.armeria.client.BlockingWebClient;
 import com.linecorp.armeria.client.ClientFactory;
@@ -64,6 +70,11 @@ import com.linecorp.armeria.xds.client.endpoint.XdsRpcPreprocessor;
 
 import io.envoyproxy.envoy.config.bootstrap.v3.Bootstrap;
 import io.envoyproxy.envoy.config.cluster.v3.Cluster;
+import io.envoyproxy.envoy.extensions.transport_sockets.tls.v3.CertificateValidationContext.SystemRootCerts;
+import io.envoyproxy.envoy.extensions.transport_sockets.tls.v3.SubjectAltNameMatcher;
+import io.envoyproxy.envoy.extensions.transport_sockets.tls.v3.SubjectAltNameMatcher.SanType;
+import io.envoyproxy.envoy.extensions.transport_sockets.tls.v3.UpstreamTlsContext;
+import io.envoyproxy.envoy.type.matcher.v3.StringMatcher;
 import testing.xds.EchoService;
 
 class UpstreamSniTest {
@@ -224,6 +235,107 @@ class UpstreamSniTest {
     }
 
     @ParameterizedTest
+    @CsvSource({ "true, true", "true, false", "false, true", "false, false" })
+    void autoSniSanValidationReplacesConfiguredMatchers(boolean autoSniSanValidation, boolean typed)
+            throws Exception {
+        final Bootstrap bootstrap = configureTls(
+                bootstrap("http_protocol_options", TLS_OPTIONS, "", true), tls -> {
+                    tls.setAutoSniSanValidation(autoSniSanValidation);
+                    final StringMatcher matcher = StringMatcher.newBuilder()
+                                                               .setExact("legacy.example.net").build();
+                    if (typed) {
+                        tls.getCommonTlsContextBuilder().getValidationContextBuilder()
+                           .addMatchTypedSubjectAltNames(SubjectAltNameMatcher.newBuilder()
+                                                                             .setSanType(SanType.DNS)
+                                                                             .setMatcher(matcher));
+                    } else {
+                        tls.getCommonTlsContextBuilder().getValidationContextBuilder()
+                           .addMatchSubjectAltNames(matcher);
+                    }
+                });
+        try (XdsBootstrap xdsBootstrap = XdsBootstrap.of(bootstrap);
+             XdsHttpPreprocessor preprocessor = XdsHttpPreprocessor.ofListener("listener", xdsBootstrap)) {
+            final BlockingWebClient client = WebClient.of(preprocessor).blocking();
+            if (autoSniSanValidation) {
+                assertThat(request(client)).startsWith("route.example.com|");
+            } else {
+                assertThatThrownBy(() -> request(client))
+                        .hasStackTraceContaining("Subject alternative name verification failed");
+            }
+        }
+    }
+
+    @ParameterizedTest
+    @ValueSource(booleans = { false, true })
+    void configuredSanMatchDoesNotOverrideSniValidation(boolean autoSniSanValidation) throws Exception {
+        final Bootstrap bootstrap = configureTls(
+                bootstrap("http_protocol_options", TLS_OPTIONS, "", true, "untrusted.example.net"), tls -> {
+                    tls.setAutoSniSanValidation(autoSniSanValidation);
+                    final SubjectAltNameMatcher matcher = SubjectAltNameMatcher.newBuilder()
+                            .setSanType(SanType.DNS)
+                            .setMatcher(StringMatcher.newBuilder().setExact("localhost"))
+                            .build();
+                    tls.getCommonTlsContextBuilder().getValidationContextBuilder()
+                       .addMatchTypedSubjectAltNames(matcher);
+                });
+        try (XdsBootstrap xdsBootstrap = XdsBootstrap.of(bootstrap);
+             XdsHttpPreprocessor preprocessor = XdsHttpPreprocessor.ofListener("listener", xdsBootstrap)) {
+            final BlockingWebClient client = WebClient.of(preprocessor).blocking();
+            if (autoSniSanValidation) {
+                assertThatThrownBy(() -> request(client))
+                        .hasStackTraceContaining("SSLHandshakeException")
+                        .hasStackTraceContaining("untrusted.example.net");
+            } else {
+                assertThat(request(client)).startsWith("untrusted.example.net|");
+            }
+        }
+    }
+
+    @ParameterizedTest
+    @CsvSource({ "true, true", "true, false", "false, true", "false, false" })
+    void autoSniSanValidationPreservesCertificatePins(boolean spki, boolean matching) throws Exception {
+        final byte[] encoded = spki ? cert.certificate().getPublicKey().getEncoded()
+                                    : cert.certificate().getEncoded();
+        final byte[] digest = MessageDigest.getInstance("SHA-256").digest(encoded);
+        if (!matching) {
+            digest[0] ^= 1;
+        }
+        final Bootstrap bootstrap = configureTls(
+                bootstrap("http_protocol_options", TLS_OPTIONS, "", true), tls -> {
+                    if (spki) {
+                        tls.getCommonTlsContextBuilder().getValidationContextBuilder()
+                           .addVerifyCertificateSpki(Base64.getEncoder().encodeToString(digest));
+                    } else {
+                        tls.getCommonTlsContextBuilder().getValidationContextBuilder()
+                           .addVerifyCertificateHash(BaseEncoding.base16().encode(digest));
+                    }
+                });
+        try (XdsBootstrap xdsBootstrap = XdsBootstrap.of(bootstrap);
+             XdsHttpPreprocessor preprocessor = XdsHttpPreprocessor.ofListener("listener", xdsBootstrap)) {
+            final BlockingWebClient client = WebClient.of(preprocessor).blocking();
+            if (matching) {
+                assertThat(request(client)).startsWith("route.example.com|");
+            } else {
+                assertThatThrownBy(() -> request(client))
+                        .hasStackTraceContaining("Certificate pin check failed");
+            }
+        }
+    }
+
+    @Test
+    void autoSniSanValidationPreservesCaVerification() throws Exception {
+        final Bootstrap bootstrap = configureTls(
+                bootstrap("http_protocol_options", TLS_OPTIONS, "", true), tls ->
+                        tls.getCommonTlsContextBuilder().getValidationContextBuilder()
+                           .clearTrustedCa().setSystemRootCerts(SystemRootCerts.getDefaultInstance()));
+        try (XdsBootstrap xdsBootstrap = XdsBootstrap.of(bootstrap);
+             XdsHttpPreprocessor preprocessor = XdsHttpPreprocessor.ofListener("listener", xdsBootstrap)) {
+            final BlockingWebClient client = WebClient.of(preprocessor).blocking();
+            assertThatThrownBy(() -> request(client)).hasStackTraceContaining("SSLHandshakeException");
+        }
+    }
+
+    @ParameterizedTest
     @ValueSource(strings = { "http_protocol_options", "http2_protocol_options" })
     void connectionsArePooledBySni(String protocol) {
         final Bootstrap bootstrap = bootstrap(protocol, TLS_OPTIONS, "", true, "");
@@ -248,6 +360,18 @@ class UpstreamSniTest {
     private static String request(BlockingWebClient client, String authority) {
         final RequestHeaders headers = RequestHeaders.builder(HttpMethod.GET, "/").authority(authority).build();
         return client.execute(HttpRequest.of(headers)).contentUtf8();
+    }
+
+    private static Bootstrap configureTls(Bootstrap bootstrap,
+                                          Consumer<UpstreamTlsContext.Builder> configurator)
+            throws Exception {
+        final Bootstrap.Builder builder = bootstrap.toBuilder();
+        final Cluster.Builder cluster = builder.getStaticResourcesBuilder().getClustersBuilder(0);
+        final UpstreamTlsContext.Builder tls = cluster.getTransportSocket().getTypedConfig()
+                                                     .unpack(UpstreamTlsContext.class).toBuilder();
+        configurator.accept(tls);
+        cluster.getTransportSocketBuilder().setTypedConfig(Any.pack(tls.build()));
+        return builder.build();
     }
 
     private static String sniAndConnection(ServiceRequestContext ctx) {

@@ -228,7 +228,8 @@ public final class TransportSocketSnapshot implements Snapshot<TransportSocket> 
                             "Set 'system_root_certs: \\{}' or provide trusted_ca.");
                 verifiersBuilder.add(TlsPeerVerifierFactory.noVerify());
             }
-            final List<TlsPeerVerifierFactory> verifierFactories = validationContext.peerVerifierFactories();
+            final List<TlsPeerVerifierFactory> verifierFactories =
+                    validationContext.peerVerifierFactories(autoSniSanValidation);
             if (!verifierFactories.isEmpty()) {
                 verifiersBuilder.addAll(verifierFactories);
             }
