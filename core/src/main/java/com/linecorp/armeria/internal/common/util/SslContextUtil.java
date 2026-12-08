@@ -57,6 +57,7 @@ import io.netty.handler.ssl.ApplicationProtocolNames;
 import io.netty.handler.ssl.ClientAuth;
 import io.netty.handler.ssl.SslContext;
 import io.netty.handler.ssl.SslContextBuilder;
+import io.netty.handler.ssl.SslProtocols;
 import io.netty.handler.ssl.SslProvider;
 import io.netty.handler.ssl.SupportedCipherSuiteFilter;
 import io.netty.util.ReferenceCountUtil;
@@ -212,11 +213,10 @@ public final class SslContextUtil {
 
     static void validateHttp2Ciphers(Set<String> ciphers, boolean tlsAllowUnsafeCiphers,
                                      Set<String> protocols) {
-        final boolean tls13Only =
-                protocols.contains("TLSv1.3") &&
-                protocols.stream().allMatch(protocol -> "TLSv1.3".equals(protocol) ||
-                                                        "SSLv2Hello".equals(protocol));
-        if (!tls13Only && !ciphers.contains(ESSENTIAL_HTTP2_TLS12_CIPHER_SUITE)) {
+        if (!protocols.contains(SslProtocols.TLS_v1_2)) {
+            return;
+        }
+        if (!ciphers.contains(ESSENTIAL_HTTP2_TLS12_CIPHER_SUITE)) {
             if (tlsAllowUnsafeCiphers) {
                 if (!warnedMissingEssentialCipherSuite) {
                     warnedMissingEssentialCipherSuite = true;
