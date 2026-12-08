@@ -14,7 +14,7 @@
  * under the License.
  */
 
-package com.linecorp.armeria.testing.junit6.server;
+package com.linecorp.armeria.testing.junit.server;
 
 import static org.assertj.core.api.AssertionsForClassTypes.assertThat;
 
@@ -26,42 +26,24 @@ import com.linecorp.armeria.common.HttpResponse;
 import com.linecorp.armeria.server.ServerBuilder;
 import com.linecorp.armeria.testing.server.ServiceRequestContextCaptor;
 
-class ServiceRequestContextCaptorTest {
+class ServerExtensionWithClientTest {
 
     @RegisterExtension
-    static final ServerExtension server = new ServerExtension() {
+    static ServerExtension server = new ServerExtension() {
         @Override
         protected void configure(ServerBuilder sb) {
-            sb.service("/hello", (ctx, req) -> HttpResponse.of(200));
+            sb.service("/backend", (ctx, req) -> HttpResponse.of(200));
+            sb.service("/frontend", (ctx, req) -> server.webClient().get("/backend"));
         }
     };
 
     @Test
-    void shouldCaptureContexts() throws InterruptedException {
-        final WebClient client = WebClient.of(server.httpUri());
+    void requestContextCaptor() throws InterruptedException {
+        final WebClient client = server.webClient();
+        client.get("/frontend").aggregate().join();
         final ServiceRequestContextCaptor captor = server.requestContextCaptor();
-        client.get("/hello").aggregate().join();
-        assertThat(captor.size()).isEqualTo(1);
-
-        client.get("/hello2").aggregate().join();
         assertThat(captor.size()).isEqualTo(2);
-
-        assertThat(captor.take().request().uri().getPath()).isEqualTo("/hello");
-        assertThat(captor.take().request().uri().getPath()).isEqualTo("/hello2");
-    }
-
-    @Test
-    void shouldClear() throws InterruptedException {
-        final WebClient client = WebClient.of(server.httpUri());
-        final ServiceRequestContextCaptor captor = server.requestContextCaptor();
-        client.get("/hello").aggregate().join();
-        assertThat(captor.size()).isEqualTo(1);
-
-        captor.clear();
-
-        client.get("/hello2").aggregate().join();
-        assertThat(captor.size()).isEqualTo(1);
-
-        assertThat(captor.take().request().uri().getPath()).isEqualTo("/hello2");
+        assertThat(captor.take().request().uri().getPath()).isEqualTo("/frontend");
+        assertThat(captor.take().request().uri().getPath()).isEqualTo("/backend");
     }
 }

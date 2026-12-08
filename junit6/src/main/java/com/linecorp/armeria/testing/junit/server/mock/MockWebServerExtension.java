@@ -14,7 +14,7 @@
  * under the License.
  */
 
-package com.linecorp.armeria.testing.junit6.server.mock;
+package com.linecorp.armeria.testing.junit.server.mock;
 
 import static java.util.Objects.requireNonNull;
 import static java.util.concurrent.TimeUnit.NANOSECONDS;
@@ -35,7 +35,7 @@ import com.linecorp.armeria.server.HttpService;
 import com.linecorp.armeria.server.Server;
 import com.linecorp.armeria.server.ServerBuilder;
 import com.linecorp.armeria.server.ServiceRequestContext;
-import com.linecorp.armeria.testing.junit6.server.ServerExtension;
+import com.linecorp.armeria.testing.junit.server.ServerExtension;
 
 /**
  * An {@link Extension} primarily for testing clients. {@link MockWebServerExtension} will start and stop a

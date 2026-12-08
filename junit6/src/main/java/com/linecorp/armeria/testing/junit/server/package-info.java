@@ -18,6 +18,6 @@
  * Server-side testing utilities.
  */
 @NonNullByDefault
-package com.linecorp.armeria.testing.junit6.server;
+package com.linecorp.armeria.testing.junit.server;
 
 import com.linecorp.armeria.common.annotation.NonNullByDefault;

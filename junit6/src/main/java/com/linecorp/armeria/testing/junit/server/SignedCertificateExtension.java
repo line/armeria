@@ -14,7 +14,7 @@
  * under the License.
  */
 
-package com.linecorp.armeria.testing.junit6.server;
+package com.linecorp.armeria.testing.junit.server;
 
 import static com.google.common.base.Preconditions.checkState;
 import static java.util.Objects.requireNonNull;
@@ -34,7 +34,7 @@ import com.linecorp.armeria.common.TlsKeyPair;
 import com.linecorp.armeria.common.annotation.Nullable;
 import com.linecorp.armeria.common.annotation.UnstableApi;
 import com.linecorp.armeria.internal.common.util.SignedCertificate;
-import com.linecorp.armeria.testing.junit6.common.AbstractAllOrEachExtension;
+import com.linecorp.armeria.testing.junit.common.AbstractAllOrEachExtension;
 
 /**
  * An {@link Extension} that provides a temporary signed certificate.

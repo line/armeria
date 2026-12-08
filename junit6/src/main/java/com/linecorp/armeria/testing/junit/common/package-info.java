@@ -15,9 +15,9 @@
  */
 
 /**
- * A mock server for use when testing clients.
+ * Common testing utilities.
  */
 @NonNullByDefault
-package com.linecorp.armeria.testing.junit6.server.mock;
+package com.linecorp.armeria.testing.junit.common;
 
 import com.linecorp.armeria.common.annotation.NonNullByDefault;

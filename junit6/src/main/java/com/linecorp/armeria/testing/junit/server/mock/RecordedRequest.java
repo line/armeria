@@ -14,7 +14,7 @@
  * under the License.
  */
 
-package com.linecorp.armeria.testing.junit6.server.mock;
+package com.linecorp.armeria.testing.junit.server.mock;
 
 import static java.util.Objects.requireNonNull;
 

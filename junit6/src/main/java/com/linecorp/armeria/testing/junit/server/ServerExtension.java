@@ -14,7 +14,7 @@
  * under the License.
  */
 
-package com.linecorp.armeria.testing.junit6.server;
+package com.linecorp.armeria.testing.junit.server;
 
 import static java.util.Objects.requireNonNull;
 
@@ -40,7 +40,7 @@ import com.linecorp.armeria.internal.testing.ServerRuleDelegate;
 import com.linecorp.armeria.server.Server;
 import com.linecorp.armeria.server.ServerBuilder;
 import com.linecorp.armeria.server.ServiceRequestContext;
-import com.linecorp.armeria.testing.junit6.common.AbstractAllOrEachExtension;
+import com.linecorp.armeria.testing.junit.common.AbstractAllOrEachExtension;
 import com.linecorp.armeria.testing.server.ServiceRequestContextCaptor;
 
 /**

@@ -14,7 +14,7 @@
  * under the License.
  */
 
-package com.linecorp.armeria.testing.junit6.server;
+package com.linecorp.armeria.testing.junit.server;
 
 import static org.assertj.core.api.AssertionsForClassTypes.assertThat;
 
@@ -26,12 +26,13 @@ import com.linecorp.armeria.common.HttpResponse;
 import com.linecorp.armeria.server.ServerBuilder;
 import com.linecorp.armeria.testing.server.ServiceRequestContextCaptor;
 
-class ServerExtensionWithClientTest {
+class ServerExtensionWithSecuredTest {
 
     @RegisterExtension
     static ServerExtension server = new ServerExtension() {
         @Override
         protected void configure(ServerBuilder sb) {
+            sb.tlsSelfSigned();
             sb.service("/backend", (ctx, req) -> HttpResponse.of(200));
             sb.service("/frontend", (ctx, req) -> server.webClient().get("/backend"));
         }
@@ -41,6 +42,7 @@ class ServerExtensionWithClientTest {
     void requestContextCaptor() throws InterruptedException {
         final WebClient client = server.webClient();
         client.get("/frontend").aggregate().join();
+
         final ServiceRequestContextCaptor captor = server.requestContextCaptor();
         assertThat(captor.size()).isEqualTo(2);
         assertThat(captor.take().request().uri().getPath()).isEqualTo("/frontend");

@@ -14,7 +14,7 @@
  * under the License.
  */
 
-package com.linecorp.armeria.testing.junit6.common;
+package com.linecorp.armeria.testing.junit.common;
 
 import java.util.concurrent.ThreadFactory;
 

@@ -8,9 +8,9 @@ dependencies {
         from project(':junit6').file("src/${sourceSet.name}/java")
         into "${project.ext.genSrcDir}/${sourceSet.name}/java"
         includeEmptyDirs = false
-        eachFile { path = path.replace('/testing/junit6/', '/testing/junit5/') }
+        eachFile { path = path.replace('/testing/junit/', '/testing/junit5/') }
         filteringCharset = 'UTF-8'
-        filter { line -> line.replace('armeria.testing.junit6.', 'armeria.testing.junit5.') }
+        filter { line -> line.replace('armeria.testing.junit.', 'armeria.testing.junit5.') }
     }
     sourceSet.java.srcDir(generate)
 }

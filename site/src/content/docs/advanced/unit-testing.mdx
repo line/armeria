@@ -156,7 +156,7 @@ test {
     useJUnitPlatform()
 }`}</CodeBlock>
 
-Import `com.linecorp.armeria.testing.junit6.server.ServerExtension` and register it with
+Import `com.linecorp.armeria.testing.junit.server.ServerExtension` and register it with
 `@RegisterExtension`. If you are migrating from `armeria-junit5`, change the Armeria dependency
-and the `testing.junit5` imports to `testing.junit6`. Existing server configuration and test
+and the `testing.junit5` imports to `testing.junit`. Existing server configuration and test
 methods work the same way. Projects using JUnit 5 can continue to use `armeria-junit5` on Java 8 or later.
