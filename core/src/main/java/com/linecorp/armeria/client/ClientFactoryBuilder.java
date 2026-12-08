@@ -69,6 +69,7 @@ import com.linecorp.armeria.common.annotation.UnstableApi;
 import com.linecorp.armeria.common.outlier.OutlierDetection;
 import com.linecorp.armeria.common.util.EventLoopGroups;
 import com.linecorp.armeria.common.util.TlsEngineType;
+import com.linecorp.armeria.internal.common.KeepAliveHandlerUtil;
 import com.linecorp.armeria.internal.common.RequestContextUtil;
 import com.linecorp.armeria.internal.common.util.ChannelUtil;
 
@@ -110,7 +111,7 @@ public final class ClientFactoryBuilder implements TlsSetters {
     private static final ClientFactoryOptionValue<Long> MIN_PING_INTERVAL =
             ClientFactoryOptions.PING_INTERVAL_MILLIS.newValue(MIN_PING_INTERVAL_MILLIS);
 
-    static final long MIN_MAX_CONNECTION_AGE_MILLIS = 1_000L;
+    static final long MIN_MAX_CONNECTION_AGE_MILLIS = KeepAliveHandlerUtil.MIN_MAX_CONNECTION_AGE_MILLIS;
 
     static {
         RequestContextUtil.init();
@@ -864,6 +865,28 @@ public final class ClientFactoryBuilder implements TlsSetters {
      */
     public ClientFactoryBuilder maxConnectionAge(Duration maxConnectionAge) {
         return maxConnectionAgeMillis(requireNonNull(maxConnectionAge, "maxConnectionAge").toMillis());
+    }
+
+    /**
+     * Sets the jitter rate applied to the maximum connection age, so that connections established at the
+     * same time do not reach their maximum age at the same time. If the rate is greater than {@code 0.0},
+     * the effective max connection age of each connection is chosen uniformly at random from
+     * {@code [max(1 second, maxConnectionAge * (1 - maxConnectionAgeJitterRate)), maxConnectionAge)},
+     * so it never exceeds {@code maxConnectionAge}. A {@code maxConnectionAge} of 1 second is not jittered.
+     * A connection that reaches its effective max connection age is handled in the same way as a connection
+     * that reaches {@code maxConnectionAge} without jitter.
+     * The default is {@code 0.1}, which can be overridden with
+     * {@link Flags#defaultMaxClientConnectionAgeJitterRate()}. {@code 0.0} disables jitter.
+     * This option has no effect when the max connection age is disabled.
+     *
+     * @param maxConnectionAgeJitterRate the jitter rate between {@code 0.0} and {@code 1.0}, inclusive
+     * @throws IllegalArgumentException if the specified {@code maxConnectionAgeJitterRate} is less than
+     *                                  {@code 0.0} or greater than {@code 1.0}
+     */
+    @UnstableApi
+    public ClientFactoryBuilder maxConnectionAgeJitterRate(double maxConnectionAgeJitterRate) {
+        option(ClientFactoryOptions.MAX_CONNECTION_AGE_JITTER_RATE, maxConnectionAgeJitterRate);
+        return this;
     }
 
     /**
