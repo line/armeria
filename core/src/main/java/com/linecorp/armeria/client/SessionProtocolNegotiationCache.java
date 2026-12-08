@@ -231,11 +231,7 @@ public final class SessionProtocolNegotiationCache {
         if (endpoint.isDomainSocket()) {
             return endpoint.host();
         }
-        final int port = endpoint.port(protocol.defaultPort());
-        if (endpoint.hasIpAddr() && !endpoint.isIpAddrOnly()) {
-            return endpoint.host() + '|' + endpoint.ipAddr() + '|' + port;
-        }
-        return endpoint.host() + '|' + port;
+        return key(endpoint.toSocketAddress(protocol.defaultPort()));
     }
 
     @VisibleForTesting
@@ -247,18 +243,11 @@ public final class SessionProtocolNegotiationCache {
         if (remoteAddress instanceof InetSocketAddress) {
             final InetSocketAddress raddr = (InetSocketAddress) remoteAddress;
             final String hostOrIpAddr = raddr.getHostString();
-            final String normalizedIpAddr = IpAddrUtil.normalize(hostOrIpAddr);
-            if (normalizedIpAddr != null) {
-                return normalizedIpAddr + '|' + raddr.getPort();
-            }
+            final String normalizedHost = IpAddrUtil.normalize(hostOrIpAddr);
+            final String host = normalizedHost != null ? normalizedHost : hostOrIpAddr;
             final InetAddress addr = raddr.getAddress();
-            if (addr != null) {
-                final String ipAddr = IpAddrUtil.normalize(addr.getHostAddress());
-                if (ipAddr != null) {
-                    return hostOrIpAddr + '|' + ipAddr + '|' + raddr.getPort();
-                }
-            }
-            return hostOrIpAddr + '|' + raddr.getPort();
+            final String ipAddr = addr != null ? IpAddrUtil.normalize(addr.getHostAddress()) : null;
+            return host + '|' + (ipAddr != null ? ipAddr : "") + '|' + raddr.getPort();
         }
 
         if (remoteAddress instanceof io.netty.channel.unix.DomainSocketAddress) {

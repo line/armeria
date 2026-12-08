@@ -77,7 +77,7 @@ class SessionProtocolNegotiationCacheTest {
      */
     @Test
     void hostnameKeyGeneration() throws Exception {
-        final String expectedKey = "foo.com|80";
+        final String expectedKey = "foo.com||80";
         assertThat(SessionProtocolNegotiationCache.key(
                 Endpoint.of("foo.com"), SessionProtocol.H1C))
                 .isEqualTo(expectedKey);
@@ -96,6 +96,9 @@ class SessionProtocolNegotiationCacheTest {
                 Endpoint.of("foo.com", 80).withIpAddr("127.0.0.1"), SessionProtocol.H1C))
                 .isEqualTo(expectedResolvedKey);
         assertThat(SessionProtocolNegotiationCache.key(
+                Endpoint.of("foo.com", 80).withIpAddr("::ffff:127.0.0.1"), SessionProtocol.H1C))
+                .isEqualTo(expectedResolvedKey);
+        assertThat(SessionProtocolNegotiationCache.key(
                 new InetSocketAddress(InetAddress.getByAddress("foo.com",
                                                                new byte[] { 127, 0, 0, 1 }), 80)))
                 .isEqualTo(expectedResolvedKey);
@@ -112,7 +115,7 @@ class SessionProtocolNegotiationCacheTest {
 
     @Test
     void ipV4AddrKeyGeneration() throws Exception {
-        final String expectedKey = "127.0.0.1|8080";
+        final String expectedKey = "127.0.0.1|127.0.0.1|8080";
         assertThat(SessionProtocolNegotiationCache.key(
                 Endpoint.of("127.0.0.1", 8080), SessionProtocol.H1C))
                 .isEqualTo(expectedKey);
@@ -123,7 +126,7 @@ class SessionProtocolNegotiationCacheTest {
 
     @Test
     void ipV6AddrKeyGeneration() throws Exception {
-        final String expectedKey = "::1|8080";
+        final String expectedKey = "::1|::1|8080";
         assertThat(SessionProtocolNegotiationCache.key(
                 Endpoint.of("::1", 8080), SessionProtocol.H1C))
                 .isEqualTo(expectedKey);
