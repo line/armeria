@@ -434,6 +434,15 @@ class SslContextUtilTest {
                     ImmutableSet.of("TLS_AES_256_GCM_SHA384"), false, ImmutableSet.of(TlsVersion.TLS_1_3));
         }).doesNotThrowAnyException();
 
+        assertThatCode(() -> {
+            SslContextUtil.validateRequiredHttp2Cipher(
+                    ImmutableSet.of("TLS_AES_256_GCM_SHA384", "TLS_RSA_WITH_AES_128_CBC_SHA"), false,
+                    ImmutableSet.of(TlsVersion.TLS_1_3));
+            SslContextUtil.validateRequiredHttp2Cipher(
+                    ImmutableSet.of("TLS_AES_256_GCM_SHA384", "TLS_RSA_WITH_AES_128_CBC_SHA"), false,
+                    ImmutableSet.of(TlsVersion.TLS_1_3));
+        }).doesNotThrowAnyException();
+
         assertThatThrownBy(() -> {
             SslContextUtil.validateRequiredHttp2Cipher(
                     ImmutableSet.of("TLS_ECDHE_RSA_WITH_AES_256_GCM_SHA384"), false,

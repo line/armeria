@@ -288,6 +288,14 @@ public final class Flags {
             getValue(FlagsProvider::defaultMaxClientConnectionAgeMillis,
                      "defaultMaxClientConnectionAgeMillis", value -> value >= 0);
 
+    private static final double DEFAULT_MAX_SERVER_CONNECTION_AGE_JITTER_RATE =
+            getValue(FlagsProvider::defaultMaxServerConnectionAgeJitterRate,
+                     "defaultMaxServerConnectionAgeJitterRate", value -> value >= 0 && value <= 1);
+
+    private static final double DEFAULT_MAX_CLIENT_CONNECTION_AGE_JITTER_RATE =
+            getValue(FlagsProvider::defaultMaxClientConnectionAgeJitterRate,
+                     "defaultMaxClientConnectionAgeJitterRate", value -> value >= 0 && value <= 1);
+
     private static final long DEFAULT_SERVER_CONNECTION_DRAIN_DURATION_MICROS =
             getValue(FlagsProvider::defaultServerConnectionDrainDurationMicros,
                      "defaultServerConnectionDrainDurationMicros", value -> value >= 0);
@@ -1042,6 +1050,46 @@ public final class Flags {
      */
     public static long defaultMaxClientConnectionAgeMillis() {
         return DEFAULT_MAX_CLIENT_CONNECTION_AGE_MILLIS;
+    }
+
+    /**
+     * Returns the default jitter rate applied to the server-side max connection age.
+     * Each connection's max age is chosen at random from the configured max age shortened by up to this rate,
+     * so that connections established at the same time do not reach their max age at the same time.
+     * Note that this flag has no effect if a user specified the value explicitly via
+     * {@link ServerBuilder#maxConnectionAgeJitterRate(double)}.
+     *
+     * <p>The default value of this flag is
+     * {@value DefaultFlagsProvider#DEFAULT_MAX_SERVER_CONNECTION_AGE_JITTER_RATE}.
+     * Specify the {@code -Dcom.linecorp.armeria.defaultMaxServerConnectionAgeJitterRate=<double>} JVM option
+     * to override the default value. The value must be between {@code 0.0} and {@code 1.0}, inclusive.
+     * {@code 0.0} disables jitter.
+     *
+     * @see ServerBuilder#maxConnectionAgeJitterRate(double)
+     */
+    @UnstableApi
+    public static double defaultMaxServerConnectionAgeJitterRate() {
+        return DEFAULT_MAX_SERVER_CONNECTION_AGE_JITTER_RATE;
+    }
+
+    /**
+     * Returns the default jitter rate applied to the client-side max connection age.
+     * Each connection's max age is chosen at random from the configured max age shortened by up to this rate,
+     * so that connections established at the same time do not reach their max age at the same time.
+     * Note that this flag has no effect if a user specified the value explicitly via
+     * {@link ClientFactoryBuilder#maxConnectionAgeJitterRate(double)}.
+     *
+     * <p>The default value of this flag is
+     * {@value DefaultFlagsProvider#DEFAULT_MAX_CLIENT_CONNECTION_AGE_JITTER_RATE}.
+     * Specify the {@code -Dcom.linecorp.armeria.defaultMaxClientConnectionAgeJitterRate=<double>} JVM option
+     * to override the default value. The value must be between {@code 0.0} and {@code 1.0}, inclusive.
+     * {@code 0.0} disables jitter.
+     *
+     * @see ClientFactoryBuilder#maxConnectionAgeJitterRate(double)
+     */
+    @UnstableApi
+    public static double defaultMaxClientConnectionAgeJitterRate() {
+        return DEFAULT_MAX_CLIENT_CONNECTION_AGE_JITTER_RATE;
     }
 
     /**
