@@ -96,6 +96,28 @@ class RoutingContextTest {
     }
 
     @Test
+    void routingStatusMattersWhenComparing() {
+        final VirtualHost virtualHost = virtualHost();
+        final RequestTarget reqTarget = RequestTarget.forServer("/hello");
+        assertThat(reqTarget).isNotNull();
+        final RequestHeaders headers = RequestHeaders.of(HttpMethod.OPTIONS, "/hello");
+
+        final RoutingContext okCtx = DefaultRoutingContext.of(
+                virtualHost, "example.com", reqTarget, headers, RoutingStatus.OK, SessionProtocol.H2C);
+        final RoutingContext preflightCtx = DefaultRoutingContext.of(
+                virtualHost, "example.com", reqTarget, headers,
+                RoutingStatus.CORS_PREFLIGHT, SessionProtocol.H2C);
+        final RoutingContext optionsCtx = DefaultRoutingContext.of(
+                virtualHost, "example.com", reqTarget, headers, RoutingStatus.OPTIONS, SessionProtocol.H2C);
+
+        assertThat(okCtx).isNotEqualTo(preflightCtx);
+        assertThat(preflightCtx).isNotEqualTo(okCtx);
+        assertThat(okCtx).isNotEqualTo(optionsCtx);
+        assertThat(preflightCtx).isNotEqualTo(optionsCtx);
+        assertThat(okCtx.hashCode()).isNotEqualTo(preflightCtx.hashCode());
+    }
+
+    @Test
     void hashcodeRecalculateWhenMethodChange() {
         final VirtualHost virtualHost = virtualHost();
         final RequestTarget reqTarget = RequestTarget.forServer("/hello");
