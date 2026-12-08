@@ -131,23 +131,23 @@ class ClientFactoryBuilderTest {
     }
 
     @Test
-    void tlsSpecSettingsTakePrecedenceOverItsCustomizer() {
+    void tlsCustomizerTakesPrecedenceOverSpecSettings() {
         final ClientTlsSpec spec = ClientTlsSpec.builder()
                                                 .engineType(TlsEngineType.JDK)
                                                 .tlsCustomizer(b -> b.endpointIdentificationAlgorithm("LDAPS"))
                                                 .build();
         assertThat(endpointIdentificationAlgorithm(spec)).isEqualTo("LDAPS");
         assertThat(endpointIdentificationAlgorithm(
-                spec.toBuilder().endpointIdentificationAlgorithm("HTTPS").build())).isEqualTo("HTTPS");
+                spec.toBuilder().endpointIdentificationAlgorithm("HTTPS").build())).isEqualTo("LDAPS");
     }
 
     @ParameterizedTest
     @CsvSource({ "false, false", "false, true", "true, false", "true, true" })
-    void customizerUsesExplicitEngineWhenPresent(boolean withProvider, boolean explicitEngine) {
+    void customizerCanOverrideExplicitEngine(boolean withProvider, boolean explicitEngine) {
         final TlsEngineType defaultEngine = Flags.tlsEngineType();
         final TlsEngineType customizerEngine = defaultEngine == TlsEngineType.JDK ? TlsEngineType.OPENSSL
                                                                                 : TlsEngineType.JDK;
-        if (!explicitEngine && customizerEngine == TlsEngineType.OPENSSL) {
+        if (customizerEngine == TlsEngineType.OPENSSL) {
             assumeThat(OpenSsl.isAvailable()).isTrue();
         }
         final ClientRequestContext ctx = mock(ClientRequestContext.class);
@@ -168,11 +168,10 @@ class ClientFactoryBuilderTest {
         try (ClientFactory factory = builder.build()) {
             final ClientTlsSpec spec = factory.options().clientTlsProvider().clientTlsSpec(ctx);
             assertThat(spec.engineType()).isEqualTo(explicitEngine ? defaultEngine : null);
-            final TlsEngineType expectedEngine = explicitEngine ? defaultEngine : customizerEngine;
             final SslContext context = spec.toSslContext();
             try {
-                assertThat(context).isInstanceOf(expectedEngine == TlsEngineType.JDK ? JdkSslContext.class
-                                                                                    : OpenSslContext.class);
+                assertThat(context).isInstanceOf(customizerEngine == TlsEngineType.JDK ? JdkSslContext.class
+                                                                                      : OpenSslContext.class);
             } finally {
                 ReferenceCountUtil.release(context);
             }
@@ -197,6 +196,26 @@ class ClientFactoryBuilderTest {
             assertThat(factory.options().clientTlsProvider().clientTlsSpec(ctx).engineType())
                     .isEqualTo(expectedEngine);
         }
+    }
+
+    @Test
+    void tlsProviderRejectsConfigWithLocalKeyMaterial() throws Exception {
+        final TlsProvider provider = hostname -> null;
+        final ClientTlsSpec keyPairSpec = ClientTlsSpec.builder().tlsKeyPair(TlsKeyPair.ofSelfSigned()).build();
+        final KeyManagerFactory keyManagerFactory =
+                KeyManagerFactory.getInstance(KeyManagerFactory.getDefaultAlgorithm());
+        final ClientTlsSpec keyManagerSpec =
+                ClientTlsSpec.builder().keyManagerFactory(keyManagerFactory).build();
+        final ClientFactoryBuilder builder = ClientFactory.builder();
+
+        assertThatThrownBy(() -> builder.tlsProvider(provider, keyPairSpec))
+                .isInstanceOf(IllegalArgumentException.class)
+                .hasMessageContaining("tlsConfig must not contain local TLS key material");
+        assertThatThrownBy(() -> builder.tlsProvider(provider, keyManagerSpec))
+                .isInstanceOf(IllegalArgumentException.class)
+                .hasMessageContaining("tlsConfig must not contain local TLS key material");
+
+        assertThat(builder.tls(keyPairSpec)).isSameAs(builder);
     }
 
     @Test
@@ -229,7 +248,7 @@ class ClientFactoryBuilderTest {
     }
 
     @Test
-    void explicitTlsSpecOverridesReusedLegacyCustomizer() {
+    void reusedLegacyCustomizerOverridesExplicitTlsSpec() {
         final ClientRequestContext ctx = mock(ClientRequestContext.class);
         when(ctx.sessionProtocol()).thenReturn(SessionProtocol.HTTPS);
         try (ClientFactory legacyFactory = ClientFactory.builder()
@@ -243,7 +262,7 @@ class ClientFactoryBuilderTest {
             final ClientTlsSpec spec = legacySpec.toBuilder().endpointIdentificationAlgorithm("HTTPS").build();
             try (ClientFactory factory = ClientFactory.builder().tls(spec).build()) {
                 final ClientTlsSpec effectiveSpec = factory.options().clientTlsProvider().clientTlsSpec(ctx);
-                assertThat(endpointIdentificationAlgorithm(effectiveSpec)).isEqualTo("HTTPS");
+                assertThat(endpointIdentificationAlgorithm(effectiveSpec)).isEqualTo("LDAPS");
             }
         }
     }

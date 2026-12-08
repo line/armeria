@@ -40,6 +40,8 @@ import java.util.function.Consumer;
 import java.util.function.Function;
 import java.util.function.Supplier;
 
+import javax.net.ssl.KeyManagerFactory;
+
 import org.junit.jupiter.api.AfterAll;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeAll;
@@ -57,6 +59,8 @@ import com.linecorp.armeria.common.Flags;
 import com.linecorp.armeria.common.HttpResponse;
 import com.linecorp.armeria.common.HttpStatus;
 import com.linecorp.armeria.common.SessionProtocol;
+import com.linecorp.armeria.common.TlsKeyPair;
+import com.linecorp.armeria.common.TlsProvider;
 import com.linecorp.armeria.common.prometheus.PrometheusMeterRegistries;
 import com.linecorp.armeria.common.util.DomainSocketAddress;
 import com.linecorp.armeria.common.util.EventLoopGroups;
@@ -413,6 +417,26 @@ class ServerBuilderTest {
         } finally {
             server.stop();
         }
+    }
+
+    @Test
+    void tlsProviderRejectsConfigWithLocalKeyMaterial() throws Exception {
+        final TlsProvider provider = hostname -> null;
+        final ServerTlsSpec keyPairSpec = ServerTlsSpec.builder().tlsKeyPair(TlsKeyPair.ofSelfSigned()).build();
+        final KeyManagerFactory keyManagerFactory =
+                KeyManagerFactory.getInstance(KeyManagerFactory.getDefaultAlgorithm());
+        final ServerTlsSpec keyManagerSpec =
+                ServerTlsSpec.builder().keyManagerFactory(keyManagerFactory).build();
+        final ServerBuilder builder = Server.builder();
+
+        assertThatThrownBy(() -> builder.tlsProvider(provider, keyPairSpec))
+                .isInstanceOf(IllegalArgumentException.class)
+                .hasMessageContaining("tlsConfig must not contain local TLS key material");
+        assertThatThrownBy(() -> builder.tlsProvider(provider, keyManagerSpec))
+                .isInstanceOf(IllegalArgumentException.class)
+                .hasMessageContaining("tlsConfig must not contain local TLS key material");
+
+        assertThat(builder.tlsProvider()).isNull();
     }
 
     @Test

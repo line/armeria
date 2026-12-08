@@ -58,7 +58,7 @@ import io.netty.handler.ssl.SslContextBuilder;
  *
  * <p>For mutual TLS, require a client certificate and configure the CA that verifies it.
  * A {@link TlsPeerVerifierFactory} can add application-specific checks.
- * The example also chooses the TLS engine, protocol versions, cipher suites, and session cache size.
+ * The example also chooses the TLS engine, protocol versions, and cipher suites.
  * <pre>{@code
  * ServerTlsSpec mtlsSpec = ServerTlsSpec.builder()
  *                                       .tlsKeyPair(serverKeyPair)
@@ -70,12 +70,8 @@ import io.netty.handler.ssl.SslContextBuilder;
  *                                       .ciphers("TLS_AES_128_GCM_SHA256",
  *                                                "TLS_ECDHE_RSA_WITH_AES_128_GCM_SHA256",
  *                                                "TLS_ECDHE_ECDSA_WITH_AES_128_GCM_SHA256")
- *                                       .tlsCustomizer(builder -> builder.sessionCacheSize(256))
  *                                       .build();
  * }</pre>
- *
- * <p>A customizer supplied through {@link ServerTlsSpecBuilder#tlsCustomizer(Consumer)} runs before
- * the explicit settings in the spec.
  *
  * <p>When using manager factories, supply the server's key manager factory and the trust manager factory
  * for client certificates.

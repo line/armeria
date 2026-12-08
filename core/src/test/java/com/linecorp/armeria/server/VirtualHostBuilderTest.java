@@ -61,11 +61,11 @@ class VirtualHostBuilderTest {
 
     @ParameterizedTest
     @CsvSource({ "false, false", "false, true", "true, false", "true, true" })
-    void customizerUsesExplicitEngineWhenPresent(boolean withVirtualHost, boolean explicitEngine) {
+    void customizerCanOverrideExplicitEngine(boolean withVirtualHost, boolean explicitEngine) {
         final TlsEngineType defaultEngine = Flags.tlsEngineType();
         final TlsEngineType customizerEngine = defaultEngine == TlsEngineType.JDK ? TlsEngineType.OPENSSL
                                                                                 : TlsEngineType.JDK;
-        if (!explicitEngine && customizerEngine == TlsEngineType.OPENSSL) {
+        if (customizerEngine == TlsEngineType.OPENSSL) {
             assumeThat(OpenSsl.isAvailable()).isTrue();
         }
 
@@ -94,9 +94,8 @@ class VirtualHostBuilderTest {
                                                        : server.config().defaultVirtualHost();
             final ServerTlsSpec spec = requireNonNull(vhost.serverTlsSpec());
             assertThat(spec.engineType()).isEqualTo(explicitEngine ? defaultEngine : null);
-            final TlsEngineType expectedEngine = explicitEngine ? defaultEngine : customizerEngine;
             final Class<?> expectedContext =
-                    expectedEngine == TlsEngineType.JDK ? JdkSslContext.class : OpenSslContext.class;
+                    customizerEngine == TlsEngineType.JDK ? JdkSslContext.class : OpenSslContext.class;
             assertThat(vhost.sslContext()).isInstanceOf(expectedContext);
         }
     }
@@ -308,19 +307,19 @@ class VirtualHostBuilderTest {
 
     @ParameterizedTest
     @CsvSource({
-            "unspecified, unspecified, failure",
-            "unspecified, disabled,    failure",
-            "unspecified, enabled,     success",
-            "disabled,    unspecified, failure",
-            "disabled,    disabled,    failure",
-            "disabled,    enabled,     success",
-            "enabled,     unspecified, success",
-            "enabled,     disabled,    failure",
-            "enabled,     enabled,     success"
+            "unspecified, unspecified, false",
+            "unspecified, disabled,    false",
+            "unspecified, enabled,     true",
+            "disabled,    unspecified, false",
+            "disabled,    disabled,    false",
+            "disabled,    enabled,     true",
+            "enabled,     unspecified, true",
+            "enabled,     disabled,    false",
+            "enabled,     enabled,     true"
     })
-    void tlsAllowUnsafeCiphersCustomization(String templateTlsAllowUnsafeCiphers,
-                                            String specifiedTlsAllowUnsafeCiphers,
-                                            String expectedOutcome) {
+    void inheritsUnsafeCipherPolicyWithoutValidatingCustomizerCiphers(String templateTlsAllowUnsafeCiphers,
+                                                                      String specifiedTlsAllowUnsafeCiphers,
+                                                                      boolean expectedAllowsUnsafeCiphers) {
 
         final Consumer<SslContextBuilder> tlsCustomizer = sslCtxBuilder -> {
             // Try to use one of the bad ciphers.
@@ -361,23 +360,11 @@ class VirtualHostBuilderTest {
                 throw new Error(specifiedTlsAllowUnsafeCiphers);
         }
 
-        switch (expectedOutcome) {
-            case "success":
+        final VirtualHost virtualHost =
                 virtualHostBuilder.build(serverBuilder.virtualHostTemplate, noopDependencyInjector,
                                          null, ServerErrorHandler.ofDefault(), sslContextFactory);
-                break;
-            case "failure":
-                assertThatThrownBy(() -> virtualHostBuilder.build(serverBuilder.virtualHostTemplate,
-                                                                  noopDependencyInjector,
-                                                                  null,
-                                                                  ServerErrorHandler.ofDefault(),
-                                                                  sslContextFactory))
-                        .isInstanceOf(IllegalStateException.class)
-                        .hasMessageContaining("TLS with a bad cipher suite");
-                break;
-            default:
-                throw new Error(expectedOutcome);
-        }
+        assertThat(requireNonNull(virtualHost.serverTlsSpec()).allowsUnsafeCiphers())
+                .isEqualTo(expectedAllowsUnsafeCiphers);
     }
 
     @Test

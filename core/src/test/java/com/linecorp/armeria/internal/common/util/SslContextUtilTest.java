@@ -47,6 +47,7 @@ import javax.net.ssl.SSLSocketFactory;
 import javax.net.ssl.TrustManager;
 import javax.net.ssl.TrustManagerFactory;
 
+import org.assertj.core.api.AbstractThrowableAssert;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.RegisterExtension;
 import org.junit.jupiter.params.ParameterizedTest;
@@ -86,17 +87,18 @@ import io.netty.handler.ssl.SslContext;
 import io.netty.handler.ssl.SslContextBuilder;
 import io.netty.handler.ssl.SslProvider;
 import io.netty.handler.ssl.SupportedCipherSuiteFilter;
-import io.netty.handler.ssl.util.InsecureTrustManagerFactory;
 import io.netty.handler.ssl.util.SimpleTrustManagerFactory;
 import io.netty.util.ReferenceCountUtil;
 
 class SslContextUtilTest {
 
+    private static final TlsKeyPair serverKeyPair = TlsKeyPair.ofSelfSigned("localhost");
+
     @RegisterExtension
     static final ServerExtension httpsServer = new ServerExtension() {
         @Override
         protected void configure(ServerBuilder sb) {
-            sb.https(0).tls(TlsKeyPair.ofSelfSigned("localhost"))
+            sb.https(0).tls(serverKeyPair)
               .service("/", (ctx, req) -> HttpResponse.of(requireNonNull(ctx.sslSession()).getProtocol()));
         }
     };
@@ -167,25 +169,21 @@ class SslContextUtilTest {
     }
 
     @Test
-    void unsafeTlsCiphers() {
+    void skipsHttp2CipherValidationForCustomizerCipherSuites() {
         final String cipher = getBadCipher();
         assumeThat(cipher).isNotNull();
-
-        assertThatThrownBy(() -> {
-            final ClientFactory factory =
-                    ClientFactory.builder()
-                                 .tlsCustomizer(builder -> builder.ciphers(ImmutableList.of(cipher)))
-                                 .build();
-            factory.closeAsync();
-        }).isInstanceOf(IllegalStateException.class)
-          .hasMessageContaining("bad cipher suite");
-
-        final ClientFactory factory =
-                ClientFactory.builder()
-                             .tlsAllowUnsafeCiphers()
-                             .tlsCustomizer(builder -> builder.ciphers(ImmutableList.of(cipher)))
-                             .build();
-        factory.closeAsync();
+        final ClientTlsSpec spec = ClientTlsSpec.builder()
+                                                .tlsVersion(TlsVersion.TLS_1_2)
+                                                .ciphers("TLS_ECDHE_RSA_WITH_AES_128_GCM_SHA256")
+                                                .tlsCustomizer(builder -> builder.ciphers(ImmutableList.of(
+                                                        "TLS_ECDHE_RSA_WITH_AES_128_GCM_SHA256", cipher)))
+                                                .build();
+        final SslContext sslContext = spec.toSslContext();
+        try {
+            assertThat(sslContext.cipherSuites()).contains(cipher);
+        } finally {
+            ReferenceCountUtil.release(sslContext);
+        }
     }
 
     @Test
@@ -208,7 +206,10 @@ class SslContextUtilTest {
         final ClientTlsSpec spec = ClientTlsSpec.builder()
                                                 .ciphers("TLS_ECDHE_RSA_WITH_AES_128_GCM_SHA256", cipher)
                                                 .build();
-        assertThatThrownBy(spec::toSslContext)
+        final ClientTlsSpec customizedSpec =
+                spec.toBuilder().tlsCustomizer(builder -> builder.ciphers(ImmutableList.of(
+                        "TLS_ECDHE_RSA_WITH_AES_128_GCM_SHA256"))).build();
+        assertThatThrownBy(() -> ReferenceCountUtil.release(customizedSpec.toSslContext()))
                 .isInstanceOf(IllegalStateException.class).hasMessageContaining("bad cipher suite");
 
         final SslContext sslContext = spec.toBuilder()
@@ -357,15 +358,13 @@ class SslContextUtilTest {
 
     @ParameterizedTest
     @CsvSource({ "false, false", "true, false", "false, true" })
-    void explicitTrustTakesPrecedenceOverCustomizerTrust(boolean mixedVerifiers, boolean perHostException) {
+    void customizerTrustTakesPrecedenceOverExplicitTrust(boolean mixedVerifiers, boolean perHostException) {
         final TlsKeyPair unrelatedKeyPair = TlsKeyPair.ofSelfSigned("unrelated.example");
-        final Consumer<SslContextBuilder> customizer =
-                builder -> builder.trustManager(InsecureTrustManagerFactory.INSTANCE);
         final ClientTlsSpecBuilder builder =
                 ClientTlsSpec.builder()
                              .engineType(TlsEngineType.JDK)
-                             .trustedCertificates(unrelatedKeyPair.certificateChain())
-                             .tlsCustomizer(customizer);
+                             .trustedCertificates((mixedVerifiers ? serverKeyPair : unrelatedKeyPair)
+                                                          .certificateChain());
         if (perHostException) {
             builder.tlsNoVerifyHosts("ignored.example");
         } else if (mixedVerifiers) {
@@ -374,37 +373,59 @@ class SslContextUtilTest {
                         throw new CertificateException("Rejected by the explicit peer verifier");
                     });
         }
+        final URI uri = httpsServer.uri(SessionProtocol.HTTPS);
         try (ClientFactory factory = ClientFactory.builder().tls(builder.build()).build()) {
-            final WebClient client = WebClient.builder(httpsServer.uri(SessionProtocol.HTTPS))
-                                              .factory(factory)
-                                              .build();
-            assertThatThrownBy(() -> client.blocking().get("/"))
-                    .hasCauseInstanceOf(SSLHandshakeException.class);
+            final WebClient client = WebClient.builder(uri).factory(factory).build();
+            final AbstractThrowableAssert<?, ?> assertion =
+                    assertThatThrownBy(() -> client.blocking().get("/"))
+                            .hasCauseInstanceOf(SSLHandshakeException.class);
+            if (mixedVerifiers) {
+                assertion.hasRootCauseMessage("Rejected by the explicit peer verifier");
+            }
+        }
+        builder.tlsCustomizer(sslBuilder -> sslBuilder.trustManager(serverKeyPair.certificateChain()));
+        try (ClientFactory factory = ClientFactory.builder().tls(builder.build()).build()) {
+            final WebClient client = WebClient.builder(uri).factory(factory).build();
+            assertThat(client.blocking().get("/").status().isSuccess()).isTrue();
         }
     }
 
     @Test
-    void configuredCiphersUseTlsVersionSelectedBySpecCustomizer() {
+    void validatesDeclaredTls12CiphersEvenWhenCustomizerDisablesTls12() {
         assumeThat(SslContextUtil.supportedTlsVersions(SslProvider.JDK)).contains(TlsVersion.TLS_1_3);
         final ClientTlsSpec spec = ClientTlsSpec.builder()
                                                 .engineType(TlsEngineType.JDK)
-                                                .ciphers("TLS_AES_256_GCM_SHA384")
+                                                .tlsVersion(TlsVersion.TLS_1_2)
+                                                .ciphers("TLS_AES_256_GCM_SHA384",
+                                                         "TLS_ECDHE_RSA_WITH_AES_128_CBC_SHA256")
                                                 .tlsCustomizer(b -> b.protocols("TLSv1.3"))
                                                 .build();
-        assertTls13Only(spec.toSslContext(), TlsEngineType.JDK);
+        assertThatThrownBy(() -> ReferenceCountUtil.release(spec.toSslContext()))
+                .isInstanceOf(IllegalStateException.class)
+                .hasMessageContaining("TLS_ECDHE_RSA_WITH_AES_128_GCM_SHA256");
     }
 
     @Test
-    void specTlsVersionControlsRequiredCipherAfterCustomization() {
+    void skipsTls12CipherValidationWhenOnlyCustomizerEnablesTls12() {
+        assumeThat(SslContextUtil.supportedTlsVersions(SslProvider.JDK)).contains(TlsVersion.TLS_1_3);
         final ClientTlsSpec spec = ClientTlsSpec.builder()
                                                 .engineType(TlsEngineType.JDK)
-                                                .tlsVersion(TlsVersion.TLS_1_2)
-                                                .tlsCustomizer(b -> b.ciphers(ImmutableList.of(
-                                                        "TLS_ECDHE_RSA_WITH_AES_256_GCM_SHA384")))
+                                                .tlsVersion(TlsVersion.TLS_1_3)
+                                                .tlsCustomizer(builder -> {
+                                                    builder.protocols("TLSv1.2");
+                                                    builder.ciphers(ImmutableList.of(
+                                                            "TLS_ECDHE_RSA_WITH_AES_256_GCM_SHA384"));
+                                                })
                                                 .build();
-        assertThatThrownBy(spec::toSslContext)
-                .isInstanceOf(IllegalStateException.class)
-                .hasMessageContaining("TLS_ECDHE_RSA_WITH_AES_128_GCM_SHA256");
+        final SslContext sslContext = spec.toSslContext();
+        final SSLEngine engine = sslContext.newEngine(ByteBufAllocator.DEFAULT);
+        try {
+            assertThat(engine.getEnabledProtocols()).filteredOn(protocol -> !"SSLv2Hello".equals(protocol))
+                                                    .containsExactly("TLSv1.2");
+        } finally {
+            ReferenceCountUtil.release(engine);
+            ReferenceCountUtil.release(sslContext);
+        }
     }
 
     @Test

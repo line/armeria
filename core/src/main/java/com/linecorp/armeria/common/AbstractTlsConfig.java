@@ -160,12 +160,14 @@ public abstract class AbstractTlsConfig {
     }
 
     /**
-     * Validates the configured cipher suites for HTTP/2 when the specification enables TLS 1.2 only.
+     * Validates the configured cipher suites for use with HTTP/2.
      */
     public final void validate() {
         final Set<String> alpnProtocols = firstNonNull(this.alpnProtocols, DEFAULT_ALPN_PROTOCOLS);
-        if (ciphers != null && alpnProtocols.contains(ApplicationProtocolNames.HTTP_2)) {
+        if (ciphers != null && alpnProtocols.contains(ApplicationProtocolNames.HTTP_2) &&
+            (tlsVersions == null || tlsVersions.contains(TlsVersion.TLS_1_2))) {
             SslContextUtil.validateRequiredHttp2Cipher(ciphers, allowsUnsafeCiphers, tlsVersions);
+            SslContextUtil.validateProhibitedHttp2Ciphers(ciphers, allowsUnsafeCiphers);
         }
     }
 

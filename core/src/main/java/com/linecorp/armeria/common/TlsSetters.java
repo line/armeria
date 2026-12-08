@@ -141,9 +141,16 @@ public interface TlsSetters {
     TlsSetters tls(KeyManagerFactory keyManagerFactory);
 
     /**
-     * Adds the {@link Consumer} which can arbitrarily configure the {@link SslContextBuilder} that will be
-     * applied to the SSL session.
-     * Explicit TLS settings take precedence over values set by the customizer.
+     * Adds a customizer for the underlying {@link SslContextBuilder}.
+     * Customizers run in registration order after TLS settings are applied, but before Armeria sets ALPN.
+     *
+     * <p><strong>Warning:</strong> Use only for settings not exposed by the TLS configuration API.
+     * Customizer settings may not be validated by Armeria and can weaken peer verification
+     * or cause TLS handshake failures.
+     *
+     * <p><a href="https://github.com/line/armeria/issues/new/choose">Open a GitHub issue</a>
+     * to propose a missing TLS setting.
+     *
      * @deprecated Use a {@link ServerTlsSpec} or
      *             {@link ClientTlsSpec} to configure HTTP TLS settings.
      */

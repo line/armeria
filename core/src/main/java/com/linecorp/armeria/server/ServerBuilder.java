@@ -1399,13 +1399,23 @@ public final class ServerBuilder implements ConnectionLevelSetters, TlsSetters,
      * If both this and {@link #tls(TlsKeyPair)} (or other static TLS settings) are configured,
      * the {@code tlsProvider} takes priority. The static TLS settings are used as a fallback
      * when the provider returns {@code null}.
-     * Trusted certificates returned by the provider take precedence over the trust material in
+     *
+     * <p>Non-empty trusted certificate lists from the provider override the trust material in
      * {@code tlsConfig}.
+     * A TLS customizer can still replace the resulting trust manager.
+     *
+     * @throws IllegalArgumentException if {@code tlsConfig} contains a key pair or key manager factory
      */
     @UnstableApi
     public ServerBuilder tlsProvider(TlsProvider tlsProvider, ServerTlsConfig tlsConfig) {
         requireNonNull(tlsProvider, "tlsProvider");
         requireNonNull(tlsConfig, "tlsConfig");
+        if (tlsConfig instanceof ServerTlsSpec) {
+            final ServerTlsSpec spec = (ServerTlsSpec) tlsConfig;
+            checkArgument(spec.tlsKeyPair() == null && spec.keyManagerFactory() == null,
+                          "tlsConfig must not contain local TLS key material; " +
+                          "supply the key material through the TLS provider instead");
+        }
         serverTlsProviderBuilder.setTlsProvider(tlsProvider, tlsConfig);
 
         if (tlsProvider.autoClose()) {

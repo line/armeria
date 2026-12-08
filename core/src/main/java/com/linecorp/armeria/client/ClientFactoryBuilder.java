@@ -546,13 +546,24 @@ public final class ClientFactoryBuilder implements TlsSetters {
 
     /**
      * Sets the {@link TlsProvider} that provides {@link TlsKeyPair}s for client certificate authentication.
-     * Trusted certificates returned by the provider take precedence over the trust material in
+     *
+     * <p>Non-empty trusted certificate lists from the provider override the trust material in
      * {@code tlsConfig}.
+     * A TLS customizer can still replace the resulting trust manager.
+     *
+     * @throws IllegalArgumentException if {@code tlsConfig} contains a key pair or key manager factory
      */
     @UnstableApi
     public ClientFactoryBuilder tlsProvider(TlsProvider tlsProvider, ClientTlsConfig tlsConfig) {
+        requireNonNull(tlsConfig, "tlsConfig");
+        if (tlsConfig instanceof ClientTlsSpec) {
+            final ClientTlsSpec spec = (ClientTlsSpec) tlsConfig;
+            checkArgument(spec.tlsKeyPair() == null && spec.keyManagerFactory() == null,
+                          "tlsConfig must not contain local TLS key material; " +
+                          "supply the key material through the TLS provider instead");
+        }
         tlsProvider(tlsProvider);
-        this.tlsConfig = requireNonNull(tlsConfig, "tlsConfig");
+        this.tlsConfig = tlsConfig;
         return this;
     }
 

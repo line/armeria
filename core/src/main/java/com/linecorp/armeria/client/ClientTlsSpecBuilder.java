@@ -207,6 +207,11 @@ public final class ClientTlsSpecBuilder extends ClientTlsConfigBuilder
         return this;
     }
 
+    /**
+     * {@inheritDoc}
+     * @deprecated Use {@link #tlsVersion(Iterable)} and other explicit TLS settings instead.
+     */
+    @Deprecated
     @Override
     public ClientTlsSpecBuilder tlsCustomizer(Consumer<? super SslContextBuilder> tlsCustomizer) {
         super.tlsCustomizer(tlsCustomizer);

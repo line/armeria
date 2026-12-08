@@ -39,7 +39,6 @@ import org.slf4j.LoggerFactory;
 import com.google.common.annotations.VisibleForTesting;
 import com.google.common.collect.ImmutableList;
 import com.google.common.collect.ImmutableSet;
-import com.google.common.collect.Iterables;
 
 import com.linecorp.armeria.common.TlsPeerVerifierFactory;
 import com.linecorp.armeria.common.TlsVersion;
@@ -50,9 +49,7 @@ import io.netty.handler.ssl.ApplicationProtocolNames;
 import io.netty.handler.ssl.JdkSslContext;
 import io.netty.handler.ssl.SslContext;
 import io.netty.handler.ssl.SslContextBuilder;
-import io.netty.handler.ssl.SslProtocols;
 import io.netty.handler.ssl.SslProvider;
-import io.netty.handler.ssl.util.InsecureTrustManagerFactory;
 
 /**
  * Utilities for configuring {@link SslContextBuilder}.
@@ -151,25 +148,6 @@ public final class SslContextUtil {
         return "Attempted to configure TLS with a bad cipher suite (" + cipher + "). " +
                "Do not use any cipher suites listed in " +
                "https://datatracker.ietf.org/doc/html/rfc7540#appendix-A";
-    }
-
-    /**
-     * Returns whether a verification opt-out should be applied before the TLS customizer.
-     */
-    public static boolean isNoVerifyTrust(List<TlsPeerVerifierFactory> verifierFactories,
-                                          @Nullable TrustManagerFactory trustManagerFactory,
-                                          boolean trustedCertificatesEmpty) {
-        final TlsPeerVerifierFactory verifier = Iterables.getFirst(verifierFactories, null);
-        if (verifier == TlsPeerVerifierFactory.noVerify()) {
-            return verifierFactories.stream().allMatch(factory -> factory == verifier);
-        }
-        if (verifierFactories.isEmpty()) {
-            return trustManagerFactory instanceof InsecureTrustManagerFactory;
-        }
-        if (verifierFactories.size() == 1 && verifier instanceof InsecureHostsPeerVerifierFactory) {
-            return trustManagerFactory == null && trustedCertificatesEmpty;
-        }
-        return false;
     }
 
     public static X509ExtendedTrustManager toTrustManager(X509ExtendedTrustManager delegate,

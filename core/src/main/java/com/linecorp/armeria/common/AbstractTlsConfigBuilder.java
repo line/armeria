@@ -116,10 +116,19 @@ public abstract class AbstractTlsConfigBuilder<SELF extends AbstractTlsConfigBui
 
     /**
      * Adds a customizer for the underlying {@link SslContextBuilder}.
-     * Customizers run in registration order before explicit TLS settings are applied.
-     * Explicit TLS settings override values set by the customizers.
-     * Armeria configures ALPN after the customizers.
+     * Customizers run in registration order after TLS settings are applied, but before Armeria sets ALPN.
+     *
+     * <p><strong>Warning:</strong> Use only for settings not exposed by the TLS configuration API.
+     * Customizer settings may not be validated by Armeria and can weaken peer verification
+     * or cause TLS handshake failures.
+     *
+     * <p><a href="https://github.com/line/armeria/issues/new/choose">Open a GitHub issue</a>
+     * to propose a missing TLS setting.
+     *
+     * @deprecated Use explicit settings such as {@link #engineType(TlsEngineType)},
+     *             {@link #tlsVersion(Iterable)}, and {@link #trustManagerFactory(TrustManagerFactory)} instead.
      */
+    @Deprecated
     @SuppressWarnings("unchecked")
     public SELF tlsCustomizer(Consumer<? super SslContextBuilder> tlsCustomizer) {
         requireNonNull(tlsCustomizer, "tlsCustomizer");

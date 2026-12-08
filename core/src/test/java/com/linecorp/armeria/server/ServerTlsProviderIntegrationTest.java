@@ -94,7 +94,6 @@ class ServerTlsProviderIntegrationTest {
             sb.virtualHost("mtls.example.com")
               .tls(ServerTlsSpec.builder().keyManagerFactory(keyManagerFactory(mtlsKeyPair))
                                 .trustManagerFactory(trustManagerFactory(clientKeyPair))
-                                .tlsCustomizer(builder -> builder.clientAuth(ClientAuth.NONE))
                                 .clientAuth(ClientAuth.REQUIRE).tlsVersion(TlsVersion.TLS_1_2).build());
         }
     };
@@ -129,15 +128,15 @@ class ServerTlsProviderIntegrationTest {
     }
 
     @Test
-    void providerUsesExplicitClientAuthOverConfigCustomizer() throws Exception {
+    void providerCustomizerOverridesExplicitClientAuth() throws Exception {
         final AtomicBoolean customizerCalled = new AtomicBoolean();
         final ServerTlsConfigBuilder configBuilder = ServerTlsConfig.builder();
-        final ServerTlsConfig config = configBuilder.clientAuth(ClientAuth.REQUIRE)
+        final ServerTlsConfig config = configBuilder.clientAuth(ClientAuth.NONE)
                                                     .trustManagerFactory(trustManagerFactory(defaultKeyPair))
                                                     .tlsVersion(TlsVersion.TLS_1_2)
                                                     .tlsCustomizer(builder -> {
                                                         customizerCalled.set(true);
-                                                        builder.clientAuth(ClientAuth.NONE);
+                                                        builder.clientAuth(ClientAuth.REQUIRE);
                                                     })
                                                     .build();
 

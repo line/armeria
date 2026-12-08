@@ -45,7 +45,6 @@ import io.netty.handler.ssl.ApplicationProtocolConfig;
 import io.netty.handler.ssl.ApplicationProtocolConfig.Protocol;
 import io.netty.handler.ssl.ApplicationProtocolConfig.SelectedListenerFailureBehavior;
 import io.netty.handler.ssl.ApplicationProtocolConfig.SelectorFailureBehavior;
-import io.netty.handler.ssl.ApplicationProtocolNames;
 import io.netty.handler.ssl.SslContext;
 import io.netty.handler.ssl.SslContextBuilder;
 import io.netty.handler.ssl.SslProvider;
@@ -69,13 +68,12 @@ public interface TlsSpec {
     @Nullable Set<String> alpnProtocols();
 
     /**
-     * Validates the configured cipher suites for HTTP/2 when the specification enables TLS 1.2 only.
+     * Validates the configured cipher suites for use with HTTP/2.
      */
     void validate();
 
     /**
-     * Applies the specified TLS engine, versions and cipher suites to the
-     * {@link SslContextBuilder} after the customizer runs.
+     * Applies TLS settings from this specification to the given {@link SslContextBuilder}.
      */
     default void configureSslContext(SslContextBuilder builder) {
         requireNonNull(builder, "builder");
@@ -155,13 +153,13 @@ public interface TlsSpec {
     @Nullable MeterIdPrefix meterIdPrefix();
 
     /**
-     * Creates a new {@link SslContext} using this specification and the defaults for unspecified settings.
-     * Explicit TLS spec settings override values set by the customizer.
-     * The customizer can replace built-in trust settings that disable certificate verification.
-     * The caller must release the context with {@link ReferenceCountUtil#release(Object)} when it is no
-     * longer needed.
+     * Creates a new {@link SslContext} from this specification, using defaults for unspecified TLS settings.
+     *
+     * <p>The caller must {@linkplain ReferenceCountUtil#release(Object) release} the context when done.
      */
     default SslContext toSslContext() {
+        validate();
+
         final TlsEngineType engineType = engineType();
         final SslProvider provider;
         if (engineType != null) {
@@ -185,10 +183,6 @@ public interface TlsSpec {
         final TrustManagerFactory trustManagerFactory = trustManagerFactory();
         final List<X509Certificate> trustedCertificates =
                 firstNonNull(trustedCertificates(), ImmutableList.of());
-        final boolean allowsUnsafeCiphers = allowsUnsafeCiphers();
-
-        final boolean noVerifyTrust = SslContextUtil.isNoVerifyTrust(
-                verifierFactories, trustManagerFactory, trustedCertificates.isEmpty());
 
         return MinifiedBouncyCastleProvider.call(() -> {
             SslContext sslContext = null;
@@ -214,11 +208,6 @@ public interface TlsSpec {
                     builder.endpointIdentificationAlgorithm("HTTPS");
                 }
 
-                // A customizer can replace a built-in verification opt-out with its own trust manager.
-                if (tlsCustomizer != null && !noVerifyTrust) {
-                    tlsCustomizer.accept(builder);
-                }
-
                 if (!verifierFactories.isEmpty()) {
                     builder.trustManager(SslContextUtil.toTrustManager(
                             trustManagerFactory, trustedCertificates, verifierFactories, server));
@@ -228,12 +217,11 @@ public interface TlsSpec {
                     builder.trustManager(trustedCertificates);
                 }
 
-                if (tlsCustomizer != null && noVerifyTrust) {
+                configureSslContext(builder);
+                // Preserve legacy customizer overrides while keeping ALPN under Armeria's control.
+                if (tlsCustomizer != null) {
                     tlsCustomizer.accept(builder);
                 }
-
-                // Apply the explicit TLS settings.
-                configureSslContext(builder);
 
                 builder.applicationProtocolConfig(new ApplicationProtocolConfig(
                         Protocol.ALPN,
@@ -245,16 +233,10 @@ public interface TlsSpec {
                     SslContextUtil.checkVersionsSupported(tlsVersions, sslContext);
                 }
 
-                // Validate the cipher suites enabled by Netty.
                 final List<String> enabledCiphers = sslContext.cipherSuites();
                 checkState(!enabledCiphers.isEmpty(),
                            "SSLContext has no cipher suites enabled. " +
                            "You must specify at least one cipher suite.");
-                if (alpnProtocols.contains(ApplicationProtocolNames.HTTP_2)) {
-                    SslContextUtil.validateRequiredHttp2Cipher(
-                            enabledCiphers, allowsUnsafeCiphers, tlsVersions);
-                    SslContextUtil.validateProhibitedHttp2Ciphers(enabledCiphers, allowsUnsafeCiphers);
-                }
                 return sslContext;
             } catch (Throwable cause) {
                 ReferenceCountUtil.release(sslContext);
