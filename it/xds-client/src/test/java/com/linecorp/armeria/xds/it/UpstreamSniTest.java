@@ -23,6 +23,8 @@ import static org.junit.jupiter.params.provider.Arguments.arguments;
 import java.security.SecureRandom;
 import java.time.Instant;
 import java.time.temporal.ChronoUnit;
+import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.TimeUnit;
 import java.util.stream.Stream;
 
 import javax.net.ssl.ExtendedSSLSession;
@@ -54,6 +56,8 @@ import com.linecorp.armeria.server.ServiceRequestContext;
 import com.linecorp.armeria.server.thrift.THttpService;
 import com.linecorp.armeria.testing.junit5.server.SelfSignedCertificateExtension;
 import com.linecorp.armeria.testing.junit5.server.ServerExtension;
+import com.linecorp.armeria.xds.ClusterRoot;
+import com.linecorp.armeria.xds.ClusterSnapshot;
 import com.linecorp.armeria.xds.XdsBootstrap;
 import com.linecorp.armeria.xds.client.endpoint.XdsHttpPreprocessor;
 import com.linecorp.armeria.xds.client.endpoint.XdsRpcPreprocessor;
@@ -142,6 +146,29 @@ class UpstreamSniTest {
                                                          .path("/thrift")
                                                          .build(EchoService.Iface.class);
             assertThat(client.echoAuth()).startsWith("route.example.com|");
+        }
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = { "http_protocol_options", "http2_protocol_options" })
+    void clusterOnlyRequestsUseAutoSni(String protocol) throws Exception {
+        final Bootstrap bootstrap = bootstrap(protocol, TLS_OPTIONS, "endpoint.example.com", true);
+        try (XdsBootstrap xdsBootstrap = XdsBootstrap.of(bootstrap);
+             ClusterRoot root = xdsBootstrap.clusterRoot("cluster");
+             ClientRequestContextCaptor captor = Clients.newContextCaptor()) {
+            final CompletableFuture<ClusterSnapshot> cluster = new CompletableFuture<>();
+            root.addSnapshotWatcher((snapshot, error) -> {
+                if (snapshot != null) {
+                    cluster.complete(snapshot);
+                } else if (error != null) {
+                    cluster.completeExceptionally(error);
+                }
+            });
+            // GrpcServicesPreprocessor uses this path without a route or ROUTE_CLUSTER attribute.
+            final BlockingWebClient client =
+                    WebClient.of(cluster.get(10, TimeUnit.SECONDS).preprocessor()).blocking();
+            assertThat(request(client)).startsWith("original.example.com|");
+            assertThat(captor.get().sniHostname()).isEqualTo("original.example.com");
         }
     }
 
