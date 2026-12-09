@@ -88,6 +88,7 @@ final class HttpJsonTranscoderBuilder {
     private final List<io.grpc.ServiceDescriptor> serviceDescriptors = new ArrayList<>();
     private HttpJsonTranscodingOptions options = HttpJsonTranscodingOptions.of();
     private boolean protoSerialization = true;
+    @Nullable
     private Function<? super io.grpc.ServiceDescriptor, ? extends GrpcJsonMarshaller> jsonMarshallerFactory =
             DEFAULT_JSON_MARSHALLER_FACTORY;
 
@@ -390,6 +391,10 @@ final class HttpJsonTranscoderBuilder {
         // This needs Protobuf serialization between the transcoder and the gRPC service.
         checkState(jsonMarshallerFactory == DEFAULT_JSON_MARSHALLER_FACTORY || protoSerialization,
                    "A custom 'jsonMarshallerFactory' requires 'protoSerialization' to be enabled.");
+        if (!protoSerialization) {
+            // The JSON marshaller is not used when the gRPC service handles JSON itself.
+            jsonMarshallerFactory = null;
+        }
         for (ServerServiceDefinition serviceDefinition : serviceDefinitions) {
             serviceDefinition(serviceDefinition);
         }
@@ -515,8 +520,7 @@ final class HttpJsonTranscoderBuilder {
 
     @Nullable
     private GrpcJsonMarshaller buildJsonMarshaller(io.grpc.ServiceDescriptor serviceDescriptor) {
-        // The marshaller is used only when the transcoder converts JSON to Protobuf itself.
-        if (!protoSerialization) {
+        if (jsonMarshallerFactory == null) {
             return null;
         }
         return jsonMarshallerFactory.apply(serviceDescriptor);
