@@ -1,0 +1,16 @@
+dependencies {
+    testImplementation project(':retrofit2')
+}
+
+if (rootProject.ext.buildJdkVersion == 25 && project.ext.testJavaVersion == 25) {
+    sourceSets.test.java.srcDir 'src/test/java25'
+
+    tasks.named('compileTestJava', JavaCompile) {
+        options.release.set(25)
+        options.compilerArgs += '--enable-preview'
+    }
+
+    tasks.named('test', Test) {
+        jvmArgs '--enable-preview'
+    }
+}
