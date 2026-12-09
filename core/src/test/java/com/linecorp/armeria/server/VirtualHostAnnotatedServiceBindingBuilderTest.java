@@ -16,6 +16,7 @@
 
 package com.linecorp.armeria.server;
 
+import static com.google.common.collect.ImmutableMap.toImmutableMap;
 import static com.linecorp.armeria.internal.server.annotation.AnnotatedBeanFactoryRegistryTest.noopDependencyInjector;
 import static org.assertj.core.api.Assertions.assertThat;
 
@@ -114,7 +115,9 @@ class VirtualHostAnnotatedServiceBindingBuilderTest {
                        sslContextFactory);
 
         assertThat(virtualHost.serviceConfigs()).hasSize(2);
-        final ServiceConfig pathBar = virtualHost.serviceConfigs().get(0);
+        final Map<String, ServiceConfig> serviceConfigsByPath = virtualHost.serviceConfigs().stream()
+                .collect(toImmutableMap(config -> config.route().paths().get(0), Function.identity()));
+        final ServiceConfig pathBar = serviceConfigsByPath.get("/path/bar");
         assertThat(pathBar.route().paths()).allMatch("/path/bar"::equals);
         assertThat(pathBar.requestTimeoutMillis()).isEqualTo(requestTimeoutDuration.toMillis());
         assertThat(pathBar.maxRequestLength()).isEqualTo(maxRequestLength);
@@ -126,7 +129,7 @@ class VirtualHostAnnotatedServiceBindingBuilderTest {
                                                                 .build();
         assertThat(pathBar.defaultServiceNaming().serviceName(sctx)).isEqualTo(defaultServiceName);
         assertThat(pathBar.defaultLogName()).isEqualTo(defaultLogName);
-        final ServiceConfig pathFoo = virtualHost.serviceConfigs().get(1);
+        final ServiceConfig pathFoo = serviceConfigsByPath.get("/path/foo");
         assertThat(pathFoo.route().paths()).allMatch("/path/foo"::equals);
         assertThat(pathFoo.requestTimeoutMillis()).isEqualTo(requestTimeoutDuration.toMillis());
         assertThat(pathFoo.maxRequestLength()).isEqualTo(maxRequestLength);

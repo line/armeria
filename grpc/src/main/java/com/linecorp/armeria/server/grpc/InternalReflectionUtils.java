@@ -19,7 +19,6 @@ package com.linecorp.armeria.server.grpc;
 import static com.google.common.collect.ImmutableList.toImmutableList;
 import static org.reflections.ReflectionUtils.getMethods;
 import static org.reflections.ReflectionUtils.getSuperTypes;
-import static org.reflections.ReflectionUtils.includeObject;
 
 import java.lang.reflect.Method;
 import java.util.ArrayList;
@@ -51,7 +50,7 @@ final class InternalReflectionUtils {
     private static Iterable<Class<?>> getAllSortedSuperTypes(final Class<?> type,
                                                              Predicate<? super Class<?>>... predicates) {
         final List<Class<?>> result = new ArrayList<>();
-        if (includeObject || !type.equals(Object.class)) {
+        if (!type.equals(Object.class)) {
             result.add(type);
             for (Class<?> supertype : getSuperTypes(type)) {
                 getAllSortedSuperTypes(supertype).forEach(result::add);

@@ -28,11 +28,9 @@ import java.util.concurrent.ConcurrentHashMap;
 
 import org.reflections.Configuration;
 import org.reflections.Reflections;
-import org.reflections.Store;
-import org.reflections.scanners.ResourcesScanner;
+import org.reflections.scanners.Scanners;
 import org.reflections.util.ClasspathHelper;
 import org.reflections.util.ConfigurationBuilder;
-import org.reflections.util.FilterBuilder;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
@@ -73,25 +71,21 @@ public abstract class DocStringExtractor {
     }
 
     private Map<String, String> getAllDocStrings0(ClassLoader classLoader) {
+        final String resourcePrefix = path.isEmpty() ? "" : path.replace('.', '/') + '/';
         final Configuration configuration = new ConfigurationBuilder()
-                .filterInputsBy(new FilterBuilder().includePackage(path))
+                .filterInputsBy(f -> f.startsWith(resourcePrefix))
                 .setUrls(ClasspathHelper.forPackage(path, classLoader))
-                .addClassLoader(classLoader)
-                .setScanners(new ResourcesScanner());
+                .addClassLoaders(classLoader)
+                .setScanners(Scanners.Resources);
         if (configuration.getUrls() == null || configuration.getUrls().isEmpty()) {
             // No resource folders were found.
             return ImmutableMap.of();
         }
 
         final Reflections reflections = new Reflections(configuration);
-        final Store store = reflections.getStore();
-        if (!store.keySet().contains(ResourcesScanner.class.getSimpleName())) {
-            // No resources were found.
-            return ImmutableMap.of();
-        }
-
         final Map<String, byte[]> files = reflections
-                .getResources(this::acceptFile).stream()
+                .getResources(".*").stream()
+                .filter(f -> acceptFile(f.substring(f.lastIndexOf('/') + 1)))
                 .map(f -> {
                     try {
                         final URL url = classLoader.getResource(f);
