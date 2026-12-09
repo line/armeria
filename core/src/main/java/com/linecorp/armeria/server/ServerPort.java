@@ -235,9 +235,11 @@ public final class ServerPort implements Comparable<ServerPort> {
     }
 
     /**
-     * Returns the actual port this {@link ServerPort} is bound to.
-     * If the port was configured as 0 (ephemeral) and has been bound, returns the actual bound port.
+     * Returns the actual port number for this {@link ServerPort}.
+     * If the port was configured as 0 (ephemeral) and has an assigned port, returns the assigned port.
      * Otherwise, returns the configured port from {@link #localAddress()}.
+     * For an ephemeral port that remains in {@link ServerConfig#ports()},
+     * this method returns {@code 0} after the server stops.
      */
     @UnstableApi
     public int actualPort() {
@@ -263,6 +265,12 @@ public final class ServerPort implements Comparable<ServerPort> {
         checkState(this.actualPort == -1,
                    "actualPort is already set to %s", this.actualPort);
         this.actualPort = actualPort;
+    }
+
+    void resetActualPort() {
+        if (localAddress.getPort() == 0) {
+            actualPort = -1;
+        }
     }
 
     @Nullable

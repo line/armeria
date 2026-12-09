@@ -288,6 +288,14 @@ public final class Flags {
             getValue(FlagsProvider::defaultMaxClientConnectionAgeMillis,
                      "defaultMaxClientConnectionAgeMillis", value -> value >= 0);
 
+    private static final double DEFAULT_MAX_SERVER_CONNECTION_AGE_JITTER_RATE =
+            getValue(FlagsProvider::defaultMaxServerConnectionAgeJitterRate,
+                     "defaultMaxServerConnectionAgeJitterRate", value -> value >= 0 && value <= 1);
+
+    private static final double DEFAULT_MAX_CLIENT_CONNECTION_AGE_JITTER_RATE =
+            getValue(FlagsProvider::defaultMaxClientConnectionAgeJitterRate,
+                     "defaultMaxClientConnectionAgeJitterRate", value -> value >= 0 && value <= 1);
+
     private static final long DEFAULT_SERVER_CONNECTION_DRAIN_DURATION_MICROS =
             getValue(FlagsProvider::defaultServerConnectionDrainDurationMicros,
                      "defaultServerConnectionDrainDurationMicros", value -> value >= 0);
@@ -1047,6 +1055,46 @@ public final class Flags {
     }
 
     /**
+     * Returns the default jitter rate applied to the server-side max connection age.
+     * Each connection's max age is chosen at random from the configured max age shortened by up to this rate,
+     * so that connections established at the same time do not reach their max age at the same time.
+     * Note that this flag has no effect if a user specified the value explicitly via
+     * {@link ServerBuilder#maxConnectionAgeJitterRate(double)}.
+     *
+     * <p>The default value of this flag is
+     * {@value DefaultFlagsProvider#DEFAULT_MAX_SERVER_CONNECTION_AGE_JITTER_RATE}.
+     * Specify the {@code -Dcom.linecorp.armeria.defaultMaxServerConnectionAgeJitterRate=<double>} JVM option
+     * to override the default value. The value must be between {@code 0.0} and {@code 1.0}, inclusive.
+     * {@code 0.0} disables jitter.
+     *
+     * @see ServerBuilder#maxConnectionAgeJitterRate(double)
+     */
+    @UnstableApi
+    public static double defaultMaxServerConnectionAgeJitterRate() {
+        return DEFAULT_MAX_SERVER_CONNECTION_AGE_JITTER_RATE;
+    }
+
+    /**
+     * Returns the default jitter rate applied to the client-side max connection age.
+     * Each connection's max age is chosen at random from the configured max age shortened by up to this rate,
+     * so that connections established at the same time do not reach their max age at the same time.
+     * Note that this flag has no effect if a user specified the value explicitly via
+     * {@link ClientFactoryBuilder#maxConnectionAgeJitterRate(double)}.
+     *
+     * <p>The default value of this flag is
+     * {@value DefaultFlagsProvider#DEFAULT_MAX_CLIENT_CONNECTION_AGE_JITTER_RATE}.
+     * Specify the {@code -Dcom.linecorp.armeria.defaultMaxClientConnectionAgeJitterRate=<double>} JVM option
+     * to override the default value. The value must be between {@code 0.0} and {@code 1.0}, inclusive.
+     * {@code 0.0} disables jitter.
+     *
+     * @see ClientFactoryBuilder#maxConnectionAgeJitterRate(double)
+     */
+    @UnstableApi
+    public static double defaultMaxClientConnectionAgeJitterRate() {
+        return DEFAULT_MAX_CLIENT_CONNECTION_AGE_JITTER_RATE;
+    }
+
+    /**
      * Returns the default server-side graceful connection shutdown drain duration in microseconds.
      * If the value of this flag is greater than {@code 0}, a connection shutdown will have a drain period
      * when client will be notified about the shutdown, but in flight requests will still be accepted.
@@ -1604,6 +1652,12 @@ public final class Flags {
      *      .build();
      * }</pre>
      * Note that this flag has no effect on the client-side.
+     *
+     * <p>Enabling this flag with a servlet container such as Tomcat or Jetty can desynchronize routing:
+     * the container strips matrix variables and normalizes {@code .} and {@code ..} segments, so a
+     * path-prefix route or decorator may not match the path the servlet finally serves
+     * (e.g. {@code /admin;a=b/x} bypasses a decorator bound to {@code /admin}). Avoid relying on
+     * path-prefix matching for authorization in that combination.
      *
      * <p>This flag is disabled by default. Specify the
      * {@code -Dcom.linecorp.armeria.allowSemicolonInPathComponent=true} JVM option to enable it.
