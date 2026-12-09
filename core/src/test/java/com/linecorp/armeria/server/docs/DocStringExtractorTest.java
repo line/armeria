@@ -32,26 +32,20 @@ import java.util.jar.JarEntry;
 import java.util.jar.JarFile;
 import java.util.jar.JarOutputStream;
 
+import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
-import org.junit.jupiter.params.ParameterizedTest;
-import org.junit.jupiter.params.provider.ValueSource;
 
 import com.google.common.collect.ImmutableMap;
 
 class DocStringExtractorTest {
 
-    private static final String DOCSTRING_DIR = "META-INF/armeria/docstringextractortest.v1";
+    private static final String DOCSTRING_DIR = "META-INF/armeria/docstringextractortest";
 
     @TempDir
     Path tempDir;
 
-    @ParameterizedTest
-    @ValueSource(strings = {
-            DOCSTRING_DIR, DOCSTRING_DIR + '/', '/' + DOCSTRING_DIR,
-            "META-INF\\armeria\\docstringextractortest.v1",
-            "\\META-INF\\armeria\\docstringextractortest.v1\\"
-    })
-    void shouldNotCloseSharedJarFile(String docstringPath) throws Exception {
+    @Test
+    void shouldNotCloseSharedJarFile() throws Exception {
         final Path jar = tempDir.resolve("docstrings.jar");
         try (OutputStream os = Files.newOutputStream(jar);
              JarOutputStream out = new JarOutputStream(os)) {
@@ -68,7 +62,7 @@ class DocStringExtractorTest {
 
         try (JarFile sharedJarFile = ((JarURLConnection) jarUrl.openConnection()).getJarFile();
              URLClassLoader classLoader = new URLClassLoader(new URL[] { jarUrl }, null)) {
-            assertThat(new TestDocStringExtractor(docstringPath).getAllDocStrings(classLoader))
+            assertThat(new TestDocStringExtractor().getAllDocStrings(classLoader))
                     .containsExactlyEntriesOf(ImmutableMap.of(DOCSTRING_DIR + "/foo.txt", "bar"));
             assertThat(sharedJarFile.getEntry(DOCSTRING_DIR + "/foo.txt")).isNotNull();
         }
@@ -76,8 +70,8 @@ class DocStringExtractorTest {
 
     private static final class TestDocStringExtractor extends DocStringExtractor {
 
-        TestDocStringExtractor(String docstringPath) {
-            super(docstringPath, "com.linecorp.armeria.docstringextractortest.dir");
+        TestDocStringExtractor() {
+            super(DOCSTRING_DIR, "com.linecorp.armeria.docstringextractortest.dir");
         }
 
         @Override

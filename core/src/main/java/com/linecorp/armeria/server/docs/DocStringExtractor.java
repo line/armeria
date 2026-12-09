@@ -28,9 +28,11 @@ import java.util.concurrent.ConcurrentHashMap;
 
 import org.reflections.Configuration;
 import org.reflections.Reflections;
-import org.reflections.scanners.Scanners;
+import org.reflections.Store;
+import org.reflections.scanners.ResourcesScanner;
 import org.reflections.util.ClasspathHelper;
 import org.reflections.util.ConfigurationBuilder;
+import org.reflections.util.FilterBuilder;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
@@ -72,19 +74,24 @@ public abstract class DocStringExtractor {
 
     private Map<String, String> getAllDocStrings0(ClassLoader classLoader) {
         final Configuration configuration = new ConfigurationBuilder()
-                .filterInputsBy(f -> f.startsWith(path))
-                .setUrls(ClasspathHelper.forResource(path, classLoader))
-                .addClassLoaders(classLoader)
-                .setScanners(Scanners.Resources);
+                .filterInputsBy(new FilterBuilder().includePackage(path))
+                .setUrls(ClasspathHelper.forPackage(path, classLoader))
+                .addClassLoader(classLoader)
+                .setScanners(new ResourcesScanner());
         if (configuration.getUrls() == null || configuration.getUrls().isEmpty()) {
             // No resource folders were found.
             return ImmutableMap.of();
         }
 
         final Reflections reflections = new Reflections(configuration);
+        final Store store = reflections.getStore();
+        if (!store.keySet().contains(ResourcesScanner.class.getSimpleName())) {
+            // No resources were found.
+            return ImmutableMap.of();
+        }
+
         final Map<String, byte[]> files = reflections
-                .getResources(".*").stream()
-                .filter(f -> acceptFile(f.substring(f.lastIndexOf('/') + 1)))
+                .getResources(this::acceptFile).stream()
                 .map(f -> {
                     try {
                         final URL url = classLoader.getResource(f);
@@ -117,12 +124,12 @@ public abstract class DocStringExtractor {
     protected abstract Map<String, String> getDocStringsFromFiles(Map<String, byte[]> files);
 
     private static String computePath(String defaultPath, String pathPropertyName) {
-        String dir = System.getProperty(pathPropertyName, defaultPath).replace('\\', '/');
-        if (dir.startsWith("/")) {
+        String dir = System.getProperty(pathPropertyName, defaultPath);
+        if (dir.startsWith("/") || dir.startsWith("\\")) {
             dir = dir.substring(1);
         }
-        if (!dir.isEmpty() && !dir.endsWith("/")) {
-            dir += '/';
+        if (dir.endsWith("/") || dir.endsWith("\\")) {
+            dir = dir.substring(0, dir.length() - 1);
         }
         logger.info("Using {}: {}", pathPropertyName, dir);
         return dir;

@@ -28,7 +28,7 @@ import java.nio.file.Paths;
 import java.util.ServiceLoader;
 
 import org.reflections.Reflections;
-import org.reflections.scanners.Scanners;
+import org.reflections.scanners.SubTypesScanner;
 import org.reflections.util.ClasspathHelper;
 import org.reflections.util.ConfigurationBuilder;
 import org.reflections.util.FilterBuilder;
@@ -80,7 +80,7 @@ public final class XdsResourceReader {
             final TypeRegistry.Builder builder = TypeRegistry.newBuilder();
             final FilterBuilder filterBuilder = new FilterBuilder();
             final ConfigurationBuilder configuration = new ConfigurationBuilder()
-                    .setScanners(Scanners.SubTypes);
+                    .setScanners(new SubTypesScanner());
 
             // Built-in packages
             final String[] defaultPackages = {
@@ -120,7 +120,7 @@ public final class XdsResourceReader {
         private static void addPackage(String pkg, ConfigurationBuilder configuration,
                                        FilterBuilder filterBuilder) {
             configuration.addUrls(ClasspathHelper.forPackage(pkg));
-            filterBuilder.includePackage(pkg);
+            filterBuilder.include(FilterBuilder.prefix(pkg));
         }
     }
 

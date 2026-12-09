@@ -154,7 +154,9 @@ reactive-grpc = "1.2.4"
 reactive-streams = "1.0.4"
 reactor = "3.9.0"
 reactor-kotlin = "1.3.3"
-reflections = "0.10.2"
+# Don't upgrade to 0.10.2: it drops RPC overloads named after Object methods.
+# Upstream is not actively maintained; prefer a maintained fork or replacement.
+reflections = "0.9.12"
 resilience4j = "2.4.0"
 # RESTEasy 7.x requires Java 17.
 resteasy = "5.0.10.Final"

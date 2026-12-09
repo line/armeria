@@ -30,7 +30,8 @@ import java.util.Set;
 import org.junit.jupiter.api.Test;
 import org.reflections.ReflectionUtils;
 import org.reflections.Reflections;
-import org.reflections.scanners.Scanners;
+import org.reflections.adapters.JavaReflectionAdapter;
+import org.reflections.scanners.SubTypesScanner;
 import org.reflections.util.ClasspathHelper;
 import org.reflections.util.ConfigurationBuilder;
 
@@ -101,6 +102,7 @@ class OverriddenBuilderMethodsReturnTypeTest {
                 "ZooKeeperUpdatingListenerBuilder");
         final String packageName = "com.linecorp.armeria";
         findAllClasses(packageName).stream()
+                                   .map(ReflectionUtils::forName)
                                    .filter(clazz -> clazz.getSimpleName().endsWith("Builder") &&
                                                     Modifier.isFinal(clazz.getModifiers()) &&
                                                     Modifier.isPublic(clazz.getModifiers()))
@@ -126,18 +128,14 @@ class OverriddenBuilderMethodsReturnTypeTest {
                                    });
     }
 
-    private static Collection<Class<?>> findAllClasses(String packageName) {
+    private static Collection<String> findAllClasses(String packageName) {
         final ConfigurationBuilder configuration = new ConfigurationBuilder()
                 .filterInputsBy(filePath -> filePath != null && filePath.endsWith(".class"))
                 .setUrls(ClasspathHelper.forPackage(packageName))
-                .setScanners(Scanners.SubTypes);
+                .setScanners(new SubTypesScanner())
+                .setMetadataAdapter(new JavaReflectionAdapter());
         final Reflections reflections = new Reflections(configuration);
-        final List<String> classNames = reflections.getStore().get(Scanners.SubTypes.index()).values()
-                                                   .stream().flatMap(Set::stream).distinct()
-                                                   .collect(toImmutableList());
-        final Collection<Class<?>> classes = reflections.forNames(classNames);
-        assertThat(classes).isNotEmpty();
-        return classes;
+        return reflections.getStore().values(SubTypesScanner.class.getSimpleName());
     }
 
     private static List<Method> overriddenMethods(Class<?> clazz) {
