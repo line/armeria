@@ -20,6 +20,8 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 import java.io.ByteArrayOutputStream;
+import java.util.ArrayList;
+import java.util.List;
 import java.util.Random;
 
 import org.junit.jupiter.api.Test;
@@ -167,11 +169,11 @@ class SnappyStreamDecoderTest {
                     @Override
                     public CompositeByteBuf addComponents(boolean increaseWriterIndex,
                                                           Iterable<ByteBuf> buffers) {
-                        throw new IllegalStateException("simulated addComponents failure");
+                        return super.addComponents(-1, buffers);
                     }
                 };
 
-        final ByteBufAllocator failingAlloc = new DelegatingByteBufAllocator() {
+        final DelegatingByteBufAllocator failingAlloc = new DelegatingByteBufAllocator() {
             @Override
             public CompositeByteBuf compositeBuffer(int maxNumComponents) {
                 return failingComposite;
@@ -180,8 +182,12 @@ class SnappyStreamDecoderTest {
 
         final StreamDecoder dec = new SnappyStreamDecoder(new SnappyFrameDecoder(), failingAlloc, -1);
         assertThatThrownBy(() -> dec.decode(HttpData.wrap(framed)))
-                .isInstanceOf(IllegalStateException.class)
-                .hasMessage("simulated addComponents failure");
+                .isInstanceOf(IndexOutOfBoundsException.class)
+                .hasMessageStartingWith("cIndex: -1");
+        assertThat(failingComposite.refCnt()).isZero();
+        assertThat(failingAlloc.decodedBuffers)
+                .hasSizeGreaterThan(2)
+                .allSatisfy(buf -> assertThat(buf.refCnt()).isZero());
     }
 
     @Test
@@ -197,11 +203,11 @@ class SnappyStreamDecoderTest {
                 new CompositeByteBuf(ByteBufAllocator.DEFAULT, false, 16) {
                     @Override
                     public CompositeByteBuf addComponent(boolean increaseWriterIndex, ByteBuf buffer) {
-                        throw new IllegalStateException("simulated addComponent failure");
+                        return super.addComponent(increaseWriterIndex, -1, buffer);
                     }
                 };
 
-        final ByteBufAllocator failingAlloc = new DelegatingByteBufAllocator() {
+        final DelegatingByteBufAllocator failingAlloc = new DelegatingByteBufAllocator() {
             @Override
             public CompositeByteBuf compositeBuffer(int maxNumComponents) {
                 return failingComposite;
@@ -210,8 +216,12 @@ class SnappyStreamDecoderTest {
 
         final StreamDecoder dec = new SnappyStreamDecoder(new SnappyFrameDecoder(), failingAlloc, -1);
         assertThatThrownBy(() -> dec.decode(HttpData.wrap(framed)))
-                .isInstanceOf(IllegalStateException.class)
-                .hasMessage("simulated addComponent failure");
+                .isInstanceOf(IndexOutOfBoundsException.class)
+                .hasMessageStartingWith("cIndex: -1");
+        assertThat(failingComposite.refCnt()).isZero();
+        assertThat(failingAlloc.decodedBuffers)
+                .hasSizeGreaterThan(3)
+                .allSatisfy(buf -> assertThat(buf.refCnt()).isZero());
     }
 
     @Test
@@ -243,6 +253,7 @@ class SnappyStreamDecoderTest {
 
     private static class DelegatingByteBufAllocator implements ByteBufAllocator {
         private final ByteBufAllocator delegate = ByteBufAllocator.DEFAULT;
+        private final List<ByteBuf> decodedBuffers = new ArrayList<>();
 
         @Override
         public ByteBuf buffer() {
@@ -256,7 +267,9 @@ class SnappyStreamDecoderTest {
 
         @Override
         public ByteBuf buffer(int initialCapacity, int maxCapacity) {
-            return delegate.buffer(initialCapacity, maxCapacity);
+            final ByteBuf buf = delegate.buffer(initialCapacity, maxCapacity);
+            decodedBuffers.add(buf);
+            return buf;
         }
 
         @Override
