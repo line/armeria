@@ -256,9 +256,12 @@ public class ArmeriaSpringActuatorAutoConfiguration {
                     ImmutableList.of(),
                     mediaTypes.getProduced()
             );
+            // Controller endpoints are served only by the WebFlux handler on the default virtual host.
+            final Collection<? extends ExposableEndpoint<?>> endpointsToLink =
+                    targetPort == null ? linkableEndpoints : endpoints;
             final HttpService linksService = (ctx, req) -> {
                 final Map<String, Link> links =
-                        new EndpointLinksResolver(linkableEndpoints).resolveLinks(req.path());
+                        new EndpointLinksResolver(endpointsToLink).resolveLinks(req.path());
                 final MediaType contentType = firstNonNull(ctx.negotiatedResponseMediaType(), MediaType.JSON);
                 return HttpResponse.ofJson(contentType, ImmutableMap.of("_links", links));
             };
