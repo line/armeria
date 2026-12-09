@@ -93,8 +93,7 @@ final class HttpClientDelegate implements HttpClient {
         }
 
         final EndpointSelectionStats selectionStats = ctx.endpointGroup().selectionStats();
-        if (selectionStats != EndpointSelectionStats.noop() &&
-            selectionStats instanceof AbstractEndpointSelectionStats) {
+        if (selectionStats instanceof AbstractEndpointSelectionStats) {
             final AbstractEndpointSelectionStats stats = (AbstractEndpointSelectionStats) selectionStats;
             if (stats.increase(endpoint)) {
                 ctx.log().whenComplete().thenRun(() -> stats.decrease(endpoint));

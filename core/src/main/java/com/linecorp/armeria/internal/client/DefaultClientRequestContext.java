@@ -181,7 +181,6 @@ public final class DefaultClientRequestContext
 
     private final ResponseTimeoutMode responseTimeoutMode;
     private Function<HttpClient, HttpClient> httpClientCustomizer = Function.identity();
-
     @Nullable
     private ClientTlsSpec clientTlsSpec;
     @Nullable
