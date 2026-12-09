@@ -109,7 +109,7 @@ public final class XdsEndpointGroup extends AbstractListenable<List<Endpoint>>
     @Nullable
     private final ListenerRoot listenerRoot;
     private final long selectionTimeoutMillis;
-    private final EndpointSelectionStats selectionStats;
+    private final AbstractEndpointSelectionStats selectionStats;
     private List<Endpoint> endpoints = UNINITIALIZED_ENDPOINTS;
 
     XdsEndpointGroup(String listenerName, XdsBootstrap xdsBootstrap, boolean allowEmptyEndpoints) {
@@ -117,7 +117,7 @@ public final class XdsEndpointGroup extends AbstractListenable<List<Endpoint>>
         selectionStrategy = new XdsEndpointSelectionStrategy();
         selector = selectionStrategy.newSelector(this);
         listenerRoot = xdsBootstrap.listenerRoot(listenerName);
-        selectionStats = EndpointSelectionStats.of(this);
+        selectionStats = AbstractEndpointSelectionStats.of(this);
         listenerRoot.addSnapshotWatcher(this);
         selectionTimeoutMillis = Flags.defaultConnectTimeoutMillis();
     }
@@ -129,7 +129,7 @@ public final class XdsEndpointGroup extends AbstractListenable<List<Endpoint>>
         listenerRoot = null;
         this.loadBalancer = loadBalancer;
         endpoints = loadBalancer.allEndpoints();
-        selectionStats = EndpointSelectionStats.of(this);
+        selectionStats = AbstractEndpointSelectionStats.of(this);
         initialEndpointsFuture.complete(endpoints);
         selectionTimeoutMillis = 0;
     }
@@ -158,7 +158,7 @@ public final class XdsEndpointGroup extends AbstractListenable<List<Endpoint>>
         final XdsLoadBalancer loadBalancer = clusterSnapshot.loadBalancer();
 
         final List<Endpoint> newEndpoints = loadBalancer.allEndpoints();
-        AbstractEndpointSelectionStats.updateCandidates(selectionStats, newEndpoints);
+        selectionStats.updateCandidates(newEndpoints);
         endpoints = newEndpoints;
         this.loadBalancer = loadBalancer;
         notifyListeners(newEndpoints);

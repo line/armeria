@@ -26,20 +26,16 @@ import com.linecorp.armeria.client.endpoint.EndpointSelectionStats;
 
 public abstract class AbstractEndpointSelectionStats implements EndpointSelectionStats {
 
-    public static EndpointSelectionStats of(EndpointGroup group) {
+    public static AbstractEndpointSelectionStats of(EndpointGroup group) {
         if (group instanceof Endpoint || group instanceof StaticEndpointGroup) {
             return new StaticEndpointSelectionStats(group.endpoints());
         }
         return new DefaultEndpointSelectionStats(group);
     }
 
-    public static void updateCandidates(EndpointSelectionStats stats, List<Endpoint> endpoints) {
-        if (stats instanceof DefaultEndpointSelectionStats) {
-            ((DefaultEndpointSelectionStats) stats).updateCandidates(endpoints);
-        }
-    }
-
     AbstractEndpointSelectionStats() {}
+
+    public abstract void updateCandidates(List<Endpoint> endpoints);
 
     public abstract boolean increase(Endpoint endpoint);
 

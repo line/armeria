@@ -83,7 +83,8 @@ final class DefaultEndpointSelectionStats extends AbstractEndpointSelectionStats
         }
     }
 
-    void updateCandidates(List<Endpoint> endpoints) {
+    @Override
+    public void updateCandidates(List<Endpoint> endpoints) {
         if (closed) {
             return;
         }

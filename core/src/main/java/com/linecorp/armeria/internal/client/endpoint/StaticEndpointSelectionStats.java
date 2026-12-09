@@ -35,6 +35,9 @@ final class StaticEndpointSelectionStats extends AbstractEndpointSelectionStats 
     }
 
     @Override
+    public void updateCandidates(List<Endpoint> endpoints) {}
+
+    @Override
     public int numActiveSelections(Endpoint endpoint) {
         requireNonNull(endpoint, "endpoint");
         final RequestCounts counts = entries.get(endpoint);
