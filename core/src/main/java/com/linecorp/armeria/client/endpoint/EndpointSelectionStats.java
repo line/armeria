@@ -16,18 +16,9 @@
 
 package com.linecorp.armeria.client.endpoint;
 
-import java.util.List;
-import java.util.function.Function;
-
-import com.google.common.collect.ImmutableList;
-
 import com.linecorp.armeria.client.Endpoint;
 import com.linecorp.armeria.common.annotation.UnstableApi;
-import com.linecorp.armeria.common.metric.CloseableMeterBinder;
-import com.linecorp.armeria.common.metric.MeterIdPrefix;
 import com.linecorp.armeria.internal.client.endpoint.AbstractEndpointSelectionStats;
-
-import io.micrometer.core.instrument.Tag;
 
 /**
  * Live statistics for the request attempts made through an {@link EndpointGroup}.
@@ -37,6 +28,7 @@ public interface EndpointSelectionStats {
 
     /**
      * Creates statistics for an {@link EndpointGroup} whose endpoint methods are ready to use.
+     * Custom groups must notify listeners of their initial endpoints and subsequent changes.
      * Store the returned instance and return it from {@link EndpointGroup#selectionStats()}.
      */
     static EndpointSelectionStats of(EndpointGroup group) {
@@ -44,7 +36,7 @@ public interface EndpointSelectionStats {
     }
 
     /**
-     * Returns disabled statistics whose query and binding methods throw
+     * Returns disabled statistics whose query methods throw
      * {@link UnsupportedOperationException}.
      */
     static EndpointSelectionStats noop() {
@@ -62,25 +54,4 @@ public interface EndpointSelectionStats {
      * Counts are kept for the lifetime of the group.
      */
     long numTotalSelections(Endpoint endpoint);
-
-    /**
-     * Returns a new {@link CloseableMeterBinder} that registers an {@code endpoint.active.selections}
-     * gauge and a {@code endpoint.total.selections} counter for each endpoint.
-     * Each meter has {@code authority} and {@code ip} tags. The supplied {@link MeterIdPrefix} must
-     * identify this group uniquely within each registry. Closing the binder removes its meters.
-     */
-    default CloseableMeterBinder newMeterBinder(MeterIdPrefix idPrefix) {
-        return newMeterBinder(idPrefix, endpoint -> {
-            final String ipAddr = endpoint.ipAddr();
-            return ImmutableList.of(Tag.of("authority", endpoint.authority()),
-                                    Tag.of("ip", ipAddr != null ? ipAddr : ""));
-        });
-    }
-
-    /**
-     * Returns a new {@link CloseableMeterBinder} with tags provided by the specified function.
-     * The function is called when an endpoint is first registered. Its tags are combined with the
-     * {@link MeterIdPrefix} tags. Endpoints with the same tags contribute to the same gauge and counter.
-     */
-    CloseableMeterBinder newMeterBinder(MeterIdPrefix idPrefix, Function<Endpoint, List<Tag>> tagCustomizer);
 }

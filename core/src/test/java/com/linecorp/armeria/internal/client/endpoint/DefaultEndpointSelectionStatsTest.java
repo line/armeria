@@ -32,12 +32,6 @@ import com.linecorp.armeria.client.Endpoint;
 import com.linecorp.armeria.client.endpoint.DynamicEndpointGroup;
 import com.linecorp.armeria.client.endpoint.EndpointGroup;
 import com.linecorp.armeria.client.endpoint.EndpointSelectionStats;
-import com.linecorp.armeria.common.metric.CloseableMeterBinder;
-import com.linecorp.armeria.common.metric.MeterIdPrefix;
-
-import io.micrometer.core.instrument.Gauge;
-import io.micrometer.core.instrument.Tag;
-import io.micrometer.core.instrument.simple.SimpleMeterRegistry;
 
 class DefaultEndpointSelectionStatsTest {
 
@@ -49,9 +43,6 @@ class DefaultEndpointSelectionStatsTest {
         assertThatThrownBy(() -> noop.numActiveSelections(endpoint))
                 .isInstanceOf(UnsupportedOperationException.class);
         assertThatThrownBy(() -> noop.numTotalSelections(endpoint))
-                .isInstanceOf(UnsupportedOperationException.class);
-
-        assertThatThrownBy(() -> noop.newMeterBinder(new MeterIdPrefix("endpoint.requests")))
                 .isInstanceOf(UnsupportedOperationException.class);
     }
 
@@ -74,29 +65,21 @@ class DefaultEndpointSelectionStatsTest {
 
     @ParameterizedTest
     @ValueSource(booleans = { false, true })
-    void bindsMetersForStaticEndpoints(boolean multipleEndpoints) {
+    void tracksSelectionsForStaticEndpoints(boolean multipleEndpoints) {
         final Endpoint endpoint = Endpoint.of("localhost", 8080);
         final Endpoint extraEndpoint = Endpoint.of("localhost", 8081);
         final Endpoint unknownEndpoint = Endpoint.of("localhost", 8082);
         final EndpointGroup group = multipleEndpoints ? EndpointGroup.of(endpoint, extraEndpoint) : endpoint;
         final StaticEndpointSelectionStats stats = (StaticEndpointSelectionStats) group.selectionStats();
-        final SimpleMeterRegistry registry = new SimpleMeterRegistry();
-        final MeterIdPrefix prefix = new MeterIdPrefix("endpoint.requests");
-        try (CloseableMeterBinder binder = stats.newMeterBinder(prefix)) {
-            binder.bindTo(registry);
-            assertThat(registry.getMeters()).hasSize(multipleEndpoints ? 4 : 2);
-            assertThat(stats.increase(unknownEndpoint)).isFalse();
-            assertThat(stats.increase(endpoint)).isTrue();
-            assertThat(registry.get(prefix.name("endpoint.active.selections"))
-                               .tag("authority", endpoint.authority()).gauge().value()).isOne();
-            assertThat(registry.get(prefix.name("endpoint.total.selections"))
-                               .tag("authority", endpoint.authority()).functionCounter().count()).isOne();
-            stats.decrease(endpoint);
-            assertThat(stats.numTotalSelections(endpoint)).isOne();
-            assertThat(stats.numTotalSelections(extraEndpoint)).isZero();
-        } finally {
-            registry.close();
-        }
+
+        assertThat(stats.increase(unknownEndpoint)).isFalse();
+        assertThat(stats.increase(extraEndpoint)).isEqualTo(multipleEndpoints);
+        assertThat(stats.increase(endpoint)).isTrue();
+        assertThat(stats.numActiveSelections(endpoint)).isOne();
+        assertThat(stats.numTotalSelections(endpoint)).isOne();
+        stats.decrease(endpoint);
+        assertThat(stats.numActiveSelections(endpoint)).isZero();
+        assertThat(stats.numTotalSelections(endpoint)).isOne();
     }
 
     @Test
@@ -125,85 +108,6 @@ class DefaultEndpointSelectionStatsTest {
     }
 
     @Test
-    void bindsMetersForExistingAndNewEndpoints() {
-        final Endpoint first = Endpoint.of("localhost", 8080);
-        final Endpoint second = Endpoint.of("localhost", 8081);
-        final MeterIdPrefix prefix = new MeterIdPrefix("endpoint.requests", "name", "test");
-        final SimpleMeterRegistry registry = new SimpleMeterRegistry();
-        final SimpleMeterRegistry secondRegistry = new SimpleMeterRegistry();
-        try (TestEndpointGroup group = new TestEndpointGroup()) {
-            group.set(first);
-            final DefaultEndpointSelectionStats stats = (DefaultEndpointSelectionStats) group.selectionStats();
-            assertThat(stats.increase(first)).isTrue();
-            stats.decrease(first);
-            try (CloseableMeterBinder binder = stats.newMeterBinder(prefix)) {
-                binder.bindTo(registry);
-                binder.bindTo(registry);
-                binder.bindTo(secondRegistry);
-                assertThat(registry.getMeters()).hasSize(2);
-                assertThat(registry.get(prefix.name("endpoint.total.selections"))
-                                   .tag("authority", first.authority()).functionCounter().count())
-                        .isEqualTo(1);
-                group.set(first, second);
-                assertThat(registry.get(prefix.name("endpoint.active.selections"))
-                                   .tag("authority", second.authority()).gauge().value()).isZero();
-                assertThat(stats.increase(second)).isTrue();
-                assertThat(registry.get(prefix.name("endpoint.active.selections"))
-                                   .tag("authority", second.authority()).gauge().value()).isEqualTo(1);
-
-                stats.decrease(second);
-                assertThat(registry.get(prefix.name("endpoint.active.selections"))
-                                   .tag("authority", second.authority()).gauge().value()).isZero();
-                group.set(second);
-                assertThat(registry.getMeters()).hasSize(4);
-                assertThat(secondRegistry.getMeters()).hasSize(4);
-                group.close();
-                assertThat(registry.getMeters()).isEmpty();
-                assertThat(secondRegistry.getMeters()).isEmpty();
-            }
-            assertThat(registry.getMeters()).isEmpty();
-            assertThat(secondRegistry.getMeters()).isEmpty();
-        } finally {
-            registry.close();
-            secondRegistry.close();
-        }
-    }
-
-    @Test
-    void aggregatesSelectionsByCustomizedTags() {
-        final Endpoint first = Endpoint.of("localhost", 8080);
-        final Endpoint second = Endpoint.of("localhost", 8081);
-        final MeterIdPrefix prefix = new MeterIdPrefix("endpoint.requests", "group", "test");
-        final SimpleMeterRegistry registry = new SimpleMeterRegistry();
-        try (TestEndpointGroup group = new TestEndpointGroup()) {
-            group.set(first);
-            final DefaultEndpointSelectionStats stats = (DefaultEndpointSelectionStats) group.selectionStats();
-            try (CloseableMeterBinder binder = stats.newMeterBinder(
-                    prefix, endpoint -> ImmutableList.of(Tag.of("host", endpoint.host())))) {
-                binder.bindTo(registry);
-                group.set(first, second);
-
-                assertThat(stats.increase(first)).isTrue();
-                assertThat(stats.increase(second)).isTrue();
-                assertThat(registry.getMeters()).hasSize(2);
-                final Gauge active = registry.get(prefix.name("endpoint.active.selections"))
-                                             .tags("group", "test", "host", "localhost").gauge();
-                assertThat(active.value()).isEqualTo(2);
-                assertThat(active.getId().getTag("authority")).isNull();
-                stats.decrease(first);
-                assertThat(active.value()).isOne();
-                assertThat(registry.get(prefix.name("endpoint.total.selections"))
-                                   .tags("group", "test", "host", "localhost").functionCounter().count())
-                        .isEqualTo(2);
-                stats.decrease(second);
-            }
-            assertThat(registry.getMeters()).isEmpty();
-        } finally {
-            registry.close();
-        }
-    }
-
-    @Test
     void updatesKnownCountersWithoutTakingTheGroupLock() throws Exception {
         final Endpoint endpoint = Endpoint.of("localhost", 8080);
         final Endpoint unknown = Endpoint.of("localhost", 8081);
@@ -220,25 +124,6 @@ class DefaultEndpointSelectionStatsTest {
             assertThat(stats.numActiveSelections(endpoint)).isZero();
             assertThat(stats.numTotalSelections(endpoint)).isOne();
             assertThat(stats.numTotalSelections(unknown)).isZero();
-        }
-    }
-
-    @Test
-    void preservesExistingMetersWhenBindingFails() {
-        final Endpoint endpoint = Endpoint.of("localhost", 8080);
-        final MeterIdPrefix prefix = new MeterIdPrefix("endpoint.requests", "name", "test");
-        final SimpleMeterRegistry registry = new SimpleMeterRegistry();
-        try (TestEndpointGroup group = new TestEndpointGroup()) {
-            group.set(endpoint);
-            final Gauge gauge = Gauge.builder(prefix.name("endpoint.active.selections"), () -> 42)
-                                     .tags(prefix.tags("authority", endpoint.authority(), "ip", ""))
-                                     .register(registry);
-            try (CloseableMeterBinder binder = group.selectionStats().newMeterBinder(prefix)) {
-                assertThatThrownBy(() -> binder.bindTo(registry)).isInstanceOf(IllegalArgumentException.class);
-            }
-            assertThat(registry.getMeters()).containsExactly(gauge);
-        } finally {
-            registry.close();
         }
     }
 

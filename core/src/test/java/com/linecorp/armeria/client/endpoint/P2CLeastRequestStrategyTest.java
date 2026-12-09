@@ -97,6 +97,35 @@ class P2CLeastRequestStrategyTest {
         }
     }
 
+    @ParameterizedTest
+    @ValueSource(booleans = { false, true })
+    void countsRequestSentWhenFirstEndpointBecomesReady(boolean useP2c) throws Exception {
+        final Server server = Server.builder()
+                                    .http(0)
+                                    .service("/", (HttpService) (ctx, req) -> HttpResponse.of("ready"))
+                                    .build();
+        server.start().join();
+        final EndpointSelectionStrategy strategy = useP2c ? p2cLeastRequest()
+                                                          : EndpointSelectionStrategy.weightedRoundRobin();
+        try (DynamicEndpointGroup group = new DynamicEndpointGroup(strategy)) {
+            final Endpoint endpoint = Endpoint.of("127.0.0.1", server.activeLocalPort());
+            final EndpointSelectionStats stats = group.selectionStats();
+            final WebClient client = WebClient.builder(SessionProtocol.HTTP, group)
+                                              .responseTimeoutMillis(10000)
+                                              .build();
+            // Finish the request before setEndpoints() notifies the stats listener.
+            final CompletableFuture<AggregatedHttpResponse> response =
+                    group.whenReady().thenApply(unused -> client.get("/").aggregate().join());
+
+            group.setEndpoints(ImmutableList.of(endpoint));
+
+            assertThat(response.join().contentUtf8()).isEqualTo("ready");
+            assertThat(stats.numTotalSelections(endpoint)).isOne();
+        } finally {
+            server.stop().join();
+        }
+    }
+
     @Test
     void selectsAndSendsRequestsWithNoopStats() throws Exception {
         final Server server = Server.builder()

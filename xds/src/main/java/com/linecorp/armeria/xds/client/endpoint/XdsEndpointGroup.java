@@ -39,6 +39,7 @@ import com.linecorp.armeria.common.annotation.Nullable;
 import com.linecorp.armeria.common.annotation.UnstableApi;
 import com.linecorp.armeria.common.util.AbstractListenable;
 import com.linecorp.armeria.common.util.UnmodifiableFuture;
+import com.linecorp.armeria.internal.client.endpoint.AbstractEndpointSelectionStats;
 import com.linecorp.armeria.xds.ClusterSnapshot;
 import com.linecorp.armeria.xds.ListenerRoot;
 import com.linecorp.armeria.xds.ListenerSnapshot;
@@ -156,10 +157,12 @@ public final class XdsEndpointGroup extends AbstractListenable<List<Endpoint>>
         }
         final XdsLoadBalancer loadBalancer = clusterSnapshot.loadBalancer();
 
+        final List<Endpoint> newEndpoints = loadBalancer.allEndpoints();
+        AbstractEndpointSelectionStats.updateCandidates(selectionStats, newEndpoints);
+        endpoints = newEndpoints;
         this.loadBalancer = loadBalancer;
-        endpoints = loadBalancer.allEndpoints();
-        notifyListeners(endpoints);
-        maybeCompleteInitialEndpointsFuture(endpoints);
+        notifyListeners(newEndpoints);
+        maybeCompleteInitialEndpointsFuture(newEndpoints);
     }
 
     private void maybeCompleteInitialEndpointsFuture(List<Endpoint> endpoints) {

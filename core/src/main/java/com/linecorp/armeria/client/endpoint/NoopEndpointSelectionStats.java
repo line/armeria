@@ -16,14 +16,7 @@
 
 package com.linecorp.armeria.client.endpoint;
 
-import java.util.List;
-import java.util.function.Function;
-
 import com.linecorp.armeria.client.Endpoint;
-import com.linecorp.armeria.common.metric.CloseableMeterBinder;
-import com.linecorp.armeria.common.metric.MeterIdPrefix;
-
-import io.micrometer.core.instrument.Tag;
 
 enum NoopEndpointSelectionStats implements EndpointSelectionStats {
 
@@ -36,12 +29,6 @@ enum NoopEndpointSelectionStats implements EndpointSelectionStats {
 
     @Override
     public long numTotalSelections(Endpoint endpoint) {
-        throw new UnsupportedOperationException("Endpoint selection stats are disabled");
-    }
-
-    @Override
-    public CloseableMeterBinder newMeterBinder(MeterIdPrefix idPrefix,
-                                              Function<Endpoint, List<Tag>> tagCustomizer) {
         throw new UnsupportedOperationException("Endpoint selection stats are disabled");
     }
 }

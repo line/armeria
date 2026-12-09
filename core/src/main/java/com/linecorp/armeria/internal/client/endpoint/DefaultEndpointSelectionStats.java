@@ -18,13 +18,10 @@ package com.linecorp.armeria.internal.client.endpoint;
 
 import static java.util.Objects.requireNonNull;
 
-import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.function.Consumer;
-
-import com.google.errorprone.annotations.concurrent.GuardedBy;
 
 import com.linecorp.armeria.client.Endpoint;
 import com.linecorp.armeria.client.endpoint.EndpointGroup;
@@ -36,11 +33,9 @@ final class DefaultEndpointSelectionStats extends AbstractEndpointSelectionStats
     private volatile boolean closed;
 
     DefaultEndpointSelectionStats(EndpointGroup group) {
-        requireNonNull(group, "group");
-        final Consumer<List<Endpoint>> listener = unused -> updateCandidates(group);
-        group.addListener(listener);
+        final Consumer<List<Endpoint>> listener = this::updateCandidates;
         try {
-            updateCandidates(group);
+            group.addListener(listener, true);
         } catch (Throwable cause) {
             group.removeListener(listener);
             throw cause;
@@ -71,15 +66,6 @@ final class DefaultEndpointSelectionStats extends AbstractEndpointSelectionStats
     }
 
     @Override
-    @GuardedBy("this")
-    Map<Endpoint, RequestCounts> endpointsForMeters() {
-        if (closed) {
-            throw new IllegalStateException("endpoint group is closed");
-        }
-        return entries;
-    }
-
-    @Override
     public boolean increase(Endpoint endpoint) {
         if (closed) {
             return false;
@@ -101,21 +87,18 @@ final class DefaultEndpointSelectionStats extends AbstractEndpointSelectionStats
         }
     }
 
-    private synchronized void updateCandidates(EndpointGroup group) {
+    synchronized void updateCandidates(List<Endpoint> endpoints) {
         if (closed) {
             return;
         }
 
-        final Map<Endpoint, RequestCounts> candidates = new HashMap<>();
-        for (Endpoint endpoint : group.endpoints()) {
-            candidates.put(endpoint, entries.computeIfAbsent(endpoint, unused -> new RequestCounts()));
+        for (Endpoint endpoint : endpoints) {
+            entries.computeIfAbsent(endpoint, unused -> new RequestCounts());
         }
-        registerMeters(candidates);
     }
 
     private synchronized void close() {
         closed = true;
-        removeAllMeters();
         entries.clear();
     }
 }

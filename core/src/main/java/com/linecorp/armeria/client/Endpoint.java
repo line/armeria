@@ -235,6 +235,7 @@ public final class Endpoint implements Comparable<Endpoint>, EndpointGroup, Weig
     private final List<Endpoint> endpoints;
     private final String authority;
 
+    // Group members use their group's stats, so allocate this endpoint's stats on demand.
     @Nullable
     private volatile EndpointSelectionStats selectionStats;
 

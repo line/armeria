@@ -23,6 +23,7 @@ import com.linecorp.armeria.client.Endpoint;
 import com.linecorp.armeria.common.annotation.Nullable;
 import com.linecorp.armeria.common.loadbalancer.LoadBalancer;
 import com.linecorp.armeria.common.util.ListenableAsyncCloseable;
+import com.linecorp.armeria.internal.client.endpoint.AbstractEndpointSelectionStats;
 import com.linecorp.armeria.internal.common.util.ReentrantShortLock;
 
 final class DefaultEndpointSelector<T extends LoadBalancer<Endpoint, ClientRequestContext>>
@@ -57,6 +58,7 @@ final class DefaultEndpointSelector<T extends LoadBalancer<Endpoint, ClientReque
 
     @Override
     protected void updateNewEndpoints(List<Endpoint> endpoints) {
+        AbstractEndpointSelectionStats.updateCandidates(group().selectionStats(), endpoints);
         lock.lock();
         try {
             if (closed) {

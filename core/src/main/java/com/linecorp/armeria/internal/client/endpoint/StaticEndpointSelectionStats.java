@@ -22,8 +22,6 @@ import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 
-import com.google.errorprone.annotations.concurrent.GuardedBy;
-
 import com.linecorp.armeria.client.Endpoint;
 
 final class StaticEndpointSelectionStats extends AbstractEndpointSelectionStats {
@@ -65,11 +63,5 @@ final class StaticEndpointSelectionStats extends AbstractEndpointSelectionStats 
         final RequestCounts counts = entries.get(endpoint);
         assert counts != null;
         counts.decrease();
-    }
-
-    @Override
-    @GuardedBy("this")
-    Map<Endpoint, RequestCounts> endpointsForMeters() {
-        return entries;
     }
 }

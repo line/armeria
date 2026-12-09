@@ -16,22 +16,13 @@
 
 package com.linecorp.armeria.internal.client.endpoint;
 
-import java.util.ArrayList;
 import java.util.List;
-import java.util.Map;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicLong;
-import java.util.function.Function;
-
-import com.google.errorprone.annotations.concurrent.GuardedBy;
 
 import com.linecorp.armeria.client.Endpoint;
 import com.linecorp.armeria.client.endpoint.EndpointGroup;
 import com.linecorp.armeria.client.endpoint.EndpointSelectionStats;
-import com.linecorp.armeria.common.metric.CloseableMeterBinder;
-import com.linecorp.armeria.common.metric.MeterIdPrefix;
-
-import io.micrometer.core.instrument.Tag;
 
 public abstract class AbstractEndpointSelectionStats implements EndpointSelectionStats {
 
@@ -42,48 +33,17 @@ public abstract class AbstractEndpointSelectionStats implements EndpointSelectio
         return new DefaultEndpointSelectionStats(group);
     }
 
-    @GuardedBy("this")
-    private final List<EndpointSelectionMetrics> meterBinders = new ArrayList<>();
+    public static void updateCandidates(EndpointSelectionStats stats, List<Endpoint> endpoints) {
+        if (stats instanceof DefaultEndpointSelectionStats) {
+            ((DefaultEndpointSelectionStats) stats).updateCandidates(endpoints);
+        }
+    }
 
     AbstractEndpointSelectionStats() {}
 
     public abstract boolean increase(Endpoint endpoint);
 
     public abstract void decrease(Endpoint endpoint);
-
-    @Override
-    public final CloseableMeterBinder newMeterBinder(MeterIdPrefix idPrefix,
-                                                    Function<Endpoint, List<Tag>> tagCustomizer) {
-        return new EndpointSelectionMetrics(this, idPrefix, tagCustomizer);
-    }
-
-    @GuardedBy("this")
-    final void addMeterBinder(EndpointSelectionMetrics binder) {
-        meterBinders.add(binder);
-    }
-
-    @GuardedBy("this")
-    final void removeMeterBinder(EndpointSelectionMetrics binder) {
-        meterBinders.remove(binder);
-    }
-
-    @GuardedBy("this")
-    abstract Map<Endpoint, RequestCounts> endpointsForMeters();
-
-    @GuardedBy("this")
-    final void registerMeters(Map<Endpoint, RequestCounts> entries) {
-        for (EndpointSelectionMetrics binder : meterBinders) {
-            binder.register(entries);
-        }
-    }
-
-    @GuardedBy("this")
-    final void removeAllMeters() {
-        for (EndpointSelectionMetrics binder : meterBinders) {
-            binder.removeMeters();
-        }
-        meterBinders.clear();
-    }
 
     static final class RequestCounts {
         private final AtomicInteger active = new AtomicInteger();
