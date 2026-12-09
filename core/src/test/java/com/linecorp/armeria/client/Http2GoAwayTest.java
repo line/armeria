@@ -20,6 +20,7 @@ import static com.linecorp.armeria.internal.testing.Http2ByteUtil.newClientFacto
 import static com.linecorp.armeria.internal.testing.Http2ByteUtil.readFrame;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
+import static org.awaitility.Awaitility.await;
 
 import java.io.BufferedOutputStream;
 import java.io.InputStream;
@@ -35,6 +36,7 @@ import org.junit.jupiter.api.extension.RegisterExtension;
 import com.linecorp.armeria.common.AggregatedHttpResponse;
 import com.linecorp.armeria.testing.junit5.common.EventLoopExtension;
 
+import io.netty.handler.codec.http2.Http2CodecUtil;
 import io.netty.handler.codec.http2.Http2FrameTypes;
 
 @Timeout(10)
@@ -135,6 +137,57 @@ class Http2GoAwayTest {
 
                 // The connection should be closed by the client because there is no pending request.
                 assertThat(in.read()).isEqualTo(-1);
+            }
+        }
+    }
+
+    @Test
+    void replacementRetiresAfterInitialGracefulGoAway() throws Exception {
+        try (ServerSocket ss = new ServerSocket(0);
+             ClientFactory factory = ClientFactory.builder()
+                                                  .useHttp2Preface(true)
+                                                  .http2InitialConnectionWindowSize(
+                                                          Http2CodecUtil.DEFAULT_WINDOW_SIZE)
+                                                  .http2InitialStreamWindowSize(
+                                                          Http2CodecUtil.DEFAULT_WINDOW_SIZE)
+                                                  .workerGroup(eventLoop.get(), false)
+                                                  .idleTimeoutMillis(0)
+                                                  .maxNumRequestsPerConnection(1)
+                                                  .replaceRetiringConnections(true)
+                                                  .build()) {
+            ss.setSoTimeout(5000);
+            final WebClient client = WebClient.builder("h2c://127.0.0.1:" + ss.getLocalPort())
+                                              .factory(factory)
+                                              .build();
+            final CompletableFuture<AggregatedHttpResponse> response = client.get("/").aggregate();
+            try (Socket original = ss.accept()) {
+                original.setSoTimeout(5000);
+                final InputStream in = original.getInputStream();
+                final BufferedOutputStream out = new BufferedOutputStream(original.getOutputStream());
+                handleInitialExchange(in, out);
+                assertThat(readFrame(in).getByte(3)).isEqualTo(Http2FrameTypes.HEADERS);
+
+                try (Socket replacement = ss.accept()) {
+                    replacement.setSoTimeout(5000);
+                    handleInitialExchange(replacement.getInputStream(),
+                                          new BufferedOutputStream(replacement.getOutputStream()));
+                    await().untilAsserted(() -> assertThat(factory.numConnections()).isEqualTo(2));
+
+                    out.write(new byte[] {
+                            0x00, 0x00, 0x08, 0x07, 0x00, 0x00, 0x00, 0x00, 0x00,
+                            0x7f, (byte) 0xff, (byte) 0xff, (byte) 0xff, // lastStreamId = Integer.MAX_VALUE
+                            0x00, 0x00, 0x00, 0x00
+                    });
+                    out.write(new byte[] {
+                            0x00, 0x00, 0x06, 0x01, 0x25, 0x00, 0x00, 0x00, 0x03,
+                            0x00, 0x00, 0x00, 0x00, 0x0f, (byte) 0x88
+                    });
+                    out.flush();
+
+                    response.join();
+                    assertThat(readFrame(in).getByte(3)).isEqualTo(Http2FrameTypes.GO_AWAY);
+                    assertThat(in.read()).isEqualTo(-1);
+                }
             }
         }
     }

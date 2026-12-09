@@ -51,6 +51,7 @@ import com.linecorp.armeria.common.outlier.OutlierRule;
 import com.linecorp.armeria.common.stream.CancelledSubscriptionException;
 import com.linecorp.armeria.common.stream.SubscriptionOption;
 import com.linecorp.armeria.common.util.SafeCloseable;
+import com.linecorp.armeria.common.util.UnmodifiableFuture;
 import com.linecorp.armeria.internal.client.DecodedHttpResponse;
 import com.linecorp.armeria.internal.client.HttpSession;
 import com.linecorp.armeria.internal.client.PooledChannel;
@@ -298,24 +299,25 @@ final class HttpSessionHandler extends ChannelDuplexHandler implements HttpSessi
     static boolean canBeReplaced(Channel channel) {
         final HttpSessionHandler sessionHandler = channel.pipeline().get(HttpSessionHandler.class);
         // A WebSocket connection is never shared, so its replacement would never be used.
-        return sessionHandler != null && !sessionHandler.isWebSocket();
+        return sessionHandler != null && sessionHandler.sessionPromise.isSuccess() &&
+               Boolean.TRUE.equals(sessionHandler.isAcquirable) &&
+               !sessionHandler.isWebSocket();
     }
 
     /**
      * Opens a new connection to the same endpoint as the specified {@link Channel}, so that requests move to
-     * it before this connection retires, and runs {@code whenSettled} once it has been established or has
-     * failed.
+     * it before this connection retires.
      */
-    static void connectReplacement(Channel channel, Runnable whenSettled) {
+    static CompletableFuture<Void> connectReplacement(Channel channel) {
         assert channel.eventLoop().inEventLoop();
         final HttpSessionHandler sessionHandler = channel.pipeline().get(HttpSessionHandler.class);
-        if (sessionHandler == null || !sessionHandler.isAcquirable()) {
-            whenSettled.run();
-            return;
+        if (sessionHandler == null || !sessionHandler.sessionPromise.isSuccess() ||
+            !sessionHandler.isAcquirable()) {
+            return UnmodifiableFuture.exceptionallyCompletedFuture(ClosedSessionException.get());
         }
-        sessionHandler.channelPool.connectReplacement(sessionHandler.desiredProtocol,
-                                                      sessionHandler.serializationFormat,
-                                                      sessionHandler.poolKey, whenSettled);
+        return sessionHandler.channelPool.connectReplacement(sessionHandler.desiredProtocol,
+                                                             sessionHandler.serializationFormat,
+                                                             sessionHandler.poolKey);
     }
 
     @Override

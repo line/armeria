@@ -890,13 +890,10 @@ public final class ClientFactoryBuilder implements TlsSetters {
     }
 
     /**
-     * Sets whether a connection that reaches its max connection age or its max number of requests stays
-     * open until an attempt to open a replacement connection to the same endpoint completes, so that
-     * requests do not wait for a new connection when it retires. The next request that uses the retiring
-     * connection opens the replacement, so DNS changes and endpoint selection are respected. The retiring
-     * connection waits for that request, and then for the attempt, for at most the connect timeout each,
-     * so it retires at most twice the connect timeout late. A connection that no request selects in time is
-     * not replaced. WebSocket connections are not replaced. This is disabled by default.
+     * Sets whether to start opening a replacement as soon as a connection reaches its max connection age
+     * or its max number of requests. The replacement uses the retiring connection's resolved endpoint and
+     * proxy configuration. Retirement is deferred until the attempt completes or the connect timeout
+     * elapses. This option applies to pooled HTTP connections and is disabled by default.
      *
      * <pre>{@code
      * ClientFactory.builder()

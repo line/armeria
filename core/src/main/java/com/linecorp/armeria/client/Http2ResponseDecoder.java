@@ -148,13 +148,7 @@ final class Http2ResponseDecoder extends AbstractHttpResponseDecoder implements 
         }
 
         if (res.isOpen()) {
-            if (!goAwayHandler.receivedGoAway()) {
-                res.close(newClosedStreamException(channel()));
-                return;
-            }
-
-            final int lastStreamId = conn.local().lastStreamKnownByPeer();
-            if (stream.id() > lastStreamId) {
+            if (goAwayHandler.receivedGoAway() && stream.id() > conn.local().lastStreamKnownByPeer()) {
                 res.close(UnprocessedRequestException.of(GoAwayReceivedException.get()));
             } else {
                 res.close(newClosedStreamException(channel()));
@@ -292,11 +286,11 @@ final class Http2ResponseDecoder extends AbstractHttpResponseDecoder implements 
     }
 
     /**
-     * Returns {@code true} if a connection has reached its lifespan
-     * and the connection did not receive or send a GOAWAY frame.
+     * Returns whether to start the local graceful shutdown after the last response.
      */
     private boolean shouldSendGoAway() {
-        return needsToDisconnectNow() && !goAwayHandler.sentGoAway() && !goAwayHandler.receivedGoAway();
+        return needsToDisconnectNow() && !goAwayHandler.sentGoAway() &&
+               (keepAliveHandler.needsDisconnection() || !goAwayHandler.receivedGoAway());
     }
 
     @Override

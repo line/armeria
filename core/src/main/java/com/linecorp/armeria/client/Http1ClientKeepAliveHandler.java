@@ -18,6 +18,8 @@ package com.linecorp.armeria.client;
 
 import static java.util.Objects.requireNonNull;
 
+import java.util.concurrent.CompletableFuture;
+
 import com.linecorp.armeria.common.HttpHeaderNames;
 import com.linecorp.armeria.common.HttpMethod;
 import com.linecorp.armeria.common.RequestHeaders;
@@ -91,8 +93,8 @@ final class Http1ClientKeepAliveHandler extends Http1KeepAliveHandler {
     }
 
     @Override
-    protected void connectReplacement(Runnable whenSettled) {
-        HttpSessionHandler.connectReplacement(channel, whenSettled);
+    protected CompletableFuture<Void> connectReplacement() {
+        return HttpSessionHandler.connectReplacement(channel);
     }
 
     boolean isPing(int id) {

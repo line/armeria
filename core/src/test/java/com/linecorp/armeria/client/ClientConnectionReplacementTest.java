@@ -17,10 +17,12 @@
 package com.linecorp.armeria.client;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.awaitility.Awaitility.await;
 
 import java.net.InetSocketAddress;
 import java.net.SocketAddress;
+import java.nio.channels.ClosedChannelException;
 import java.time.Duration;
 import java.util.ArrayList;
 import java.util.List;
@@ -34,6 +36,9 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.RegisterExtension;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.EnumSource;
+import org.junit.jupiter.params.provider.ValueSource;
+
+import com.google.common.collect.ImmutableList;
 
 import com.linecorp.armeria.client.websocket.WebSocketClient;
 import com.linecorp.armeria.client.websocket.WebSocketSession;
@@ -48,6 +53,7 @@ import com.linecorp.armeria.server.ServerBuilder;
 import com.linecorp.armeria.server.websocket.WebSocketService;
 import com.linecorp.armeria.testing.junit5.server.ServerExtension;
 
+import io.netty.channel.Channel;
 import io.netty.channel.ChannelHandlerContext;
 import io.netty.channel.ChannelInboundHandlerAdapter;
 import io.netty.channel.ChannelOutboundHandlerAdapter;
@@ -91,16 +97,6 @@ class ClientConnectionReplacementTest {
         }
     };
 
-    @RegisterExtension
-    static final ServerExtension otherServer = new ServerExtension() {
-        @Override
-        protected void configure(ServerBuilder sb) {
-            sb.http(0);
-            sb.idleTimeoutMillis(0);
-            sb.service("/", (ctx, req) -> HttpResponse.of(HttpStatus.OK));
-        }
-    };
-
     @Test
     void disabledByDefault() {
         assertThat(ClientFactoryOptions.of().replaceRetiringConnections()).isFalse();
@@ -141,6 +137,49 @@ class ClientConnectionReplacementTest {
             assertThat(requestsThatWaited)
                     .as("only the very first request may wait for a connection to be established")
                     .containsExactly(0);
+        }
+    }
+
+    @ParameterizedTest
+    @ValueSource(ints = { 1, 2 })
+    void startsReplacementAfterFirstApplicationRequestOnUpgradedConnection(int maxNumRequests) {
+        final ConnectionEvents connections = new ConnectionEvents();
+        try (ClientFactory factory = factoryBuilder(connections).useHttp2Preface(false)
+                                                                .maxConnectionAgeMillis(0)
+                                                                .maxNumRequestsPerConnection(maxNumRequests)
+                                                                .build()) {
+            final WebClient client = WebClient.builder(server.httpUri()).factory(factory).build();
+            try (ClientRequestContextCaptor captor = Clients.newContextCaptor()) {
+                assertThat(client.get("/").aggregate().join().status()).isEqualTo(HttpStatus.OK);
+                assertThat(captor.get().log().whenComplete().join().sessionProtocol())
+                        .isEqualTo(SessionProtocol.H2C);
+            }
+            await().untilAsserted(() -> assertThat(connections.closed()).isOne());
+            assertThat(connections.opened()).isEqualTo(2);
+        }
+    }
+
+    @ParameterizedTest
+    @EnumSource(value = SessionProtocol.class, names = { "H1C", "H2C" })
+    void idleTimeoutDoesNotInterruptReplacement(SessionProtocol protocol) {
+        final ConnectionEvents connections = new ConnectionEvents();
+        final ClientFactoryBuilder builder =
+                factoryBuilder(connections).maxConnectionAgeMillis(0)
+                                           .maxNumRequestsPerConnection(1)
+                                           .idleTimeoutMillis(SHORT_CONNECT_TIMEOUT_MILLIS)
+                                           .option(ClientFactoryOptions.CHANNEL_PIPELINE_CUSTOMIZER,
+                                                   onSecondChannel(pipeline -> pipeline.addFirst(
+                                                           new SlowConnectHandler(SLOW_CONNECT_MILLIS))));
+        try (ClientFactory factory = builder.build()) {
+            final WebClient client = WebClient.builder(server.uri(protocol)).factory(factory).build();
+            assertThat(client.get("/").aggregate().join().status()).isEqualTo(HttpStatus.OK);
+            await().untilAsserted(() -> assertThat(connections.closed()).isGreaterThanOrEqualTo(1));
+            final List<ConnectionEvent> events = connections.events();
+            final ConnectionEvent original = events.get(0);
+            final ConnectionEvent replacement = events.get(1);
+            assertThat(events).extracting(ConnectionEvent::toString)
+                              .startsWith("opened " + original.localPort, "opened " + replacement.localPort,
+                                          "closed " + original.localPort);
         }
     }
 
@@ -196,46 +235,19 @@ class ClientConnectionReplacementTest {
 
     @EnumSource(value = SessionProtocol.class, names = { "H1C", "H2C" })
     @ParameterizedTest
-    void connectionNoRequestSelectsIsNotReplaced(SessionProtocol protocol) throws Exception {
+    void startsReplacementAtMaxAgeWithoutAnotherRequest(SessionProtocol protocol) {
         final ConnectionEvents connections = new ConnectionEvents();
-        try (ClientFactory factory = factoryBuilder(connections).build()) {
+        try (ClientFactory factory = factoryBuilder(connections).idleTimeoutMillis(0).build()) {
             final WebClient client = WebClient.builder(server.uri(protocol)).factory(factory).build();
-            sendSteadyRequests(client, MAX_CONNECTION_AGE_MILLIS - 500);
-            // After the max age, requests select a different endpoint, as when DNS changes or the endpoint
-            // is removed from its group.
-            final WebClient otherClient =
-                    WebClient.builder(otherServer.uri(protocol)).factory(factory).build();
-            Thread.sleep(700);
-            sendSteadyRequests(otherClient, 500);
+            assertThat(client.get("/").aggregate().join().status()).isEqualTo(HttpStatus.OK);
 
-            await().untilAsserted(() -> assertThat(connections.closedTo(server.httpPort())).isOne());
-            assertThat(connections.openedTo(server.httpPort()))
-                    .as("a retiring connection that no request selects is not replaced")
-                    .isOne();
-        }
-    }
-
-    @EnumSource(value = SessionProtocol.class, names = { "H1C", "H2C" })
-    @ParameterizedTest
-    void retiringConnectionWaitsForARequestForAtMostTheConnectTimeout(SessionProtocol protocol)
-            throws Exception {
-        final ConnectionEvents connections = new ConnectionEvents();
-        final ClientFactoryBuilder builder =
-                // Without an idle timeout, only the replacement timeout can close the idle connection.
-                factoryBuilder(connections).connectTimeoutMillis(SHORT_CONNECT_TIMEOUT_MILLIS)
-                                           .idleTimeoutMillis(0);
-        try (ClientFactory factory = builder.build()) {
-            final WebClient client = WebClient.builder(server.uri(protocol)).factory(factory).build();
-            sendSteadyRequests(client, 100);
-
-            await().atMost(Duration.ofMillis(MAX_CONNECTION_AGE_MILLIS + 2 * SHORT_CONNECT_TIMEOUT_MILLIS))
-                   .untilAsserted(() -> assertThat(connections.closed()).isOne());
+            await().untilAsserted(() -> assertThat(connections.closed()).isGreaterThanOrEqualTo(1));
             final List<ConnectionEvent> events = connections.events();
-            assertThat(TimeUnit.NANOSECONDS.toMillis(events.get(1).nanoTime - events.get(0).nanoTime))
-                    .as("a retiring connection that no request selects closes within the connect timeout")
-                    .isBetween(MAX_CONNECTION_AGE_MILLIS,
-                               MAX_CONNECTION_AGE_MILLIS + SHORT_CONNECT_TIMEOUT_MILLIS + 300);
-            assertThat(connections.opened()).as("no request selected it, so it is not replaced").isOne();
+            final ConnectionEvent original = events.get(0);
+            final ConnectionEvent replacement = events.get(1);
+            assertThat(events).extracting(ConnectionEvent::toString)
+                              .startsWith("opened " + original.localPort, "opened " + replacement.localPort,
+                                          "closed " + original.localPort);
         }
     }
 
@@ -245,25 +257,30 @@ class ClientConnectionReplacementTest {
             throws Exception {
         final long slowConnectMillis = 6 * SHORT_CONNECT_TIMEOUT_MILLIS;
         final ConnectionEvents connections = new ConnectionEvents();
+        final CompletableFuture<Long> replacementStarted = new CompletableFuture<>();
         final ClientFactoryBuilder builder =
                 factoryBuilder(connections)
                         .connectTimeoutMillis(SHORT_CONNECT_TIMEOUT_MILLIS)
+                        .idleTimeoutMillis(0)
                         .option(ClientFactoryOptions.CHANNEL_PIPELINE_CUSTOMIZER,
-                                onSecondChannel(pipeline -> pipeline.addFirst(
-                                        new SlowConnectHandler(slowConnectMillis))));
+                                onSecondChannel(pipeline -> {
+                                    pipeline.addFirst(new SlowConnectHandler(slowConnectMillis));
+                                    replacementStarted.complete(System.nanoTime());
+                                }));
         try (ClientFactory factory = builder.build()) {
             final WebClient client = WebClient.builder(server.uri(protocol)).factory(factory).build();
-            sendSteadyRequests(client, MAX_CONNECTION_AGE_MILLIS + 200);
+            assertThat(client.get("/").aggregate().join().status()).isEqualTo(HttpStatus.OK);
 
+            final long replacementStartedNanos = replacementStarted.get(5, TimeUnit.SECONDS);
             await().untilAsserted(() -> assertThat(connections.closed()).isGreaterThanOrEqualTo(1));
             final List<ConnectionEvent> events = connections.events();
             final ConnectionEvent firstOpened = events.get(0);
             final ConnectionEvent firstClosed =
                     events.stream().filter(e -> !e.open).findFirst().get();
             assertThat(firstClosed.localPort).isEqualTo(firstOpened.localPort);
-            assertThat(TimeUnit.NANOSECONDS.toMillis(firstClosed.nanoTime - firstOpened.nanoTime))
-                    .as("the retiring connection stops waiting once the attempt exceeds the connect timeout")
-                    .isLessThan(MAX_CONNECTION_AGE_MILLIS + 2 * SHORT_CONNECT_TIMEOUT_MILLIS + 300);
+            assertThat(TimeUnit.NANOSECONDS.toMillis(firstClosed.nanoTime - replacementStartedNanos))
+                    .as("how long the retiring connection waits for the replacement to connect")
+                    .isBetween(SHORT_CONNECT_TIMEOUT_MILLIS / 2, SHORT_CONNECT_TIMEOUT_MILLIS + 300);
         }
     }
 
@@ -271,7 +288,7 @@ class ClientConnectionReplacementTest {
     void connectionsRetiringTogetherShareOneReplacement() throws Exception {
         final ConnectionEvents connections = new ConnectionEvents();
         // Keep the first replacement connecting while the second connection starts its replacement.
-        final ClientFactoryBuilder builder = factoryBuilder(connections).option(
+        final ClientFactoryBuilder builder = factoryBuilder(connections).idleTimeoutMillis(0).option(
                 ClientFactoryOptions.CHANNEL_PIPELINE_CUSTOMIZER,
                 afterSecondChannel(pipeline -> pipeline.addFirst(new SlowConnectHandler(SLOW_CONNECT_MILLIS)),
                                    new AtomicInteger()));
@@ -281,10 +298,6 @@ class ClientConnectionReplacementTest {
             // The server allows one stream per connection, so two concurrent requests open two connections
             // that reach their max age together.
             sendConcurrentRequests(client);
-            sleepUntilJustAfterMaxAge(connections);
-            // Each retiring connection gets a request and starts a replacement.
-            sendConcurrentRequests(client);
-
             await().untilAsserted(() -> assertThat(connections.closed()).isEqualTo(2));
             await().untilAsserted(() -> assertThat(connections.opened()).isGreaterThanOrEqualTo(3));
             Thread.sleep(200);
@@ -298,7 +311,7 @@ class ClientConnectionReplacementTest {
     void failedSharedReplacementIsNotRetried() throws Exception {
         final ConnectionEvents connections = new ConnectionEvents();
         final AtomicInteger numChannels = new AtomicInteger();
-        final ClientFactoryBuilder builder = factoryBuilder(connections).option(
+        final ClientFactoryBuilder builder = factoryBuilder(connections).idleTimeoutMillis(0).option(
                 ClientFactoryOptions.CHANNEL_PIPELINE_CUSTOMIZER,
                 afterSecondChannel(pipeline -> {
                     pipeline.addFirst(new SlowConnectHandler(SLOW_CONNECT_MILLIS));
@@ -308,15 +321,43 @@ class ClientConnectionReplacementTest {
             final WebClient client =
                     WebClient.builder(oneStreamServer.uri(SessionProtocol.H2C)).factory(factory).build();
             sendConcurrentRequests(client);
-            sleepUntilJustAfterMaxAge(connections);
-            // Both retiring connections wait for the same replacement attempt, which fails.
-            sendConcurrentRequests(client);
-
             await().untilAsserted(() -> assertThat(connections.closed()).isEqualTo(2));
             Thread.sleep(200);
             assertThat(numChannels)
                     .as("the failed replacement is not retried for the connection that shared it")
                     .hasValue(3);
+        }
+    }
+
+    @Test
+    void failedSharedReplacementCompletesExceptionally() throws Exception {
+        final ClosedChannelException cause = new ClosedChannelException();
+        final ClientFactoryBuilder builder = ClientFactory.builder().option(
+                ClientFactoryOptions.CHANNEL_PIPELINE_CUSTOMIZER,
+                onSecondChannel(pipeline -> pipeline.addFirst(new ChannelOutboundHandlerAdapter() {
+                    @Override
+                    public void connect(ChannelHandlerContext ctx, SocketAddress remoteAddress,
+                                        SocketAddress localAddress, ChannelPromise promise) {
+                        ctx.executor().execute(() -> {
+                            promise.setFailure(cause);
+                            ctx.close();
+                        });
+                    }
+                })));
+        try (ClientFactory factory = builder.build();
+             ClientRequestContextCaptor captor = Clients.newContextCaptor()) {
+            final WebClient client =
+                    WebClient.builder(server.uri(SessionProtocol.H2C)).factory(factory).build();
+            assertThat(client.get("/").aggregate().join().status()).isEqualTo(HttpStatus.OK);
+            final Channel channel = captor.get().log().whenComplete().join().channel();
+            assert channel != null;
+            final List<CompletableFuture<Void>> replacements = channel.eventLoop().submit(
+                    () -> ImmutableList.of(HttpSessionHandler.connectReplacement(channel),
+                                           HttpSessionHandler.connectReplacement(channel)))
+                    .get(5, TimeUnit.SECONDS);
+            for (CompletableFuture<Void> replacement : replacements) {
+                assertThatThrownBy(() -> replacement.get(5, TimeUnit.SECONDS)).rootCause().isSameAs(cause);
+            }
         }
     }
 
@@ -374,17 +415,6 @@ class ClientConnectionReplacementTest {
             Thread.sleep(20);
         }
         return requestsThatWaited;
-    }
-
-    /**
-     * Sleeps until just after the connections opened so far reach their max age, and before the idle
-     * timeout, which is capped at the max age, closes them.
-     */
-    private static void sleepUntilJustAfterMaxAge(ConnectionEvents connections) throws InterruptedException {
-        final List<ConnectionEvent> events = connections.events();
-        final long lastOpenedNanos = events.get(events.size() - 1).nanoTime;
-        final long elapsedMillis = TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - lastOpenedNanos);
-        Thread.sleep(MAX_CONNECTION_AGE_MILLIS + 50 - elapsedMillis);
     }
 
     private static void sendConcurrentRequests(WebClient client) {
@@ -451,24 +481,16 @@ class ClientConnectionReplacementTest {
             return events.stream().filter(e -> !e.open).count();
         }
 
-        long openedTo(int remotePort) {
-            return events.stream().filter(e -> e.open && e.remotePort == remotePort).count();
-        }
-
-        long closedTo(int remotePort) {
-            return events.stream().filter(e -> !e.open && e.remotePort == remotePort).count();
-        }
-
         @Override
         public void connectionOpen(SessionProtocol protocol, InetSocketAddress remoteAddr,
                                    InetSocketAddress localAddr, AttributeMap attrs) {
-            events.add(new ConnectionEvent(true, localAddr.getPort(), remoteAddr.getPort()));
+            events.add(new ConnectionEvent(true, localAddr.getPort()));
         }
 
         @Override
         public void connectionClosed(SessionProtocol protocol, InetSocketAddress remoteAddr,
                                      InetSocketAddress localAddr, AttributeMap attrs) {
-            events.add(new ConnectionEvent(false, localAddr.getPort(), remoteAddr.getPort()));
+            events.add(new ConnectionEvent(false, localAddr.getPort()));
         }
     }
 
@@ -476,13 +498,11 @@ class ClientConnectionReplacementTest {
 
         final boolean open;
         final int localPort;
-        final int remotePort;
         final long nanoTime = System.nanoTime();
 
-        ConnectionEvent(boolean open, int localPort, int remotePort) {
+        ConnectionEvent(boolean open, int localPort) {
             this.open = open;
             this.localPort = localPort;
-            this.remotePort = remotePort;
         }
 
         @Override

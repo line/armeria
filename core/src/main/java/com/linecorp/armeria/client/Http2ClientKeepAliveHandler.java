@@ -16,6 +16,8 @@
 
 package com.linecorp.armeria.client;
 
+import java.util.concurrent.CompletableFuture;
+
 import com.linecorp.armeria.internal.client.HttpSession;
 import com.linecorp.armeria.internal.common.ConnectionEventListener;
 import com.linecorp.armeria.internal.common.Http2KeepAliveHandler;
@@ -53,7 +55,7 @@ final class Http2ClientKeepAliveHandler extends Http2KeepAliveHandler {
     }
 
     @Override
-    protected void connectReplacement(Runnable whenSettled) {
-        HttpSessionHandler.connectReplacement(channel, whenSettled);
+    protected CompletableFuture<Void> connectReplacement() {
+        return HttpSessionHandler.connectReplacement(channel);
     }
 }

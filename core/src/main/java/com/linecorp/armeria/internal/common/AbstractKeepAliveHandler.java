@@ -16,6 +16,7 @@
 
 package com.linecorp.armeria.internal.common;
 
+import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.Future;
 import java.util.concurrent.ScheduledExecutorService;
 import java.util.concurrent.ScheduledFuture;
@@ -29,6 +30,7 @@ import com.google.common.base.Stopwatch;
 
 import com.linecorp.armeria.common.annotation.Nullable;
 import com.linecorp.armeria.common.util.Exceptions;
+import com.linecorp.armeria.common.util.UnmodifiableFuture;
 import com.linecorp.armeria.internal.common.ConnectionEventListener.CloseHint;
 
 import io.micrometer.core.instrument.Timer;
@@ -57,7 +59,7 @@ public abstract class AbstractKeepAliveHandler implements KeepAliveHandler {
     private final boolean isServer;
     private final Timer keepAliveTimer;
 
-    private final long maxNumRequestsPerConnection;
+    private long maxNumRequestsPerConnection;
     private long currentNumRequests;
 
     @Nullable
@@ -76,18 +78,10 @@ public abstract class AbstractKeepAliveHandler implements KeepAliveHandler {
     @Nullable
     private ScheduledFuture<?> maxConnectionAgeFuture;
     private final long maxConnectionAgeNanos;
-    private boolean isMaxConnectionAgeExceeded;
 
-    // How long a retiring connection waits for a request to open its replacement, and then for the
-    // replacement to connect. 0 disables the replacement.
     private final long replacementTimeoutNanos;
-    // Set while a connection that reached a limit waits for its replacement.
-    @Nullable
-    private Runnable pendingRetirement;
     @Nullable
     private ScheduledFuture<?> replacementTimeoutFuture;
-    private boolean retirementDeferred;
-    private boolean replacementStarted;
     @Nullable
     private ChannelHandlerContext ctx;
 
@@ -179,6 +173,12 @@ public abstract class AbstractKeepAliveHandler implements KeepAliveHandler {
 
         closed = true;
         isInitialized = true;
+        pingState = PingState.SHUTDOWN;
+        cancelKeepAliveTimers();
+        cancelReplacementTimeout();
+    }
+
+    private void cancelKeepAliveTimers() {
         if (connectionIdleTimeout != null) {
             connectionIdleTimeout.cancel(false);
             connectionIdleTimeout = null;
@@ -191,10 +191,6 @@ public abstract class AbstractKeepAliveHandler implements KeepAliveHandler {
             maxConnectionAgeFuture.cancel(false);
             maxConnectionAgeFuture = null;
         }
-        pingState = PingState.SHUTDOWN;
-        isMaxConnectionAgeExceeded = true;
-        pendingRetirement = null;
-        cancelReplacementTimeout();
         cancelFutures();
     }
 
@@ -248,94 +244,54 @@ public abstract class AbstractKeepAliveHandler implements KeepAliveHandler {
 
     @Override
     public final boolean needsDisconnection() {
-        return disconnectWhenFinished || pingState == PingState.SHUTDOWN || isMaxConnectionAgeExceeded ||
-               (pendingRetirement == null && hasReachedMaxNumRequests());
-    }
-
-    private boolean hasReachedMaxNumRequests() {
-        return currentNumRequests > 0 && currentNumRequests >= maxNumRequestsPerConnection;
+        return disconnectWhenFinished || pingState == PingState.SHUTDOWN;
     }
 
     @Override
     public final void increaseNumRequests() {
-        if (maxNumRequestsPerConnection > 0) {
-            currentNumRequests++;
-            if (currentNumRequests == maxNumRequestsPerConnection) {
-                retireOrDefer(this::retireForMaxNumRequests);
-            }
-        }
-        // A request that selected this connection has resolved its endpoint, so the replacement goes to
-        // the same, current endpoint.
-        maybeConnectReplacement();
-    }
-
-    /**
-     * Retires this connection now, or waits for a request to open its replacement first. Each wait is
-     * limited by the replacement timeout, so that the connection retires at most twice that late.
-     */
-    private void retireOrDefer(Runnable retire) {
-        if (pendingRetirement != null) {
-            // Already waiting for a replacement, which covers this limit too.
+        if (maxNumRequestsPerConnection <= 0 || disconnectWhenFinished) {
             return;
         }
-        if (replacementTimeoutNanos > 0 && !retirementDeferred && canBeReplaced()) {
-            retirementDeferred = true;
-            pendingRetirement = retire;
-            scheduleReplacementTimeout();
-            return;
-        }
-        retire.run();
-    }
-
-    private void maybeConnectReplacement() {
-        if (pendingRetirement == null || replacementStarted) {
-            return;
-        }
-        replacementStarted = true;
-        // Restart the timeout for the connection attempt.
-        scheduleReplacementTimeout();
-        try {
-            connectReplacement(this::completeRetirement);
-        } catch (Exception e) {
-            logger.warn("Unexpected error occurred while replacing a retiring connection", e);
-            completeRetirement();
+        // The HTTP/2 upgrade request can reach the limit before the handler is initialized.
+        final ChannelHandlerContext ctx = this.ctx;
+        if (++currentNumRequests >= maxNumRequestsPerConnection && ctx != null) {
+            final long maxNumRequests = maxNumRequestsPerConnection;
+            disableRequestLimit();
+            new MaxNumRequestsExceededTask(ctx, maxNumRequests).run();
         }
     }
 
-    private void completeRetirement() {
-        final Runnable retire = pendingRetirement;
-        if (retire == null) {
-            return;
-        }
-        pendingRetirement = null;
-        cancelReplacementTimeout();
-        retire.run();
+    private void disableRequestLimit() {
+        currentNumRequests = 0;
+        maxNumRequestsPerConnection = 0;
     }
 
-    private void scheduleReplacementTimeout() {
-        cancelReplacementTimeout();
-        replacementTimeoutFuture = executor().schedule(this::completeRetirement, replacementTimeoutNanos,
+    private CompletableFuture<Void> startReplacement() {
+        disableRequestLimit();
+        cancelKeepAliveTimers();
+        // Keep the timeout local to retirement because the connection attempt can be shared.
+        final CompletableFuture<Void> retirement = new CompletableFuture<>();
+        replacementTimeoutFuture = executor().schedule(() -> retirement.complete(null), replacementTimeoutNanos,
                                                        TimeUnit.NANOSECONDS);
+        try {
+            connectReplacement().handle((unused, cause) -> {
+                if (cause != null) {
+                    retirement.completeExceptionally(cause);
+                } else {
+                    retirement.complete(null);
+                }
+                return null;
+            });
+        } catch (Exception e) {
+            retirement.completeExceptionally(e);
+        }
+        return retirement;
     }
 
     private void cancelReplacementTimeout() {
         if (replacementTimeoutFuture != null) {
             replacementTimeoutFuture.cancel(false);
             replacementTimeoutFuture = null;
-        }
-    }
-
-    private void retireForMaxNumRequests() {
-        final ChannelHandlerContext ctx = this.ctx;
-        if (ctx == null || !ctx.channel().isOpen()) {
-            return;
-        }
-        // needsDisconnection() reports the limit from now on. A connection whose replacement connected
-        // after its last response is closed here, because no response will close it.
-        if (!isServer && !hasRequestsInProgress(ctx)) {
-            logger.debug("{} Closing a {} connection that reached the max number of requests: {}",
-                         ctx.channel(), name, maxNumRequestsPerConnection);
-            ctx.channel().close();
         }
     }
 
@@ -353,11 +309,11 @@ public abstract class AbstractKeepAliveHandler implements KeepAliveHandler {
     }
 
     /**
-     * Opens a replacement for this connection and runs {@code whenSettled} once the replacement has been
-     * established or has failed.
+     * Opens a replacement for this connection. The returned future completes successfully when the
+     * replacement is established, or exceptionally if it cannot be established.
      */
-    protected void connectReplacement(Runnable whenSettled) {
-        whenSettled.run();
+    protected CompletableFuture<Void> connectReplacement() {
+        return UnmodifiableFuture.exceptionallyCompletedFuture(new UnsupportedOperationException());
     }
 
     @Nullable
@@ -432,6 +388,9 @@ public abstract class AbstractKeepAliveHandler implements KeepAliveHandler {
 
         @Override
         public void operationComplete(ChannelFuture future) throws Exception {
+            if (pingIdleTimeout == null) {
+                return;
+            }
             if (future.isSuccess()) {
                 logger.debug("{} PING write successful", channel);
                 final EventLoop el = channel.eventLoop();
@@ -457,7 +416,7 @@ public abstract class AbstractKeepAliveHandler implements KeepAliveHandler {
         }
     }
 
-    private abstract static class AbstractKeepAliveTask implements Runnable {
+    private abstract class AbstractKeepAliveTask implements Runnable {
 
         private final ChannelHandlerContext ctx;
 
@@ -466,15 +425,32 @@ public abstract class AbstractKeepAliveHandler implements KeepAliveHandler {
         }
 
         @Override
-        public void run() {
-            if (!ctx.channel().isOpen()) {
+        public final void run() {
+            if (closed || !ctx.channel().isOpen() || replacementTimeoutFuture != null) {
                 return;
             }
 
-            run(ctx);
+            if (!isReplaceableTask() || disconnectWhenFinished || replacementTimeoutNanos == 0 ||
+                !canBeReplaced()) {
+                run(ctx);
+                return;
+            }
+
+            startReplacement().handle((unused, cause) -> {
+                cancelReplacementTimeout();
+                if (cause != null) {
+                    logger.warn("{} Failed to open a replacement connection", channel, Exceptions.peel(cause));
+                }
+                if (!closed && ctx.channel().isOpen()) {
+                    run(ctx);
+                }
+                return null;
+            });
         }
 
         protected abstract void run(ChannelHandlerContext ctx);
+
+        protected abstract boolean isReplaceableTask();
     }
 
     private final class ConnectionIdleTimeoutTask extends AbstractKeepAliveTask {
@@ -483,6 +459,11 @@ public abstract class AbstractKeepAliveHandler implements KeepAliveHandler {
 
         ConnectionIdleTimeoutTask(ChannelHandlerContext ctx) {
             super(ctx);
+        }
+
+        @Override
+        protected boolean isReplaceableTask() {
+            return false;
         }
 
         @Override
@@ -529,6 +510,11 @@ public abstract class AbstractKeepAliveHandler implements KeepAliveHandler {
         }
 
         @Override
+        protected boolean isReplaceableTask() {
+            return false;
+        }
+
+        @Override
         protected void run(ChannelHandlerContext ctx) {
 
             final long lastPingIdleTime = AbstractKeepAliveHandler.this.lastPingIdleTime;
@@ -566,17 +552,14 @@ public abstract class AbstractKeepAliveHandler implements KeepAliveHandler {
         }
 
         @Override
-        protected void run(ChannelHandlerContext ctx) {
-            retireOrDefer(() -> retireForMaxAge(ctx));
+        protected boolean isReplaceableTask() {
+            return true;
         }
 
-        private void retireForMaxAge(ChannelHandlerContext ctx) {
-            if (!ctx.channel().isOpen()) {
-                return;
-            }
+        @Override
+        protected void run(ChannelHandlerContext ctx) {
+            disconnectWhenFinished();
             try {
-                isMaxConnectionAgeExceeded = true;
-
                 // A connection exceeding the max age will be closed with:
                 // - HTTP/2 server: Sending GOAWAY frame after writing headers
                 // - HTTP/1 server: Sending 'Connection: close' header when writing headers
@@ -595,6 +578,32 @@ public abstract class AbstractKeepAliveHandler implements KeepAliveHandler {
                 }
             } catch (Exception e) {
                 logger.warn("Unexpected error occurred while closing a connection exceeding the max age", e);
+            }
+        }
+    }
+
+    private final class MaxNumRequestsExceededTask extends AbstractKeepAliveTask {
+
+        private final long maxNumRequests;
+
+        MaxNumRequestsExceededTask(ChannelHandlerContext ctx, long maxNumRequests) {
+            super(ctx);
+            this.maxNumRequests = maxNumRequests;
+        }
+
+        @Override
+        protected boolean isReplaceableTask() {
+            return true;
+        }
+
+        @Override
+        protected void run(ChannelHandlerContext ctx) {
+            disconnectWhenFinished();
+            // An idle client has no response to close the connection.
+            if (!isServer && !hasRequestsInProgress(ctx)) {
+                logger.debug("{} Closing a {} connection that reached the max number of requests: {}",
+                             ctx.channel(), name, maxNumRequests);
+                ctx.channel().close();
             }
         }
     }
