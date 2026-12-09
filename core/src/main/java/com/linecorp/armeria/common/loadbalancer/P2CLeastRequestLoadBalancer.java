@@ -38,29 +38,25 @@ final class P2CLeastRequestLoadBalancer<T, C> implements LoadBalancer<T, C> {
     @Nullable
     @Override
     public T pick(C context) {
-        final int chosen;
-        if (candidates.isEmpty()) {
+        final int size = candidates.size();
+        if (size == 0) {
             return null;
-        } else if (candidates.size() == 1) {
-            chosen = 0;
-        } else {
-            final int index1 = ThreadLocalRandom.current().nextInt(candidates.size());
-            int index2;
-            do {
-                index2 = ThreadLocalRandom.current().nextInt(candidates.size());
-            } while (index1 == index2);
-
-            final int numActiveRequest1 = numActiveRequest.applyAsInt(candidates.get(index1));
-            final int numActiveRequest2 = numActiveRequest.applyAsInt(candidates.get(index2));
-
-            if (numActiveRequest1 <= numActiveRequest2) {
-                chosen = index1;
-            } else {
-                chosen = index2;
-            }
+        }
+        if (size == 1) {
+            return candidates.get(0);
         }
 
-        return candidates.get(chosen);
+        final int index1 = ThreadLocalRandom.current().nextInt(size);
+        int index2;
+        do {
+            index2 = ThreadLocalRandom.current().nextInt(size);
+        } while (index1 == index2);
+
+        final T candidate1 = candidates.get(index1);
+        final T candidate2 = candidates.get(index2);
+        final int numActiveRequest1 = numActiveRequest.applyAsInt(candidate1);
+        final int numActiveRequest2 = numActiveRequest.applyAsInt(candidate2);
+        return numActiveRequest1 <= numActiveRequest2 ? candidate1 : candidate2;
     }
 
     @Override
