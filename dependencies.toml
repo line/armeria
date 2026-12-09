@@ -212,8 +212,10 @@ tomcat8 = "8.5.100"
 tomcat9 = "9.0.124"
 tomcat10 = "10.1.62"
 xml-apis = "1.4.01"
-# ZooKeeper 3.10.x requires Java 17; :zookeeper3 still targets Java 8.
-zookeeper = "3.9.7"
+# Ensure that we use the same ZooKeeper version as what Curator depends on.
+# See: https://github.com/apache/curator/blob/master/pom.xml
+#      (Switch to the right tag to find out the right version.)
+zookeeper = "3.9.3"
 zookeeper-junit = "1.2"
 
 [boms]
@@ -390,6 +392,9 @@ version.ref = "controlplane"
 module = "io.envoyproxy.controlplane:server"
 version.ref = "controlplane"
 
+# Ensure that we use the same ZooKeeper version as what Curator depends on.
+# See: https://github.com/apache/curator/blob/master/pom.xml
+#      (Switch to the right tag to find out the right version.)
 [libraries.curator-recipes]
 module = "org.apache.curator:curator-recipes"
 version.ref = "curator"
