@@ -20,7 +20,10 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 import java.io.IOException;
 import java.io.InterruptedIOException;
+import java.lang.reflect.InvocationTargetException;
+import java.lang.reflect.Method;
 import java.util.concurrent.BlockingQueue;
+import java.util.concurrent.Callable;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.ConcurrentMap;
@@ -154,6 +157,54 @@ class ArmeriaCallCancellationIntegrationTest {
             assertThat(running.result.get(3, TimeUnit.SECONDS)).isInstanceOf(InterruptedIOException.class);
             assertThat(running.interrupted.get()).isTrue();
             assertServerCancelled(serverCtx);
+        }
+    }
+
+    @ParameterizedTest
+    @EnumSource(value = SessionProtocol.class, names = { "H1C", "H2C" })
+    void structuredTaskScopeFailureCancelsSiblingCall(SessionProtocol protocol) throws Exception {
+        Assumptions.assumeTrue(SystemInfo.javaVersion() == 25);
+        final Exchange exchange = new Exchange();
+        final Call<ResponseBody> call = builder(protocol).build().create(Service.class).get(exchange.path);
+        final CompletableFuture<Throwable> result = new CompletableFuture<>();
+        final AtomicBoolean interrupted = new AtomicBoolean();
+        final IllegalStateException siblingFailure = new IllegalStateException("Sibling task failed");
+
+        // The preview API requires reflection to keep the test compatible with Java 8.
+        final Class<?> scopeType = Class.forName("java.util.concurrent.StructuredTaskScope");
+        final Method fork = scopeType.getMethod("fork", Callable.class);
+        try (AutoCloseable scope = (AutoCloseable) scopeType.getMethod("open").invoke(null)) {
+            try {
+                fork.invoke(scope, (Callable<Void>) () -> {
+                    assertThat(Thread.class.getMethod("isVirtual").invoke(Thread.currentThread()))
+                            .isEqualTo(true);
+                    try (ResponseBody ignored = call.execute().body()) {
+                        result.complete(new AssertionError("Received a response instead of cancellation"));
+                    } catch (Throwable cause) {
+                        interrupted.set(Thread.currentThread().isInterrupted());
+                        result.complete(cause);
+                        throw cause;
+                    }
+                    return null;
+                });
+                final ServiceRequestContext serverCtx = exchange.started.get(5, TimeUnit.SECONDS);
+                fork.invoke(scope, (Callable<Void>) () -> {
+                    throw siblingFailure;
+                });
+
+                assertThatThrownBy(() -> scopeType.getMethod("join").invoke(scope))
+                        .isInstanceOfSatisfying(InvocationTargetException.class, cause -> {
+                            assertThat(cause.getCause().getClass().getName())
+                                    .isEqualTo("java.util.concurrent.StructuredTaskScope$FailedException");
+                            assertThat(cause.getCause()).hasCause(siblingFailure);
+                        });
+                assertThat(result.get(3, TimeUnit.SECONDS)).isInstanceOf(InterruptedIOException.class);
+                assertThat(interrupted.get()).isTrue();
+                assertThat(call.isCanceled()).isTrue();
+                assertServerCancelled(serverCtx);
+            } finally {
+                exchange.response.abort();
+            }
         }
     }
 
