@@ -17,6 +17,7 @@
 package com.linecorp.armeria.client.endpoint;
 
 import static com.linecorp.armeria.client.endpoint.EndpointSelectionStrategy.p2cLeastRequest;
+import static com.linecorp.armeria.client.endpoint.EndpointSelectionStrategy.weightedRoundRobin;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.awaitility.Awaitility.await;
@@ -41,6 +42,7 @@ import com.linecorp.armeria.common.AggregatedHttpResponse;
 import com.linecorp.armeria.common.HttpResponse;
 import com.linecorp.armeria.common.HttpStatus;
 import com.linecorp.armeria.common.SessionProtocol;
+import com.linecorp.armeria.internal.client.endpoint.UndefinedEndpointGroup;
 import com.linecorp.armeria.server.HttpService;
 import com.linecorp.armeria.server.Server;
 
@@ -105,8 +107,7 @@ class P2CLeastRequestStrategyTest {
                                     .service("/", (HttpService) (ctx, req) -> HttpResponse.of("ready"))
                                     .build();
         server.start().join();
-        final EndpointSelectionStrategy strategy = useP2c ? p2cLeastRequest()
-                                                          : EndpointSelectionStrategy.weightedRoundRobin();
+        final EndpointSelectionStrategy strategy = useP2c ? p2cLeastRequest() : weightedRoundRobin();
         try (DynamicEndpointGroup group = new DynamicEndpointGroup(strategy)) {
             final Endpoint endpoint = Endpoint.of("127.0.0.1", server.activeLocalPort());
             final EndpointSelectionStats stats = group.selectionStats();
@@ -127,13 +128,20 @@ class P2CLeastRequestStrategyTest {
     }
 
     @Test
-    void selectsAndSendsRequestsWithNoopStats() throws Exception {
+    void rejectsNoopStats() {
+        assertThatThrownBy(() -> p2cLeastRequest().newSelector(UndefinedEndpointGroup.of()))
+                .isInstanceOf(IllegalStateException.class)
+                .hasMessage("P2C least-request selection requires endpoint selection stats");
+    }
+
+    @Test
+    void weightedRoundRobinSendsRequestsWithNoopStats() throws Exception {
         final Server server = Server.builder()
                                     .http(0)
                                     .service("/", (HttpService) (ctx, req) -> HttpResponse.of("ok"))
                                     .build();
         server.start().join();
-        try (DynamicEndpointGroup group = new DynamicEndpointGroup(p2cLeastRequest()) {
+        try (DynamicEndpointGroup group = new DynamicEndpointGroup(weightedRoundRobin()) {
             @Override
             public EndpointSelectionStats selectionStats() {
                 return EndpointSelectionStats.noop();
