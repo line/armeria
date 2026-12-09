@@ -197,23 +197,27 @@ final class RedirectingClient extends SimpleDecoratingHttpClient {
             return;
         }
 
-        CompletableFuture.anyOf(redirectCtx.responseWhenComplete(),
-                                derivedCtx.log().whenComplete())
-                         .exceptionally(cause -> {
-                             derivedCtx.cancel(ClientUtil.normalizeCancellationCause(cause));
-                             return null;
-                         });
+        redirectCtx.responseWhenComplete().exceptionally(cause -> {
+            if (derivedCtx.log().isComplete()) {
+                return null;
+            }
+            derivedCtx.cancel(ClientUtil.normalizeCancellationCause(cause));
+            return null;
+        });
 
         final HttpRequest req = derivedCtx.request();
         assert req != null;
         final HttpResponse response = executeWithFallback(unwrap(), derivedCtx,
                                                           (context, cause) -> HttpResponse.ofFailure(cause),
                                                           req, true);
-        CompletableFuture.anyOf(redirectCtx.responseWhenComplete(), response.whenComplete())
-                         .exceptionally(cause -> {
-                             response.abort(ClientUtil.normalizeCancellationCause(cause));
-                             return null;
-                         });
+        // Forward outer response cancellation to responses created directly by decorators.
+        redirectCtx.responseWhenComplete().exceptionally(cause -> {
+            if (response.whenComplete().isDone()) {
+                return null;
+            }
+            response.abort(ClientUtil.normalizeCancellationCause(cause));
+            return null;
+        });
         derivedCtx.log().whenAvailable(RequestLogProperty.RESPONSE_HEADERS).thenAccept(log -> {
             if (log.isAvailable(RequestLogProperty.RESPONSE_CAUSE)) {
                 final Throwable cause = log.responseCause();

@@ -315,12 +315,13 @@ public final class RetryingClient extends AbstractRetryingClient<HttpRequest, Ht
             return;
         }
 
-        CompletableFuture.anyOf(returnedRes.whenComplete(),
-                                derivedCtx.log().whenComplete())
-                         .exceptionally(cause -> {
-                             derivedCtx.cancel(ClientUtil.normalizeCancellationCause(cause));
-                             return null;
-                         });
+        returnedRes.whenComplete().exceptionally(cause -> {
+            if (derivedCtx.log().isComplete()) {
+                return null;
+            }
+            derivedCtx.cancel(ClientUtil.normalizeCancellationCause(cause));
+            return null;
+        });
 
         final RetryConfig<HttpResponse> config = mappedRetryConfig(ctx);
         if (!initialAttempt) {
@@ -350,11 +351,14 @@ public final class RetryingClient extends AbstractRetryingClient<HttpRequest, Ht
                                            (context, cause) -> HttpResponse.ofFailure(cause), ctxReq, false);
         }
 
-        CompletableFuture.anyOf(returnedRes.whenComplete(), response.whenComplete())
-                         .exceptionally(cause -> {
-                             response.abort(ClientUtil.normalizeCancellationCause(cause));
-                             return null;
-                         });
+        // Forward outer response cancellation to responses created directly by decorators.
+        returnedRes.whenComplete().exceptionally(cause -> {
+            if (response.whenComplete().isDone()) {
+                return null;
+            }
+            response.abort(ClientUtil.normalizeCancellationCause(cause));
+            return null;
+        });
 
         if (!ctx.exchangeType().isResponseStreaming() || config.requiresResponseTrailers()) {
             response.aggregate().handle((aggregated, cause) -> {

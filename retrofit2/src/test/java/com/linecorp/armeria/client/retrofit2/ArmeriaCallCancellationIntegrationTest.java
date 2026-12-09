@@ -274,12 +274,18 @@ class ArmeriaCallCancellationIntegrationTest {
                 })
                 .decorator(RetryingClient.newDecorator(RetryRule.onServerErrorStatus(Backoff.withoutDelay())))
                 .build().create(Service.class).get(exchange.path);
-        final CompletableFuture<Throwable> result = enqueue(call);
-        final ServiceRequestContext serverCtx = exchange.started.get(5, TimeUnit.SECONDS);
-        assertThat(exchange.attempts).hasValue(2);
-        call.cancel();
-        assertServerCancelled(serverCtx);
-        assertThat(result.get(3, TimeUnit.SECONDS)).isInstanceOf(IOException.class);
+        try (ClientRequestContextCaptor captor = Clients.newContextCaptor()) {
+            final CompletableFuture<Throwable> result = enqueue(call);
+            final ServiceRequestContext serverCtx = exchange.started.get(5, TimeUnit.SECONDS);
+            assertThat(exchange.attempts).hasValue(2);
+            final RequestLogAccess firstAttempt = captor.get().log().children().get(0);
+            firstAttempt.whenComplete().get(5, TimeUnit.SECONDS);
+
+            call.cancel();
+            assertServerCancelled(serverCtx);
+            assertThat(result.get(3, TimeUnit.SECONDS)).isInstanceOf(IOException.class);
+            assertThat(firstAttempt.context().cancellationCause()).isNull();
+        }
     }
 
     @ParameterizedTest
@@ -382,11 +388,17 @@ class ArmeriaCallCancellationIntegrationTest {
         redirect.response.close();
         final Call<ResponseBody> call = builder(protocol).followRedirects()
                 .build().create(Service.class).get(redirect.path);
-        final CompletableFuture<Throwable> result = enqueue(call);
-        final ServiceRequestContext targetCtx = target.started.get(5, TimeUnit.SECONDS);
-        call.cancel();
-        assertServerCancelled(targetCtx);
-        assertThat(result.get(3, TimeUnit.SECONDS)).isInstanceOf(IOException.class);
+        try (ClientRequestContextCaptor captor = Clients.newContextCaptor()) {
+            final CompletableFuture<Throwable> result = enqueue(call);
+            final ServiceRequestContext targetCtx = target.started.get(5, TimeUnit.SECONDS);
+            final RequestLogAccess firstAttempt = captor.get().log().children().get(0);
+            firstAttempt.whenComplete().get(5, TimeUnit.SECONDS);
+
+            call.cancel();
+            assertServerCancelled(targetCtx);
+            assertThat(result.get(3, TimeUnit.SECONDS)).isInstanceOf(IOException.class);
+            assertThat(firstAttempt.context().cancellationCause()).isNull();
+        }
     }
 
     @ParameterizedTest
