@@ -39,6 +39,7 @@ import org.springframework.boot.actuate.autoconfigure.endpoint.expose.EndpointEx
 import org.springframework.boot.actuate.autoconfigure.endpoint.expose.IncludeExcludeEndpointFilter;
 import org.springframework.boot.actuate.autoconfigure.endpoint.web.WebEndpointAutoConfiguration;
 import org.springframework.boot.actuate.autoconfigure.endpoint.web.WebEndpointProperties;
+import org.springframework.boot.actuate.autoconfigure.web.server.ManagementPortType;
 import org.springframework.boot.actuate.autoconfigure.web.server.ManagementServerProperties;
 import org.springframework.boot.actuate.endpoint.ExposableEndpoint;
 import org.springframework.boot.actuate.endpoint.web.EndpointLinksResolver;
@@ -191,8 +192,11 @@ public class ArmeriaSpringActuatorAutoConfiguration {
             final Collection<ExposableWebEndpoint> endpoints = endpointsSupplier.getEndpoints();
             final ImmutableList.Builder<ExposableEndpoint<?>> linkableEndpointsBuilder =
                     ImmutableList.<ExposableEndpoint<?>>builder().addAll(endpoints);
-            controllerEndpointsSupplier.ifAvailable(
-                    supplier -> linkableEndpointsBuilder.addAll(supplier.getEndpoints()));
+            // Spring Boot serves controller endpoints only when the management port is the same.
+            if (ManagementPortType.get(environment) != ManagementPortType.DIFFERENT) {
+                controllerEndpointsSupplier.ifAvailable(
+                        supplier -> linkableEndpointsBuilder.addAll(supplier.getEndpoints()));
+            }
             final List<ExposableEndpoint<?>> linkableEndpoints = linkableEndpointsBuilder.build();
 
             final ImmutableList.Builder<Map.Entry<EndpointMapping, Integer>> endpointMappingBuilder =
@@ -256,12 +260,9 @@ public class ArmeriaSpringActuatorAutoConfiguration {
                     ImmutableList.of(),
                     mediaTypes.getProduced()
             );
-            // Controller endpoints are served only by the WebFlux handler on the default virtual host.
-            final Collection<? extends ExposableEndpoint<?>> endpointsToLink =
-                    targetPort == null ? linkableEndpoints : endpoints;
             final HttpService linksService = (ctx, req) -> {
                 final Map<String, Link> links =
-                        new EndpointLinksResolver(endpointsToLink).resolveLinks(req.path());
+                        new EndpointLinksResolver(linkableEndpoints).resolveLinks(req.path());
                 final MediaType contentType = firstNonNull(ctx.negotiatedResponseMediaType(), MediaType.JSON);
                 return HttpResponse.ofJson(contentType, ImmutableMap.of("_links", links));
             };
