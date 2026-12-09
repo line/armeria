@@ -71,10 +71,9 @@ public abstract class DocStringExtractor {
     }
 
     private Map<String, String> getAllDocStrings0(ClassLoader classLoader) {
-        final String resourcePrefix = path.isEmpty() ? "" : path.replace('.', '/') + '/';
         final Configuration configuration = new ConfigurationBuilder()
-                .filterInputsBy(f -> f.startsWith(resourcePrefix))
-                .setUrls(ClasspathHelper.forPackage(path, classLoader))
+                .filterInputsBy(f -> f.startsWith(path))
+                .setUrls(ClasspathHelper.forResource(path, classLoader))
                 .addClassLoaders(classLoader)
                 .setScanners(Scanners.Resources);
         if (configuration.getUrls() == null || configuration.getUrls().isEmpty()) {
@@ -118,12 +117,12 @@ public abstract class DocStringExtractor {
     protected abstract Map<String, String> getDocStringsFromFiles(Map<String, byte[]> files);
 
     private static String computePath(String defaultPath, String pathPropertyName) {
-        String dir = System.getProperty(pathPropertyName, defaultPath);
-        if (dir.startsWith("/") || dir.startsWith("\\")) {
+        String dir = System.getProperty(pathPropertyName, defaultPath).replace('\\', '/');
+        if (dir.startsWith("/")) {
             dir = dir.substring(1);
         }
-        if (dir.endsWith("/") || dir.endsWith("\\")) {
-            dir = dir.substring(0, dir.length() - 1);
+        if (!dir.isEmpty() && !dir.endsWith("/")) {
+            dir += '/';
         }
         logger.info("Using {}: {}", pathPropertyName, dir);
         return dir;

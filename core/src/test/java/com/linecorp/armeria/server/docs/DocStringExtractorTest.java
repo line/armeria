@@ -40,13 +40,17 @@ import com.google.common.collect.ImmutableMap;
 
 class DocStringExtractorTest {
 
-    private static final String DOCSTRING_DIR = "META-INF/armeria/docstringextractortest";
+    private static final String DOCSTRING_DIR = "META-INF/armeria/docstringextractortest.v1";
 
     @TempDir
     Path tempDir;
 
     @ParameterizedTest
-    @ValueSource(strings = { DOCSTRING_DIR, "META-INF.armeria.docstringextractortest" })
+    @ValueSource(strings = {
+            DOCSTRING_DIR, DOCSTRING_DIR + '/', '/' + DOCSTRING_DIR,
+            "META-INF\\armeria\\docstringextractortest.v1",
+            "\\META-INF\\armeria\\docstringextractortest.v1\\"
+    })
     void shouldNotCloseSharedJarFile(String docstringPath) throws Exception {
         final Path jar = tempDir.resolve("docstrings.jar");
         try (OutputStream os = Files.newOutputStream(jar);
