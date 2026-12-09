@@ -55,24 +55,20 @@ final class DefaultEndpointSelectionStats extends AbstractEndpointSelectionStats
     public int numActiveSelections(Endpoint endpoint) {
         requireNonNull(endpoint, "endpoint");
         final RequestCounts counts = entries.get(endpoint);
-        return counts != null ? counts.active() : 0;
+        return counts != null && !closed ? counts.active() : 0;
     }
 
     @Override
     public long numTotalSelections(Endpoint endpoint) {
         requireNonNull(endpoint, "endpoint");
         final RequestCounts counts = entries.get(endpoint);
-        return counts != null ? counts.total() : 0;
+        return counts != null && !closed ? counts.total() : 0;
     }
 
     @Override
     public boolean increase(Endpoint endpoint) {
-        if (closed) {
-            return false;
-        }
-
         final RequestCounts counts = entries.get(endpoint);
-        if (counts == null) {
+        if (counts == null || closed) {
             return false;
         }
         counts.increase();
@@ -82,22 +78,29 @@ final class DefaultEndpointSelectionStats extends AbstractEndpointSelectionStats
     @Override
     public void decrease(Endpoint endpoint) {
         final RequestCounts counts = entries.get(endpoint);
-        if (counts != null) {
+        if (counts != null && !closed) {
             counts.decrease();
         }
     }
 
-    synchronized void updateCandidates(List<Endpoint> endpoints) {
+    void updateCandidates(List<Endpoint> endpoints) {
         if (closed) {
             return;
         }
 
-        for (Endpoint endpoint : endpoints) {
-            entries.computeIfAbsent(endpoint, unused -> new RequestCounts());
+        try {
+            for (Endpoint endpoint : endpoints) {
+                entries.computeIfAbsent(endpoint, unused -> new RequestCounts());
+            }
+        } finally {
+            // Close may have cleared the entries while this update was still adding endpoints.
+            if (closed) {
+                entries.clear();
+            }
         }
     }
 
-    private synchronized void close() {
+    private void close() {
         closed = true;
         entries.clear();
     }

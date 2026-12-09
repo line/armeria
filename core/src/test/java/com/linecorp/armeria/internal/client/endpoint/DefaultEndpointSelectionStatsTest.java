@@ -20,6 +20,9 @@ import static java.util.concurrent.TimeUnit.SECONDS;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
+import java.util.AbstractList;
+import java.util.Collections;
+import java.util.List;
 import java.util.concurrent.CompletableFuture;
 
 import org.junit.jupiter.api.Test;
@@ -124,6 +127,48 @@ class DefaultEndpointSelectionStatsTest {
             assertThat(stats.numActiveSelections(endpoint)).isZero();
             assertThat(stats.numTotalSelections(endpoint)).isOne();
             assertThat(stats.numTotalSelections(unknown)).isZero();
+        }
+    }
+
+    @Test
+    void clearsCountersAddedByAnUpdateThatRacesWithClose() throws Exception {
+        final Endpoint endpoint = Endpoint.of("localhost", 8080);
+        try (TestEndpointGroup group = new TestEndpointGroup()) {
+            group.set(endpoint);
+            final DefaultEndpointSelectionStats stats = (DefaultEndpointSelectionStats) group.selectionStats();
+            assertThat(stats.increase(endpoint)).isTrue();
+
+            final CompletableFuture<Void> updateStarted = new CompletableFuture<>();
+            final CompletableFuture<Void> resumeUpdate = new CompletableFuture<>();
+            final List<Endpoint> candidates = new AbstractList<Endpoint>() {
+                @Override
+                public Endpoint get(int index) {
+                    if (index == 0) {
+                        updateStarted.complete(null);
+                        resumeUpdate.join();
+                    } else {
+                        stats.decrease(endpoint);
+                    }
+                    return endpoint;
+                }
+
+                @Override
+                public int size() {
+                    return 2;
+                }
+            };
+
+            final CompletableFuture<Void> update =
+                    CompletableFuture.runAsync(() -> stats.updateCandidates(candidates));
+            try {
+                updateStarted.get(10, SECONDS);
+                CompletableFuture.runAsync(group::close).get(10, SECONDS);
+            } finally {
+                resumeUpdate.complete(null);
+            }
+            update.get(10, SECONDS);
+
+            assertThat(stats).extracting("entries").isEqualTo(Collections.emptyMap());
         }
     }
 
