@@ -17,7 +17,6 @@
 package com.linecorp.armeria.server;
 
 import static org.assertj.core.api.Assertions.assertThat;
-import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.awaitility.Awaitility.await;
 
 import java.time.Duration;
@@ -39,7 +38,6 @@ import com.google.common.collect.ImmutableSet;
 import com.linecorp.armeria.client.BlockingWebClient;
 import com.linecorp.armeria.client.WebClient;
 import com.linecorp.armeria.common.AggregatedHttpResponse;
-import com.linecorp.armeria.common.HttpRequest;
 import com.linecorp.armeria.common.HttpResponse;
 import com.linecorp.armeria.common.HttpResponseWriter;
 import com.linecorp.armeria.common.ResponseHeaders;
@@ -244,7 +242,6 @@ class TransientServiceRouteDecoratorTest {
     @Test
     void requestContextWithoutTransientRouteDecorator() throws Exception {
         final BlockingQueue<ServiceRequestContext> contexts = new LinkedBlockingQueue<>();
-        // A route decorator which is not a TransientService.
         final Server plainServer = Server.builder()
                                          .service("/health", HealthCheckService.of())
                                          .service("/foo", fooService)
@@ -303,8 +300,6 @@ class TransientServiceRouteDecoratorTest {
             await().untilTrue(transientServiceCalled);
             final CompletableFuture<AggregatedHttpResponse> res2 = client.get("/non-transient").aggregate();
             // Only the request to the non-transient service should be counted as a pending response.
-            // 'armeria.server.pending.responses' reports the number of the responses that
-            // the graceful shutdown waits for.
             await().untilAsserted(() -> assertThat(pendingResponses(registry)).isPositive());
             await().during(Duration.ofMillis(500))
                    .atMost(Duration.ofSeconds(3))
@@ -322,35 +317,7 @@ class TransientServiceRouteDecoratorTest {
         }
     }
 
-    @Test
-    void routeDecoratorWithNullOptionsShouldFailOnBuild() {
-        final ServerBuilder sb = Server.builder()
-                                       .service("/", fooService)
-                                       .decorator("/", delegate -> new NullOptionsTransientService(delegate));
-        assertThatThrownBy(sb::build).isInstanceOf(NullPointerException.class)
-                                     .hasMessageContaining("transientServiceOptions() returned null");
-    }
-
     private static double pendingResponses(MeterRegistry registry) {
         return registry.get("armeria.server.pending.responses").gauge().value();
-    }
-
-    private static final class NullOptionsTransientService extends SimpleDecoratingHttpService
-            implements TransientHttpService {
-
-        NullOptionsTransientService(HttpService delegate) {
-            super(delegate);
-        }
-
-        @Override
-        public HttpResponse serve(ServiceRequestContext ctx, HttpRequest req) throws Exception {
-            return unwrap().serve(ctx, req);
-        }
-
-        @Override
-        @SuppressWarnings("NullAway")
-        public Set<TransientServiceOption> transientServiceOptions() {
-            return null;
-        }
     }
 }

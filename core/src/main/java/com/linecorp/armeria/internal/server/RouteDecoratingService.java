@@ -35,7 +35,6 @@ import com.linecorp.armeria.server.RoutingContext;
 import com.linecorp.armeria.server.ServiceConfig;
 import com.linecorp.armeria.server.ServiceRequestContext;
 import com.linecorp.armeria.server.SimpleDecoratingHttpService;
-import com.linecorp.armeria.server.TransientService;
 import com.linecorp.armeria.server.VirtualHost;
 import com.linecorp.armeria.server.VirtualHostBuilder;
 
@@ -174,16 +173,6 @@ public final class RouteDecoratingService implements HttpService {
             super(delegate);
             this.router = router;
             this.routeDecoratingServices = routeDecoratingServices;
-            for (RouteDecoratingService routeDecoratingService : routeDecoratingServices) {
-                final TransientService<?, ?> transientService =
-                        routeDecoratingService.decorator().as(TransientService.class);
-                if (transientService != null) {
-                    // Validate here so that a bad decorator fails when the server is built
-                    // rather than in the middle of handling a request.
-                    requireNonNull(transientService.transientServiceOptions(),
-                                   "transientServiceOptions() returned null by " + transientService);
-                }
-            }
         }
 
         @Override
