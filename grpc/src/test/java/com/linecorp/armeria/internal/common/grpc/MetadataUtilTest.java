@@ -133,25 +133,6 @@ class MetadataUtilTest {
         assertThat(headers.getAll(TEST_ASCII_KEY.originalName())).containsExactly("metadata_test_string");
     }
 
-    @Test
-    void copyFromTrailersStripsReservedHeaders() {
-        final HttpHeaders trailers =
-                ResponseHeaders.builder()
-                               .endOfStream(true)
-                               .add(HttpHeaderNames.STATUS, HttpStatus.OK.codeAsText())
-                               .add(HttpHeaderNames.CONTENT_TYPE, "application/grpc+proto")
-                               .add(GrpcHeaderNames.GRPC_ENCODING, "identity")
-                               .add(GrpcHeaderNames.GRPC_ACCEPT_ENCODING, "gzip")
-                               .add(GrpcHeaderNames.GRPC_STATUS, "5")
-                               .add(TEST_ASCII_KEY.originalName(), "test_message")
-                               .build();
-
-        final Metadata metadata = MetadataUtil.copyFromTrailers(trailers);
-
-        assertThat(metadata.keys()).containsExactly(TEST_ASCII_KEY.name());
-        assertThat(metadata.get(TEST_ASCII_KEY)).isEqualTo("test_message");
-    }
-
     private static Metadata reservedMetadata() {
         final Metadata metadata = new Metadata();
         metadata.put(TEST_ASCII_KEY, "metadata_test_string");

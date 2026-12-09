@@ -67,8 +67,8 @@ public final class MetadataUtil {
             GrpcHeaderNames.ARMERIA_GRPC_THROWABLEPROTO_BIN
     );
 
-    // Response headers the server sets itself. The trailers of a trailers-only response carry them, so a
-    // service that relays such trailers would otherwise send them twice.
+    // Headers the transport sets itself. Outbound Metadata leaves them out because the trailers of a
+    // trailers-only response carry them, so a service that relays such trailers would send them twice.
     private static final Set<AsciiString> RESERVED_HEADERS = ImmutableSet.<AsciiString>builder()
             .addAll(STRIPPED_HEADERS)
             .add(HttpHeaderNames.CONTENT_TYPE,
@@ -116,19 +116,6 @@ public final class MetadataUtil {
      * Copies the headers in the Armeria {@link HttpHeaders} into a gRPC {@link Metadata}.
      */
     public static Metadata copyFromHeaders(HttpHeaders headers) {
-        return toMetadata(headers, STRIPPED_HEADERS);
-    }
-
-    /**
-     * Copies the trailers of a gRPC response into a gRPC {@link Metadata}, leaving out
-     * {@code content-type}, {@code grpc-encoding} and {@code grpc-accept-encoding}, which a trailers-only
-     * response carries as part of its headers.
-     */
-    public static Metadata copyFromTrailers(HttpHeaders trailers) {
-        return toMetadata(trailers, RESERVED_HEADERS);
-    }
-
-    private static Metadata toMetadata(HttpHeaders headers, Set<AsciiString> strippedHeaders) {
         if (headers.isEmpty()) {
             return new Metadata();
         }
@@ -137,7 +124,7 @@ public final class MetadataUtil {
         for (Entry<AsciiString, String> entry : headers) {
             final AsciiString name = entry.getKey();
             final String value = entry.getValue();
-            if (strippedHeaders.contains(name)) {
+            if (STRIPPED_HEADERS.contains(name)) {
                 continue;
             }
 
@@ -154,7 +141,7 @@ public final class MetadataUtil {
         for (Entry<AsciiString, String> entry : headers) {
             final AsciiString name = entry.getKey();
             final String value = entry.getValue();
-            if (strippedHeaders.contains(name)) {
+            if (STRIPPED_HEADERS.contains(name)) {
                 continue;
             }
 
