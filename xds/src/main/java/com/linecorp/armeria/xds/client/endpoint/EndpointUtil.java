@@ -51,15 +51,17 @@ final class EndpointUtil {
     private static final Logger logger = LoggerFactory.getLogger(EndpointUtil.class);
 
     static EndpointSelectionStrategy selectionStrategy(Cluster cluster) {
-        final SlowStartConfig slowStartConfig = slowStartConfig(cluster);
         switch (cluster.getLbPolicy()) {
             case RANDOM:
                 return EndpointSelectionStrategy.roundRobin();
+            case LEAST_REQUEST:
+                return EndpointGroupUtil.p2cLeastRequest();
             default:
                 if (cluster.getLbPolicy() != LbPolicy.ROUND_ROBIN) {
-                    logger.warn("The supported 'Cluster.LbPolicy' are ('RANDOM', `ROUND_ROBIN`) for now." +
-                                " Falling back to 'ROUND_ROBIN'.");
+                    logger.warn("The supported 'Cluster.LbPolicy' values are 'RANDOM', 'ROUND_ROBIN', and" +
+                                " 'LEAST_REQUEST'. Falling back to 'ROUND_ROBIN'.");
                 }
+                final SlowStartConfig slowStartConfig = slowStartConfig(cluster);
                 if (slowStartConfig != null) {
                     return rampingUpSelectionStrategy(slowStartConfig);
                 }
@@ -72,10 +74,6 @@ final class EndpointUtil {
         if (cluster.getLbPolicy() == LbPolicy.ROUND_ROBIN) {
             if (cluster.hasRoundRobinLbConfig() && cluster.getRoundRobinLbConfig().hasSlowStartConfig()) {
                 return cluster.getRoundRobinLbConfig().getSlowStartConfig();
-            }
-        } else if (cluster.getLbPolicy() == LbPolicy.LEAST_REQUEST) {
-            if (cluster.hasLeastRequestLbConfig() && cluster.getLeastRequestLbConfig().hasSlowStartConfig()) {
-                return cluster.getLeastRequestLbConfig().getSlowStartConfig();
             }
         }
         return null;
