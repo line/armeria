@@ -26,8 +26,6 @@ import java.util.concurrent.Executors;
 import java.util.concurrent.ScheduledExecutorService;
 import java.util.concurrent.ThreadPoolExecutor;
 import java.util.concurrent.TimeUnit;
-import java.util.concurrent.atomic.AtomicInteger;
-import java.util.function.IntSupplier;
 
 import org.junit.jupiter.api.AfterAll;
 import org.junit.jupiter.api.Test;
@@ -46,7 +44,6 @@ import com.linecorp.armeria.testing.junit5.server.ServerExtension;
 
 class BlockingTaskLimitingThrottlingStrategyTest {
 
-    private static final AtomicInteger dynamicLimit = new AtomicInteger(1);
     private static final BlockingTaskExecutor blockingTaskExecutor =
             BlockingTaskExecutor.builder()
                                 .numThreads(1)
@@ -90,8 +87,7 @@ class BlockingTaskLimitingThrottlingStrategyTest {
             });
             sb.service("/test", (ctx, req) -> HttpResponse.of("ok"));
             sb.decorator(ThrottlingService.newDecorator(
-                    ThrottlingStrategy.blockingTaskLimiting(
-                            blockingTaskExecutor, (IntSupplier) dynamicLimit::get)));
+                    ThrottlingStrategy.blockingTaskLimiting(blockingTaskExecutor, 1)));
         }
     };
 
@@ -103,13 +99,11 @@ class BlockingTaskLimitingThrottlingStrategyTest {
 
     @Test
     void validation() {
-        assertThatThrownBy(() -> ThrottlingStrategy.blockingTaskLimiting(0))
+        assertThatThrownBy(() -> ThrottlingStrategy.blockingTaskLimiting(blockingTaskExecutor, 0))
                 .isInstanceOf(IllegalArgumentException.class);
-        assertThatThrownBy(() -> ThrottlingStrategy.blockingTaskLimiting(-1))
+        assertThatThrownBy(() -> ThrottlingStrategy.blockingTaskLimiting(blockingTaskExecutor, -1))
                 .isInstanceOf(IllegalArgumentException.class);
-        assertThatThrownBy(() -> ThrottlingStrategy.blockingTaskLimiting((IntSupplier) null))
-                .isInstanceOf(NullPointerException.class);
-        assertThatThrownBy(() -> ThrottlingStrategy.blockingTaskLimiting((BlockingTaskExecutor) null, 1))
+        assertThatThrownBy(() -> ThrottlingStrategy.blockingTaskLimiting(null, 1))
                 .isInstanceOf(NullPointerException.class);
 
         final ScheduledExecutorService nonThreadPool = Executors.newSingleThreadScheduledExecutor();
@@ -128,27 +122,14 @@ class BlockingTaskLimitingThrottlingStrategyTest {
         final HttpRequest req = HttpRequest.of(HttpMethod.GET, "/");
         final ServiceRequestContext ctx = ServiceRequestContext.of(req);
 
-        final ThrottlingStrategy<HttpRequest> s1 = ThrottlingStrategy.blockingTaskLimiting(5);
-        final ThrottlingStrategy<HttpRequest> s2 = ThrottlingStrategy.blockingTaskLimiting(5, "custom-1");
-        final ThrottlingStrategy<HttpRequest> s3 =
-                ThrottlingStrategy.blockingTaskLimiting((IntSupplier) () -> 5);
-        final ThrottlingStrategy<HttpRequest> s4 =
-                ThrottlingStrategy.blockingTaskLimiting((IntSupplier) () -> 5, "custom-2");
-        final ThrottlingStrategy<HttpRequest> s5 =
+        final ThrottlingStrategy<HttpRequest> s1 =
                 ThrottlingStrategy.blockingTaskLimiting(blockingTaskExecutor, 5);
-        final ThrottlingStrategy<HttpRequest> s6 =
-                ThrottlingStrategy.blockingTaskLimiting(blockingTaskExecutor, 5, "custom-3");
-        final ThrottlingStrategy<HttpRequest> s7 =
-                ThrottlingStrategy.blockingTaskLimiting(blockingTaskExecutor, () -> 0, "custom-4");
+        final ThrottlingStrategy<HttpRequest> s2 =
+                ThrottlingStrategy.blockingTaskLimiting(blockingTaskExecutor, 5, "custom-1");
 
         assertThat(s1.accept(ctx, req).toCompletableFuture().join()).isTrue();
         assertThat(s2.name()).isEqualTo("custom-1");
-        assertThat(s3.accept(ctx, req).toCompletableFuture().join()).isTrue();
-        assertThat(s4.name()).isEqualTo("custom-2");
-        assertThat(s5.accept(ctx, req).toCompletableFuture().join()).isTrue();
-        assertThat(s6.name()).isEqualTo("custom-3");
-        assertThat(s7.name()).isEqualTo("custom-4");
-        assertThat(s7.accept(ctx, req).toCompletableFuture().join()).isFalse();
+        assertThat(s2.accept(ctx, req).toCompletableFuture().join()).isTrue();
     }
 
     @Test
@@ -160,15 +141,11 @@ class BlockingTaskLimitingThrottlingStrategyTest {
         // Baseline: No pending tasks in queue, should succeed
         assertThat(client.get("/test").aggregate().join().status()).isEqualTo(HttpStatus.OK);
 
-        // Non-positive dynamic limit throttles immediately even when queue is empty
-        dynamicLimit.set(0);
-        assertThat(client.get("/test").aggregate().join().status()).isEqualTo(HttpStatus.TOO_MANY_REQUESTS);
-        dynamicLimit.set(1);
-
         // Occupy the single worker thread
         final CompletableFuture<AggregatedHttpResponse> blockingReq1 = client.get("/block1").aggregate();
         assertThat(task1StartedLatch.await(10, TimeUnit.SECONDS)).isTrue();
         assertThat(pool.getQueue()).isEmpty();
+        assertThat(client.get("/test").aggregate().join().status()).isEqualTo(HttpStatus.OK);
 
         // Queue a 2nd task while the worker thread is occupied
         final CompletableFuture<AggregatedHttpResponse> blockingReq2 = client.get("/block2").aggregate();
@@ -177,16 +154,6 @@ class BlockingTaskLimitingThrottlingStrategyTest {
         // Queue size == 1 reaches limit 1, so /test must be throttled
         final AggregatedHttpResponse throttledRes = client.get("/test").aggregate().join();
         assertThat(throttledRes.status()).isEqualTo(HttpStatus.TOO_MANY_REQUESTS);
-
-        // Dynamically increase limit to 2
-        dynamicLimit.set(2);
-        final AggregatedHttpResponse allowedRes = client.get("/test").aggregate().join();
-        assertThat(allowedRes.status()).isEqualTo(HttpStatus.OK);
-
-        // Reset limit back to 1
-        dynamicLimit.set(1);
-        final AggregatedHttpResponse throttledAgain = client.get("/test").aggregate().join();
-        assertThat(throttledAgain.status()).isEqualTo(HttpStatus.TOO_MANY_REQUESTS);
 
         // Unblock both tasks and verify queue drains and requests succeed again
         taskBlockLatch.countDown();

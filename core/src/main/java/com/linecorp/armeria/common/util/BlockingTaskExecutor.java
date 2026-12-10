@@ -21,7 +21,6 @@ import static java.util.Objects.requireNonNull;
 import java.util.concurrent.ScheduledExecutorService;
 
 import com.linecorp.armeria.common.CommonPools;
-import com.linecorp.armeria.common.annotation.Nullable;
 
 /**
  * Provides an executor interface which is used for potentially long-running tasks which may block I/O threads.
@@ -55,20 +54,5 @@ public interface BlockingTaskExecutor extends ScheduledExecutorService, Unwrappa
      */
     static BlockingTaskExecutorBuilder builder() {
         return new BlockingTaskExecutorBuilder();
-    }
-
-    @Nullable
-    @Override
-    default <T> T as(Class<T> type) {
-        return Unwrappable.super.as(type);
-    }
-
-    /**
-     * Unwraps this {@link BlockingTaskExecutor} and returns the object being decorated.
-     * If this {@link BlockingTaskExecutor} is the innermost object, this method returns itself.
-     */
-    @Override
-    default BlockingTaskExecutor unwrap() {
-        return (BlockingTaskExecutor) Unwrappable.super.unwrap();
     }
 }

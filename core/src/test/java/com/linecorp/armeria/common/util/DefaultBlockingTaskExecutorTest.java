@@ -86,6 +86,7 @@ class DefaultBlockingTaskExecutorTest {
                         });
         final BlockingTaskExecutor executor = BlockingTaskExecutor.of(unwrappableDelegate);
         try {
+            assertThat(executor.unwrap()).isSameAs(unwrappableDelegate);
             assertThat(executor.as(ThreadPoolExecutor.class)).isSameAs(pool);
             assertThat(executor.unwrapAll()).isSameAs(pool);
         } finally {

@@ -20,7 +20,6 @@ import static java.util.Objects.requireNonNull;
 
 import java.util.concurrent.CompletionStage;
 import java.util.concurrent.ThreadPoolExecutor;
-import java.util.function.IntSupplier;
 
 import com.linecorp.armeria.common.Request;
 import com.linecorp.armeria.common.annotation.Nullable;
@@ -33,30 +32,24 @@ import com.linecorp.armeria.server.ServiceRequestContext;
  * A {@link ThrottlingStrategy} that provides a throttling strategy based on the number of pending tasks
  * queued in a {@link BlockingTaskExecutor}.
  *
- * @see ThrottlingStrategy#blockingTaskLimiting(int)
- * @see ThrottlingStrategy#blockingTaskLimiting(int, String)
- * @see ThrottlingStrategy#blockingTaskLimiting(IntSupplier)
- * @see ThrottlingStrategy#blockingTaskLimiting(IntSupplier, String)
  * @see ThrottlingStrategy#blockingTaskLimiting(BlockingTaskExecutor, int)
  * @see ThrottlingStrategy#blockingTaskLimiting(BlockingTaskExecutor, int, String)
- * @see ThrottlingStrategy#blockingTaskLimiting(BlockingTaskExecutor, IntSupplier)
- * @see ThrottlingStrategy#blockingTaskLimiting(BlockingTaskExecutor, IntSupplier, String)
  */
 @UnstableApi
 final class BlockingTaskLimitingThrottlingStrategy<T extends Request> extends ThrottlingStrategy<T> {
 
     private final ThreadPoolExecutor pool;
-    private final IntSupplier limitSupplier;
+    private final int limit;
 
     /**
      * Creates a new strategy with the specified {@link BlockingTaskExecutor}, limit, and name.
      */
     BlockingTaskLimitingThrottlingStrategy(BlockingTaskExecutor blockingTaskExecutor,
-                                           IntSupplier limitSupplier,
+                                           int limit,
                                            @Nullable String name) {
         super(name);
         requireNonNull(blockingTaskExecutor, "blockingTaskExecutor");
-        this.limitSupplier = requireNonNull(limitSupplier, "limitSupplier");
+        this.limit = limit;
         final ThreadPoolExecutor pool = blockingTaskExecutor.as(ThreadPoolExecutor.class);
         if (pool == null) {
             throw new IllegalArgumentException(
@@ -68,8 +61,7 @@ final class BlockingTaskLimitingThrottlingStrategy<T extends Request> extends Th
 
     @Override
     public CompletionStage<Boolean> accept(ServiceRequestContext ctx, T request) {
-        final int limit = limitSupplier.getAsInt();
-        if (limit <= 0 || pool.getQueue().size() >= limit) {
+        if (pool.getQueue().size() >= limit) {
             return UnmodifiableFuture.completedFuture(false);
         }
         return UnmodifiableFuture.completedFuture(true);

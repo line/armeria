@@ -141,6 +141,14 @@ final class DefaultBlockingTaskExecutor implements BlockingTaskExecutor {
     }
 
     @Override
+    public Unwrappable unwrap() {
+        if (delegate instanceof Unwrappable) {
+            return (Unwrappable) delegate;
+        }
+        return this;
+    }
+
+    @Override
     public Object unwrapAll() {
         if (delegate instanceof Unwrappable) {
             return ((Unwrappable) delegate).unwrapAll();
