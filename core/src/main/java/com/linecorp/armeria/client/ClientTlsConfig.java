@@ -16,25 +16,32 @@
 
 package com.linecorp.armeria.client;
 
+import java.security.cert.X509Certificate;
+import java.util.List;
 import java.util.Objects;
 import java.util.Set;
 import java.util.function.Consumer;
 
+import javax.net.ssl.TrustManagerFactory;
+
 import com.google.common.base.MoreObjects;
 
 import com.linecorp.armeria.common.AbstractTlsConfig;
+import com.linecorp.armeria.common.TlsPeerVerifierFactory;
 import com.linecorp.armeria.common.TlsProvider;
+import com.linecorp.armeria.common.TlsVersion;
 import com.linecorp.armeria.common.annotation.Nullable;
 import com.linecorp.armeria.common.annotation.UnstableApi;
 import com.linecorp.armeria.common.metric.MeterIdPrefix;
+import com.linecorp.armeria.common.util.TlsEngineType;
 
 import io.netty.handler.ssl.SslContextBuilder;
 
 /**
- * Provides client-side TLS configuration for {@link TlsProvider}.
+ * Provides client-side TLS policy for {@link TlsProvider} and {@link ClientTlsSpec}.
  */
 @UnstableApi
-public final class ClientTlsConfig extends AbstractTlsConfig {
+public class ClientTlsConfig extends AbstractTlsConfig {
 
     static final ClientTlsConfig NOOP = builder().build();
 
@@ -46,36 +53,56 @@ public final class ClientTlsConfig extends AbstractTlsConfig {
     }
 
     private final boolean tlsNoVerifySet;
+    @Nullable
     private final Set<String> insecureHosts;
 
+    @Nullable
+    private final String endpointIdentificationAlgorithm;
+
     ClientTlsConfig(boolean allowsUnsafeCiphers, @Nullable MeterIdPrefix meterIdPrefix,
-                    Consumer<SslContextBuilder> tlsCustomizer, boolean tlsNoVerifySet,
-                    Set<String> insecureHosts) {
-        super(allowsUnsafeCiphers, meterIdPrefix, tlsCustomizer);
+                    @Nullable Consumer<SslContextBuilder> tlsCustomizer,
+                    @Nullable Set<TlsVersion> tlsVersions, @Nullable Set<String> alpnProtocols,
+                    @Nullable Set<String> ciphers, @Nullable List<X509Certificate> trustedCertificates,
+                    @Nullable List<TlsPeerVerifierFactory> verifierFactories,
+                    @Nullable TlsEngineType engineType,
+                    @Nullable TrustManagerFactory trustManagerFactory, boolean tlsNoVerifySet,
+                    @Nullable Set<String> insecureHosts, @Nullable String endpointIdentificationAlgorithm) {
+        super(allowsUnsafeCiphers, meterIdPrefix, tlsCustomizer,
+              tlsVersions, alpnProtocols, ciphers, trustedCertificates, verifierFactories,
+              engineType, trustManagerFactory);
         this.tlsNoVerifySet = tlsNoVerifySet;
         this.insecureHosts = insecureHosts;
+        this.endpointIdentificationAlgorithm = endpointIdentificationAlgorithm;
+    }
+
+    /**
+     * Returns the configured JSSE hostname verification algorithm, or {@code null} if unspecified.
+     * An empty string {@code ""} disables JSSE hostname verification.
+     */
+    public final @Nullable String endpointIdentificationAlgorithm() {
+        return endpointIdentificationAlgorithm;
     }
 
     /**
      * Returns whether the verification of server's TLS certificate chain is disabled.
      */
-    public boolean tlsNoVerifySet() {
+    public final boolean tlsNoVerifySet() {
         return tlsNoVerifySet;
     }
 
     /**
-     * Returns the hosts for which the verification of server's TLS certificate chain is disabled.
+     * Returns the configured hosts with TLS certificate verification disabled, or {@code null} if unspecified.
      */
-    public Set<String> insecureHosts() {
+    public final @Nullable Set<String> insecureHosts() {
         return insecureHosts;
     }
 
     @Override
-    public boolean equals(Object o) {
+    public boolean equals(@Nullable Object o) {
         if (this == o) {
             return true;
         }
-        if (!(o instanceof ClientTlsConfig)) {
+        if (o == null || getClass() != o.getClass()) {
             return false;
         }
         if (!super.equals(o)) {
@@ -83,12 +110,14 @@ public final class ClientTlsConfig extends AbstractTlsConfig {
         }
 
         final ClientTlsConfig that = (ClientTlsConfig) o;
-        return tlsNoVerifySet == that.tlsNoVerifySet && insecureHosts.equals(that.insecureHosts);
+        return tlsNoVerifySet == that.tlsNoVerifySet &&
+               Objects.equals(insecureHosts, that.insecureHosts) &&
+               Objects.equals(endpointIdentificationAlgorithm, that.endpointIdentificationAlgorithm);
     }
 
     @Override
     public int hashCode() {
-        return Objects.hash(super.hashCode(), tlsNoVerifySet, insecureHosts);
+        return Objects.hash(super.hashCode(), tlsNoVerifySet, insecureHosts, endpointIdentificationAlgorithm);
     }
 
     @Override

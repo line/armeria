@@ -269,7 +269,6 @@ public final class ServerBuilder implements ConnectionLevelSetters, TlsSetters,
                 host -> LoggerFactory.getLogger(defaultAccessLoggerName(host.hostnamePattern())));
         virtualHostTemplate.tlsSelfSigned(false);
         virtualHostTemplate.tlsAllowUnsafeCiphers(false);
-        virtualHostTemplate.tlsEngineType(Flags.tlsEngineType());
         virtualHostTemplate.annotatedServiceExtensions(ImmutableList.of(), ImmutableList.of(),
                                                        ImmutableList.of());
         virtualHostTemplate.blockingTaskExecutor(CommonPools.blockingTaskExecutor(), false);
@@ -1303,6 +1302,31 @@ public final class ServerBuilder implements ConnectionLevelSetters, TlsSetters,
         return this;
     }
 
+    /**
+     * Configures static TLS using the specified {@link ServerTlsSpec}.
+     * A {@link ServerTlsProvider} takes priority. Its future can complete with {@code null} to use this spec.
+     * Configure the TLS engine and unsafe cipher policy on the spec.
+     *
+     * <pre>{@code
+     * TlsKeyPair keyPair = TlsKeyPair.of(new File("server.key"), new File("server.crt"));
+     * ServerTlsSpec tlsSpec = ServerTlsSpec.builder()
+     *                                      .tlsKeyPair(keyPair)
+     *                                      .tlsVersion(TlsVersion.TLS_1_3)
+     *                                      .build();
+     *
+     * ServerBuilder sb = Server.builder()
+     *                          .https(8443)
+     *                          .tls(tlsSpec);
+     * }</pre>
+     *
+     * @throws IllegalStateException if a TLS customizer is configured
+     */
+    @UnstableApi
+    public ServerBuilder tls(ServerTlsSpec tlsSpec) {
+        virtualHostTemplate.tls(tlsSpec);
+        return this;
+    }
+
     @Override
     public ServerBuilder tls(KeyManagerFactory keyManagerFactory) {
         virtualHostTemplate.tls(keyManagerFactory);
@@ -1362,7 +1386,7 @@ public final class ServerBuilder implements ConnectionLevelSetters, TlsSetters,
      * ServerTlsConfig tlsConfig =
      *   ServerTlsConfig
      *     .builder()
-     *     .clientAuth(ClientAuth.REQUIRED)
+     *     .clientAuth(ClientAuth.REQUIRE)
      *     .meterIdPrefix(...)
      *     .build();
      *
@@ -1375,11 +1399,23 @@ public final class ServerBuilder implements ConnectionLevelSetters, TlsSetters,
      * If both this and {@link #tls(TlsKeyPair)} (or other static TLS settings) are configured,
      * the {@code tlsProvider} takes priority. The static TLS settings are used as a fallback
      * when the provider returns {@code null}.
+     *
+     * <p>Non-empty trusted certificate lists from the provider override the trust material in
+     * {@code tlsConfig}.
+     * A TLS customizer can still replace the resulting trust manager.
+     *
+     * @throws IllegalArgumentException if {@code tlsConfig} contains a key pair or key manager factory
      */
     @UnstableApi
     public ServerBuilder tlsProvider(TlsProvider tlsProvider, ServerTlsConfig tlsConfig) {
         requireNonNull(tlsProvider, "tlsProvider");
         requireNonNull(tlsConfig, "tlsConfig");
+        if (tlsConfig instanceof ServerTlsSpec) {
+            final ServerTlsSpec spec = (ServerTlsSpec) tlsConfig;
+            checkArgument(spec.tlsKeyPair() == null && spec.keyManagerFactory() == null,
+                          "tlsConfig must not contain local TLS key material; " +
+                          "supply the key material through the TLS provider instead");
+        }
         serverTlsProviderBuilder.setTlsProvider(tlsProvider, tlsConfig);
 
         if (tlsProvider.autoClose()) {
@@ -1430,6 +1466,11 @@ public final class ServerBuilder implements ConnectionLevelSetters, TlsSetters,
         return this;
     }
 
+    /**
+     * {@inheritDoc}
+     * @deprecated Configure TLS settings using {@link #tls(ServerTlsSpec)}.
+     */
+    @Deprecated
     @Override
     public ServerBuilder tlsCustomizer(Consumer<? super SslContextBuilder> tlsCustomizer) {
         virtualHostTemplate.tlsCustomizer(tlsCustomizer);

@@ -16,6 +16,7 @@
 
 package com.linecorp.armeria.client;
 
+import static com.google.common.base.MoreObjects.firstNonNull;
 import static com.google.common.base.Preconditions.checkArgument;
 import static com.google.common.base.Preconditions.checkState;
 import static io.netty.handler.codec.http2.Http2CodecUtil.DEFAULT_WINDOW_SIZE;
@@ -44,7 +45,6 @@ import java.util.function.Predicate;
 import java.util.function.ToIntFunction;
 
 import javax.net.ssl.KeyManagerFactory;
-import javax.net.ssl.TrustManagerFactory;
 
 import com.google.common.annotations.VisibleForTesting;
 import com.google.common.base.MoreObjects;
@@ -137,6 +137,7 @@ public final class ClientFactoryBuilder implements TlsSetters {
     private ClientTlsConfig tlsConfig;
     private ClientTlsSpec clientTlsSpec = ClientTlsSpec.of();
     private boolean staticTlsSettingsSet;
+    private boolean explicitTlsSpec;
     private boolean autoCloseConnectionPoolListener = true;
 
     ClientFactoryBuilder() {
@@ -290,7 +291,11 @@ public final class ClientFactoryBuilder implements TlsSetters {
     /**
      * Disables the verification of server's TLS certificate chain. If you want to disable verification for
      * only specific hosts, use {@link #tlsNoVerifyHosts(String...)}.
+     * A trust manager set by the TLS customizer takes precedence over this setting.
      * <strong>Note:</strong> You should never use this in production but only for a testing purpose.
+     *
+     * <p>When called after {@link #tls(ClientTlsSpec)}, this replaces the spec's certificate
+     * verification settings.
      *
      * @see InsecureTrustManagerFactory
      * @see #tlsCustomizer(Consumer)
@@ -298,6 +303,12 @@ public final class ClientFactoryBuilder implements TlsSetters {
     public ClientFactoryBuilder tlsNoVerify() {
         checkState(insecureHosts.isEmpty(), "tlsNoVerify() and tlsNoVerifyHosts() are mutually exclusive.");
         ensureNoTlsProvider();
+        if (explicitTlsSpec) {
+            clientTlsSpec = clientTlsSpec.toBuilder()
+                                         .trustManagerFactory(InsecureTrustManagerFactory.INSTANCE)
+                                         .verifierFactories(ImmutableList.of())
+                                         .build();
+        }
         tlsNoVerifySet = true;
         return this;
     }
@@ -305,7 +316,11 @@ public final class ClientFactoryBuilder implements TlsSetters {
     /**
      * Disables the verification of server's TLS certificate chain for specific hosts. If you want to disable
      * all verification, use {@link #tlsNoVerify()} .
+     * A trust manager set by the TLS customizer takes precedence over this setting.
      * <strong>Note:</strong> You should never use this in production but only for a testing purpose.
+     *
+     * <p>When using {@link #tls(ClientTlsSpec)}, configure the hosts on
+     * {@link ClientTlsSpecBuilder#tlsNoVerifyHosts(String...)}.
      *
      * @see #tlsCustomizer(Consumer)
      */
@@ -425,9 +440,38 @@ public final class ClientFactoryBuilder implements TlsSetters {
     @Override
     public ClientFactoryBuilder tls(TlsKeyPair tlsKeyPair) {
         requireNonNull(tlsKeyPair, "tlsKeyPair");
-        ensureNoTlsProvider();
+        checkTlsKeyAllowed();
         staticTlsSettingsSet = true;
         clientTlsSpec = clientTlsSpec.toBuilder().tlsKeyPair(tlsKeyPair).build();
+        return this;
+    }
+
+    /**
+     * Configures the default TLS settings using the specified {@link ClientTlsSpec}.
+     * Configure the TLS engine and unsafe cipher policy on the spec.
+     * For explicit HTTP/1 requests, the factory uses HTTP/1 ALPN when deriving a spec from these settings.
+     *
+     * <pre>{@code
+     * ClientTlsSpec tlsSpec = ClientTlsSpec.builder()
+     *                                      .tlsVersion(TlsVersion.TLS_1_3)
+     *                                      .build();
+     *
+     * ClientFactory factory = ClientFactory.builder()
+     *                                      .tls(tlsSpec)
+     *                                      .build();
+     * }</pre>
+     *
+     * @throws IllegalStateException if static TLS settings or a TLS provider are already configured
+     */
+    @UnstableApi
+    public ClientFactoryBuilder tls(ClientTlsSpec tlsSpec) {
+        requireNonNull(tlsSpec, "tlsSpec");
+        ensureNoTlsProvider();
+        checkState(!staticTlsSettingsSet && !options.containsKey(ClientFactoryOptions.TLS_CUSTOMIZER),
+                   "Cannot combine tls(ClientTlsSpec) with another tls() call or tlsCustomizer()");
+        staticTlsSettingsSet = true;
+        explicitTlsSpec = true;
+        clientTlsSpec = tlsSpec;
         return this;
     }
 
@@ -437,18 +481,17 @@ public final class ClientFactoryBuilder implements TlsSetters {
     @Override
     public ClientFactoryBuilder tls(KeyManagerFactory keyManagerFactory) {
         requireNonNull(keyManagerFactory, "keyManagerFactory");
-        ensureNoTlsProvider();
+        checkTlsKeyAllowed();
         staticTlsSettingsSet = true;
         clientTlsSpec = clientTlsSpec.toBuilder().keyManagerFactory(keyManagerFactory).build();
         return this;
     }
 
     /**
-     * Adds the {@link Consumer} which can arbitrarily configure the {@link SslContextBuilder} that will be
-     * applied to the SSL session. For example, use {@link SslContextBuilder#trustManager(TrustManagerFactory)}
-     * to configure a custom server CA or {@link SslContextBuilder#keyManager(KeyManagerFactory)} to configure
-     * a client certificate for SSL authorization.
+     * {@inheritDoc}
+     * @deprecated Configure TLS settings using {@link #tls(ClientTlsSpec)}.
      */
+    @Deprecated
     @Override
     public ClientFactoryBuilder tlsCustomizer(Consumer<? super SslContextBuilder> tlsCustomizer) {
         requireNonNull(tlsCustomizer, "tlsCustomizer");
@@ -503,11 +546,24 @@ public final class ClientFactoryBuilder implements TlsSetters {
 
     /**
      * Sets the {@link TlsProvider} that provides {@link TlsKeyPair}s for client certificate authentication.
+     *
+     * <p>Non-empty trusted certificate lists from the provider override the trust material in
+     * {@code tlsConfig}.
+     * A TLS customizer can still replace the resulting trust manager.
+     *
+     * @throws IllegalArgumentException if {@code tlsConfig} contains a key pair or key manager factory
      */
     @UnstableApi
     public ClientFactoryBuilder tlsProvider(TlsProvider tlsProvider, ClientTlsConfig tlsConfig) {
+        requireNonNull(tlsConfig, "tlsConfig");
+        if (tlsConfig instanceof ClientTlsSpec) {
+            final ClientTlsSpec spec = (ClientTlsSpec) tlsConfig;
+            checkArgument(spec.tlsKeyPair() == null && spec.keyManagerFactory() == null,
+                          "tlsConfig must not contain local TLS key material; " +
+                          "supply the key material through the TLS provider instead");
+        }
         tlsProvider(tlsProvider);
-        this.tlsConfig = requireNonNull(tlsConfig, "tlsConfig");
+        this.tlsConfig = tlsConfig;
         return this;
     }
 
@@ -527,6 +583,11 @@ public final class ClientFactoryBuilder implements TlsSetters {
         tlsProvider = null;
         tlsConfig = null;
         return this;
+    }
+
+    private void checkTlsKeyAllowed() {
+        ensureNoTlsProvider();
+        checkState(!explicitTlsSpec, "TLS has already been configured with a ClientTlsSpec");
     }
 
     private void ensureNoTlsProvider() {
@@ -1067,6 +1128,8 @@ public final class ClientFactoryBuilder implements TlsSetters {
      */
     public <T> ClientFactoryBuilder option(ClientFactoryOptionValue<T> optionValue) {
         requireNonNull(optionValue, "optionValue");
+        checkState(!explicitTlsSpec || optionValue.option() != ClientFactoryOptions.TLS_CUSTOMIZER,
+                   "Cannot combine tls(ClientTlsSpec) with tlsCustomizer()");
         if (ClientFactoryOptions.CHANNEL_OPTIONS == optionValue.option()) {
             @SuppressWarnings("unchecked")
             final Map<ChannelOption<?>, Object> channelOptions =
@@ -1185,7 +1248,14 @@ public final class ClientFactoryBuilder implements TlsSetters {
         if (clientTlsProvider != null) {
             delegate = clientTlsProvider;
         } else if (tlsProvider != null) {
-            delegate = new TlsProviderAdapter(tlsProvider, tlsConfig, baseOptions.tlsEngineType());
+            ClientTlsConfig providerTlsConfig = firstNonNull(tlsConfig, ClientTlsConfig.NOOP);
+            if (providerTlsConfig.engineType() == null &&
+                baseOptions.asMap().containsKey(ClientFactoryOptions.TLS_ENGINE_TYPE)) {
+                providerTlsConfig = ClientTlsSpec.builder(providerTlsConfig)
+                                                 .engineType(baseOptions.tlsEngineType())
+                                                 .build();
+            }
+            delegate = new TlsProviderAdapter(tlsProvider, providerTlsConfig);
         } else {
             delegate = new BootstrapClientTlsProvider(bootstrapSslContexts);
         }
@@ -1196,17 +1266,29 @@ public final class ClientFactoryBuilder implements TlsSetters {
     }
 
     private BootstrapSslContexts buildBootstrapSslContexts(ClientFactoryOptions options) {
+        if (explicitTlsSpec) {
+            checkState(insecureHosts.isEmpty(), "Configure tlsNoVerifyHosts() on ClientTlsSpec");
+            return new BootstrapSslContexts(clientTlsSpec, options);
+        }
+
         final ClientTlsSpecBuilder builder = clientTlsSpec.toBuilder();
+        final Map<?, ?> optionMap = options.asMap();
+        if (optionMap.containsKey(ClientFactoryOptions.TLS_CUSTOMIZER)) {
+            builder.tlsCustomizer(options.tlsCustomizer());
+        }
+        if (optionMap.containsKey(ClientFactoryOptions.TLS_ENGINE_TYPE)) {
+            builder.engineType(options.tlsEngineType());
+        }
         if (tlsNoVerifySet) {
             builder.verifierFactories(TlsPeerVerifierFactory.noVerify());
         } else if (!insecureHosts.isEmpty()) {
             builder.verifierFactories(TlsPeerVerifierFactory.insecureHosts(insecureHosts));
         }
-        boolean allowUnsafeCiphers = options.tlsAllowUnsafeCiphers();
+        boolean allowsUnsafeCiphers = options.tlsAllowUnsafeCiphers();
         if (options.tlsConfig() != ClientTlsConfig.NOOP) {
-            allowUnsafeCiphers = options.tlsConfig().allowsUnsafeCiphers();
+            allowsUnsafeCiphers = options.tlsConfig().allowsUnsafeCiphers();
         }
-        builder.allowUnsafeCiphers(allowUnsafeCiphers);
+        builder.allowsUnsafeCiphers(allowsUnsafeCiphers);
         return new BootstrapSslContexts(builder.build(), options);
     }
 

@@ -19,8 +19,10 @@ package com.linecorp.armeria.server;
 import static com.linecorp.armeria.common.HttpStatus.OK;
 import static com.linecorp.armeria.internal.server.annotation.AnnotatedBeanFactoryRegistryTest.noopDependencyInjector;
 import static com.linecorp.armeria.server.RoutingContextTest.virtualHost;
+import static java.util.Objects.requireNonNull;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
+import static org.assertj.core.api.Assumptions.assumeThat;
 
 import java.nio.file.FileSystems;
 import java.nio.file.Path;
@@ -42,14 +44,96 @@ import com.linecorp.armeria.common.RequestHeaders;
 import com.linecorp.armeria.common.RequestTarget;
 import com.linecorp.armeria.common.SessionProtocol;
 import com.linecorp.armeria.common.SuccessFunction;
+import com.linecorp.armeria.common.TlsKeyPair;
+import com.linecorp.armeria.common.TlsVersion;
+import com.linecorp.armeria.common.util.TlsEngineType;
 import com.linecorp.armeria.internal.common.SslContextFactory;
 
+import io.netty.handler.ssl.JdkSslContext;
+import io.netty.handler.ssl.OpenSsl;
+import io.netty.handler.ssl.OpenSslContext;
 import io.netty.handler.ssl.SslContextBuilder;
 
 class VirtualHostBuilderTest {
 
     private static final VirtualHostBuilder template = Server.builder().virtualHostTemplate;
     private static final SslContextFactory sslContextFactory = new SslContextFactory(Flags.meterRegistry());
+
+    @ParameterizedTest
+    @CsvSource({ "false, false", "false, true", "true, false", "true, true" })
+    void customizerCanOverrideExplicitEngine(boolean withVirtualHost, boolean explicitEngine) {
+        final TlsEngineType defaultEngine = Flags.tlsEngineType();
+        final TlsEngineType customizerEngine = defaultEngine == TlsEngineType.JDK ? TlsEngineType.OPENSSL
+                                                                                : TlsEngineType.JDK;
+        if (customizerEngine == TlsEngineType.OPENSSL) {
+            assumeThat(OpenSsl.isAvailable()).isTrue();
+        }
+
+        final Consumer<SslContextBuilder> customizer = b -> b.sslProvider(customizerEngine.sslProvider());
+        final String hostname = "tls.example";
+        final ServerBuilder serverBuilder = Server.builder()
+                                                  .https(0)
+                                                  .tlsSelfSigned()
+                                                  .service("/", (ctx, req) -> HttpResponse.of(OK));
+        if (withVirtualHost) {
+            final VirtualHostBuilder virtualHostBuilder = serverBuilder.virtualHost(hostname)
+                                                                      .tlsSelfSigned()
+                                                                      .tlsCustomizer(customizer);
+            if (explicitEngine) {
+                virtualHostBuilder.tlsEngineType(defaultEngine);
+            }
+        } else {
+            serverBuilder.tlsCustomizer(customizer);
+            if (explicitEngine) {
+                serverBuilder.tlsEngineType(defaultEngine);
+            }
+        }
+
+        try (Server server = serverBuilder.build()) {
+            final VirtualHost vhost = withVirtualHost ? server.config().findVirtualHost(hostname, 443)
+                                                       : server.config().defaultVirtualHost();
+            final ServerTlsSpec spec = requireNonNull(vhost.serverTlsSpec());
+            assertThat(spec.engineType()).isEqualTo(explicitEngine ? defaultEngine : null);
+            final Class<?> expectedContext =
+                    customizerEngine == TlsEngineType.JDK ? JdkSslContext.class : OpenSslContext.class;
+            assertThat(vhost.sslContext()).isInstanceOf(expectedContext);
+        }
+    }
+
+    @Test
+    void serverTlsSpecToBuilderPreservesHostname() {
+        final ServerTlsSpec spec = ServerTlsSpec.builder()
+                                                .tlsKeyPair(TlsKeyPair.ofSelfSigned("example.com"))
+                                                .hostnamePattern("example.com")
+                                                .build();
+        spec.validate();
+        assertThat(spec.clientAuth()).isNull();
+        assertThat(spec.toBuilder().build()).isEqualTo(spec);
+    }
+
+    @Test
+    void tlsSpecAndCustomizerAreMutuallyExclusive() {
+        final ServerTlsSpec spec = ServerTlsSpec.builder().tlsKeyPair(TlsKeyPair.ofSelfSigned()).build();
+        assertThatThrownBy(() -> Server.builder().tls(spec).tlsCustomizer(b -> {}))
+                .isInstanceOf(IllegalStateException.class).hasMessageContaining("tlsCustomizer");
+        assertThatThrownBy(() -> Server.builder().virtualHost("example.com").tlsCustomizer(b -> {}).tls(spec))
+                .isInstanceOf(IllegalStateException.class).hasMessageContaining("tlsCustomizer");
+    }
+
+    @Test
+    void staticTlsSpecIsValidatedWhenBuildingServer() {
+        final ServerTlsSpec spec = ServerTlsSpec.builder()
+                                                .tlsKeyPair(TlsKeyPair.ofSelfSigned("localhost"))
+                                                .tlsVersion(TlsVersion.TLS_1_2)
+                                                .ciphers("TLS_ECDHE_RSA_WITH_AES_256_GCM_SHA384")
+                                                .build();
+        assertThat(spec.alpnProtocols()).isNull();
+        assertThatThrownBy(spec::validate).isInstanceOf(IllegalStateException.class)
+                                         .hasMessageContaining("TLS_ECDHE_RSA_WITH_AES_128_GCM_SHA256");
+        final ServerBuilder server = Server.builder().tls(spec).service("/", (ctx, req) -> HttpResponse.of(OK));
+        assertThatThrownBy(server::build).isInstanceOf(IllegalStateException.class)
+                                         .hasMessageContaining("TLS_ECDHE_RSA_WITH_AES_128_GCM_SHA256");
+    }
 
     @Test
     void defaultVirtualHost() {
@@ -223,19 +307,19 @@ class VirtualHostBuilderTest {
 
     @ParameterizedTest
     @CsvSource({
-            "unspecified, unspecified, failure",
-            "unspecified, disabled,    failure",
-            "unspecified, enabled,     success",
-            "disabled,    unspecified, failure",
-            "disabled,    disabled,    failure",
-            "disabled,    enabled,     success",
-            "enabled,     unspecified, success",
-            "enabled,     disabled,    failure",
-            "enabled,     enabled,     success"
+            "unspecified, unspecified, false",
+            "unspecified, disabled,    false",
+            "unspecified, enabled,     true",
+            "disabled,    unspecified, false",
+            "disabled,    disabled,    false",
+            "disabled,    enabled,     true",
+            "enabled,     unspecified, true",
+            "enabled,     disabled,    false",
+            "enabled,     enabled,     true"
     })
-    void tlsAllowUnsafeCiphersCustomization(String templateTlsAllowUnsafeCiphers,
-                                            String specifiedTlsAllowUnsafeCiphers,
-                                            String expectedOutcome) {
+    void inheritsUnsafeCipherPolicyWithoutValidatingCustomizerCiphers(String templateTlsAllowUnsafeCiphers,
+                                                                      String specifiedTlsAllowUnsafeCiphers,
+                                                                      boolean expectedAllowsUnsafeCiphers) {
 
         final Consumer<SslContextBuilder> tlsCustomizer = sslCtxBuilder -> {
             // Try to use one of the bad ciphers.
@@ -276,23 +360,11 @@ class VirtualHostBuilderTest {
                 throw new Error(specifiedTlsAllowUnsafeCiphers);
         }
 
-        switch (expectedOutcome) {
-            case "success":
+        final VirtualHost virtualHost =
                 virtualHostBuilder.build(serverBuilder.virtualHostTemplate, noopDependencyInjector,
                                          null, ServerErrorHandler.ofDefault(), sslContextFactory);
-                break;
-            case "failure":
-                assertThatThrownBy(() -> virtualHostBuilder.build(serverBuilder.virtualHostTemplate,
-                                                                  noopDependencyInjector,
-                                                                  null,
-                                                                  ServerErrorHandler.ofDefault(),
-                                                                  sslContextFactory))
-                        .isInstanceOf(IllegalStateException.class)
-                        .hasMessageContaining("TLS with a bad cipher suite");
-                break;
-            default:
-                throw new Error(expectedOutcome);
-        }
+        assertThat(requireNonNull(virtualHost.serverTlsSpec()).allowsUnsafeCiphers())
+                .isEqualTo(expectedAllowsUnsafeCiphers);
     }
 
     @Test

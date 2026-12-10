@@ -38,17 +38,20 @@ final class VirtualHostTlsSetter {
     private KeyManagerFactory keyManagerFactory;
     @Nullable
     private Boolean tlsSelfSigned;
+    @Nullable
+    private ServerTlsSpec tlsSpec;
 
     private VirtualHostTlsSetter() {}
 
     private VirtualHostTlsSetter(@Nullable TlsKeyPair tlsKeyPair,
                                  @Nullable Consumer<? super SslContextBuilder> tlsCustomizer,
                                  @Nullable KeyManagerFactory keyManagerFactory,
-                                 @Nullable Boolean tlsSelfSigned) {
+                                 @Nullable Boolean tlsSelfSigned, @Nullable ServerTlsSpec tlsSpec) {
         this.tlsKeyPair = tlsKeyPair;
         this.tlsCustomizer = tlsCustomizer;
         this.keyManagerFactory = keyManagerFactory;
         this.tlsSelfSigned = tlsSelfSigned;
+        this.tlsSpec = tlsSpec;
     }
 
     static VirtualHostTlsSetter newInstance() {
@@ -56,18 +59,25 @@ final class VirtualHostTlsSetter {
     }
 
     VirtualHostTlsSetter tlsKeyPair(TlsKeyPair tlsKeyPair) {
-        checkState(keyManagerFactory == null && this.tlsKeyPair == null, "tls() has already been set");
+        checkState(!isKeyPairSet(), "tls() has already been set");
         this.tlsKeyPair = tlsKeyPair;
         return this;
     }
 
+    void tlsSpec(ServerTlsSpec tlsSpec) {
+        checkState(!isKeyPairSet(), "tls() has already been set");
+        checkState(tlsCustomizer == null, "Cannot combine tls(ServerTlsSpec) with tlsCustomizer()");
+        this.tlsSpec = tlsSpec;
+    }
+
     VirtualHostTlsSetter tlsCustomizer(Consumer<? super SslContextBuilder> tlsCustomizer) {
+        checkState(tlsSpec == null, "Cannot combine tls(ServerTlsSpec) with tlsCustomizer()");
         this.tlsCustomizer = mergeTlsCustomizers(this.tlsCustomizer, tlsCustomizer);
         return this;
     }
 
     VirtualHostTlsSetter keyManagerFactory(KeyManagerFactory keyManagerFactory) {
-        checkState(this.keyManagerFactory == null && tlsKeyPair == null, "tls() has already been set");
+        checkState(!isKeyPairSet(), "tls() has already been set");
         this.keyManagerFactory = keyManagerFactory;
         return this;
     }
@@ -78,11 +88,11 @@ final class VirtualHostTlsSetter {
     }
 
     boolean isKeyPairSet() {
-        return tlsKeyPair != null || keyManagerFactory != null;
+        return tlsKeyPair != null || keyManagerFactory != null || tlsSpec != null;
     }
 
     boolean keySpecified() {
-        return tlsKeyPair != null || keyManagerFactory != null || Boolean.TRUE.equals(tlsSelfSigned);
+        return isKeyPairSet() || Boolean.TRUE.equals(tlsSelfSigned);
     }
 
     boolean shouldTlsSelfSign() {
@@ -96,25 +106,32 @@ final class VirtualHostTlsSetter {
     }
 
     VirtualHostTlsSetter shallowCopy() {
-        return new VirtualHostTlsSetter(tlsKeyPair, tlsCustomizer, keyManagerFactory, tlsSelfSigned);
+        return new VirtualHostTlsSetter(tlsKeyPair, tlsCustomizer, keyManagerFactory, tlsSelfSigned, tlsSpec);
     }
 
-    ServerTlsSpec toServerTlsSpec(TlsEngineType tlsEngineType, String hostnamePattern,
-                                  boolean allowUnsafeCiphers) {
+    ServerTlsSpec toServerTlsSpec(@Nullable TlsEngineType tlsEngineType, String hostnamePattern,
+                                  boolean allowsUnsafeCiphers, boolean generatedKeyPair) {
+        if (tlsSpec != null) {
+            return tlsSpec.toBuilder()
+                          .hostnamePattern(hostnamePattern)
+                          .build();
+        }
         if (tlsKeyPair == null && keyManagerFactory == null) {
             throw new IllegalStateException("Cannot call tlsCustomizer() without tls() or tlsSelfSigned()");
         }
         assert keyManagerFactory == null || tlsKeyPair == null;
         final ServerTlsSpecBuilder tlsSpecBuilder = ServerTlsSpec.builder()
-                                                                 .engineType(tlsEngineType)
-                                                                 .allowUnsafeCiphers(allowUnsafeCiphers);
-        if (tlsKeyPair != null) {
-            tlsSpecBuilder.tlsKeyPair(tlsKeyPair);
-        } else if (keyManagerFactory != null) {
-            tlsSpecBuilder.keyManagerFactory(keyManagerFactory);
+                                                                 .allowsUnsafeCiphers(allowsUnsafeCiphers);
+        if (tlsEngineType != null) {
+            tlsSpecBuilder.engineType(tlsEngineType);
         }
         if (tlsCustomizer != null) {
             tlsSpecBuilder.tlsCustomizer(tlsCustomizer);
+        }
+        if (tlsKeyPair != null) {
+            tlsSpecBuilder.tlsKeyPair(tlsKeyPair, generatedKeyPair);
+        } else if (keyManagerFactory != null) {
+            tlsSpecBuilder.keyManagerFactory(keyManagerFactory);
         }
         tlsSpecBuilder.hostnamePattern(hostnamePattern);
         return tlsSpecBuilder.build();

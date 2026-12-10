@@ -84,7 +84,9 @@ public final class ClientFactoryOptions
     /**
      * The {@link Consumer} which can arbitrarily configure the {@link SslContextBuilder} that will be
      * applied to the SSL session.
+     * @deprecated Use {@link ClientFactoryBuilder#tls(ClientTlsSpec)} to configure HTTP client TLS settings.
      */
+    @Deprecated
     public static final ClientFactoryOption<Consumer<? super SslContextBuilder>> TLS_CUSTOMIZER =
             ClientFactoryOption.define("TLS_CUSTOMIZER", b -> { /* no-op */ });
 
@@ -496,7 +498,9 @@ public final class ClientFactoryOptions
     /**
      * Returns the {@link Consumer} which can arbitrarily configure the {@link SslContextBuilder} that will be
      * applied to the SSL session.
+     * @deprecated Use {@link ClientFactoryBuilder#tls(ClientTlsSpec)} to configure HTTP client TLS settings.
      */
+    @Deprecated
     public Consumer<? super SslContextBuilder> tlsCustomizer() {
         return get(TLS_CUSTOMIZER);
     }

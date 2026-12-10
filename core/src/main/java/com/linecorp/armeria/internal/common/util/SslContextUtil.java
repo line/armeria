@@ -17,18 +17,18 @@
 package com.linecorp.armeria.internal.common.util;
 
 import static com.google.common.base.Preconditions.checkArgument;
-import static com.google.common.base.Preconditions.checkState;
 import static com.google.common.collect.ImmutableList.toImmutableList;
 
+import java.io.IOException;
+import java.security.GeneralSecurityException;
 import java.security.KeyStore;
 import java.security.cert.X509Certificate;
+import java.util.Arrays;
 import java.util.Collection;
 import java.util.List;
 import java.util.Set;
-import java.util.function.Consumer;
 
-import javax.net.ssl.KeyManagerFactory;
-import javax.net.ssl.SSLEngine;
+import javax.net.ssl.SSLContext;
 import javax.net.ssl.TrustManager;
 import javax.net.ssl.TrustManagerFactory;
 import javax.net.ssl.X509ExtendedTrustManager;
@@ -40,27 +40,16 @@ import com.google.common.annotations.VisibleForTesting;
 import com.google.common.collect.ImmutableList;
 import com.google.common.collect.ImmutableSet;
 
-import com.linecorp.armeria.client.ClientTlsSpec;
-import com.linecorp.armeria.common.AbstractTlsSpec;
-import com.linecorp.armeria.common.TlsKeyPair;
+import com.linecorp.armeria.common.TlsPeerVerifierFactory;
+import com.linecorp.armeria.common.TlsVersion;
 import com.linecorp.armeria.common.annotation.Nullable;
-import com.linecorp.armeria.common.util.Exceptions;
-import com.linecorp.armeria.server.ServerTlsSpec;
 
-import io.netty.buffer.ByteBufAllocator;
 import io.netty.handler.codec.http2.Http2SecurityUtil;
-import io.netty.handler.ssl.ApplicationProtocolConfig;
-import io.netty.handler.ssl.ApplicationProtocolConfig.Protocol;
-import io.netty.handler.ssl.ApplicationProtocolConfig.SelectedListenerFailureBehavior;
-import io.netty.handler.ssl.ApplicationProtocolConfig.SelectorFailureBehavior;
 import io.netty.handler.ssl.ApplicationProtocolNames;
-import io.netty.handler.ssl.ClientAuth;
+import io.netty.handler.ssl.JdkSslContext;
 import io.netty.handler.ssl.SslContext;
 import io.netty.handler.ssl.SslContextBuilder;
-import io.netty.handler.ssl.SslProtocols;
 import io.netty.handler.ssl.SslProvider;
-import io.netty.handler.ssl.SupportedCipherSuiteFilter;
-import io.netty.util.ReferenceCountUtil;
 
 /**
  * Utilities for configuring {@link SslContextBuilder}.
@@ -73,7 +62,6 @@ public final class SslContextUtil {
             ImmutableSet.of(ApplicationProtocolNames.HTTP_2, ApplicationProtocolNames.HTTP_1_1);
     public static final Set<String> DEFAULT_HTTP1_ALPN_PROTOCOLS =
             ImmutableSet.of(ApplicationProtocolNames.HTTP_1_1);
-    public static final Consumer<? super SslContextBuilder> DEFAULT_NOOP_CUSTOMIZER = ignored -> {};
 
     // OpenSSL's default enabled TLSv1.3 ciphers as documented at https://wiki.openssl.org/index.php/TLS1.3
     private static final List<String> TLS_V13_CIPHERS = ImmutableList.of("TLS_AES_256_GCM_SHA384",
@@ -85,138 +73,50 @@ public final class SslContextUtil {
                                                                   .addAll(Http2SecurityUtil.CIPHERS)
                                                                   .build();
 
-    public static final List<String> DEFAULT_PROTOCOLS = ImmutableList.of("TLSv1.3", "TLSv1.2");
-
     private static final String ESSENTIAL_HTTP2_TLS12_CIPHER_SUITE = "TLS_ECDHE_RSA_WITH_AES_128_GCM_SHA256";
     private static final String MISSING_ESSENTIAL_CIPHER_SUITE_MESSAGE =
             "Attempted to configure TLS without the " + ESSENTIAL_HTTP2_TLS12_CIPHER_SUITE +
             " cipher suite enabled. It must be enabled for proper HTTP/2 support.";
-    private static final ImmutableSet<String> tlsVersion23 = ImmutableSet.of("TLSv1.3", "TLSv1.2");
-    private static final ImmutableSet<String> tlsVersion2 = ImmutableSet.of("TLSv1.2");
+    private static final Set<TlsVersion> TLS_VERSION_23 =
+            ImmutableSet.of(TlsVersion.TLS_1_3, TlsVersion.TLS_1_2);
+    private static final Set<TlsVersion> TLS_VERSION_2 = ImmutableSet.of(TlsVersion.TLS_1_2);
 
-    private static boolean warnedUnsupportedProtocols;
     private static boolean warnedMissingEssentialCipherSuite;
     private static boolean warnedBadCipherSuite;
 
-    public static SslContext toSslContext(ClientTlsSpec clientTlsSpec) {
-        checkArgument(!clientTlsSpec.alpnProtocols().isEmpty(), "Specify at least one ALPN protocol.");
-        return MinifiedBouncyCastleProvider.call(() -> {
-            SslContext sslContext = null;
-            try {
-                sslContext = toSslContext0(clientTlsSpec);
-                validateSslContext(clientTlsSpec.allowUnsafeCiphers(), sslContext);
-            } catch (Exception e) {
-                ReferenceCountUtil.release(sslContext);
-                return Exceptions.throwUnsafely(e);
-            }
-            return sslContext;
-        });
-    }
-
-    public static SslContext toSslContext(ServerTlsSpec serverTlsSpec) {
-        checkArgument(!serverTlsSpec.alpnProtocols().isEmpty(), "Specify at least one ALPN protocol.");
-        return MinifiedBouncyCastleProvider.call(() -> {
-            SslContext sslContext = null;
-            try {
-                sslContext = toSslContext0(serverTlsSpec);
-                validateSslContext(serverTlsSpec.allowUnsafeCiphers(), sslContext);
-            } catch (Exception e) {
-                ReferenceCountUtil.release(sslContext);
-                return Exceptions.throwUnsafely(e);
-            }
-            return sslContext;
-        });
-    }
-
-    private static SslContext toSslContext0(ClientTlsSpec clientTlsSpec) throws Exception {
-        final SslContextBuilder builder = SslContextBuilder.forClient();
-
-        final TlsKeyPair keyPair = clientTlsSpec.tlsKeyPair();
-        if (keyPair != null) {
-            builder.keyManager(keyPair.privateKey(), keyPair.certificateChain());
-        }
-        builder.endpointIdentificationAlgorithm(clientTlsSpec.endpointIdentificationAlgorithm());
-
-        applyCommonConfigs(clientTlsSpec, builder);
-
-        return builder.build();
-    }
-
-    private static SslContext toSslContext0(ServerTlsSpec serverTlsSpec) throws Exception {
-        final SslContextBuilder contextBuilder;
-        final TlsKeyPair keyPair = serverTlsSpec.tlsKeyPair();
-        if (keyPair != null) {
-            contextBuilder = SslContextBuilder.forServer(keyPair.privateKey(), keyPair.certificateChain());
+    public static Set<TlsVersion> supportedTlsVersions(SslProvider provider) {
+        if (SslProvider.isTlsv13Supported(provider)) {
+            return TLS_VERSION_23;
         } else {
-            final KeyManagerFactory keyManagerFactory = serverTlsSpec.keyManagerFactory();
-            assert keyManagerFactory != null;
-            contextBuilder = SslContextBuilder.forServer(keyManagerFactory);
-        }
-        contextBuilder.clientAuth(ClientAuth.valueOf(serverTlsSpec.clientAuth()));
-        applyCommonConfigs(serverTlsSpec, contextBuilder);
-        return contextBuilder.build();
-    }
-
-    private static List<String> filterProtocols(Collection<String> protocols, SslProvider provider) {
-        final Set<String> supportedProtocols = supportedTlsVersions(provider);
-        final List<String> filtered = protocols.stream()
-                                               .filter(supportedProtocols::contains)
-                                               .collect(toImmutableList());
-        if (filtered.isEmpty()) {
-            throw new IllegalStateException(provider + " supports none of " + protocols);
-        }
-
-        if (!warnedUnsupportedProtocols && protocols.size() != filtered.size()) {
-            warnedUnsupportedProtocols = true;
-            if (logger.isDebugEnabled()) {
-                final List<String> missingProtocols = protocols.stream()
-                                                               .filter(p -> !filtered.contains(p))
-                                                               .collect(toImmutableList());
-                logger.debug("{} does not support: {}", provider, missingProtocols);
-            }
-        }
-        return filtered;
-    }
-
-    private static void validateSslContext(boolean tlsAllowUnsafeCiphers, SslContext sslContext) {
-        final Set<String> ciphers = ImmutableSet.copyOf(sslContext.cipherSuites());
-        checkState(!ciphers.isEmpty(),
-                   "SSLContext has no cipher suites enabled. " +
-                   "You must specify at least one cipher suite.");
-        if (sslContext.applicationProtocolNegotiator().protocols().contains(ApplicationProtocolNames.HTTP_2)) {
-            final SSLEngine engine = sslContext.newEngine(ByteBufAllocator.DEFAULT);
-            try {
-                final Set<String> protocols = ImmutableSet.copyOf(engine.getEnabledProtocols());
-                validateHttp2Ciphers(ciphers, tlsAllowUnsafeCiphers, protocols);
-            } finally {
-                ReferenceCountUtil.release(engine);
-            }
+            return TLS_VERSION_2;
         }
     }
 
-    public static void checkVersionsSupported(Set<String> protocols, SslProvider provider) {
-        checkArgument(!protocols.isEmpty(), "protocols cannot be empty");
-        final Set<String> supportedTlsVersions = supportedTlsVersions(provider);
-        for (String protocol : protocols) {
-            checkArgument(supportedTlsVersions.contains(protocol),
+    public static void checkVersionsSupported(Set<TlsVersion> tlsVersions, List<String> supportedProtocols,
+                                              String provider) {
+        for (TlsVersion tlsVersion : tlsVersions) {
+            final String protocol = tlsVersion.protocolName();
+            checkArgument(supportedProtocols.contains(protocol),
                           "Unsupported TLS protocol: %s for %s", protocol, provider);
         }
     }
 
-    public static Set<String> supportedTlsVersions(SslProvider provider) {
-        if (SslProvider.isTlsv13Supported(provider)) {
-            return tlsVersion23;
+    public static void checkVersionsSupported(Set<TlsVersion> tlsVersions, SslContext sslContext) {
+        if (sslContext instanceof JdkSslContext) {
+            final SSLContext context = ((JdkSslContext) sslContext).context();
+            final String[] supportedProtocols = context.getSupportedSSLParameters().getProtocols();
+            checkVersionsSupported(tlsVersions, Arrays.asList(supportedProtocols),
+                                   context.getProvider().getName());
         } else {
-            return tlsVersion2;
+            final List<String> supportedProtocols = supportedTlsVersions(SslProvider.OPENSSL)
+                    .stream().map(TlsVersion::protocolName).collect(toImmutableList());
+            checkVersionsSupported(tlsVersions, supportedProtocols, SslProvider.OPENSSL.name());
         }
     }
 
-    static void validateHttp2Ciphers(Set<String> ciphers, boolean tlsAllowUnsafeCiphers,
-                                     Set<String> protocols) {
-        if (!protocols.contains(SslProtocols.TLS_v1_2)) {
-            return;
-        }
-        if (!ciphers.contains(ESSENTIAL_HTTP2_TLS12_CIPHER_SUITE)) {
+    public static void validateRequiredHttp2Cipher(Collection<String> ciphers, boolean tlsAllowUnsafeCiphers,
+                                                   @Nullable Set<TlsVersion> tlsVersions) {
+        if (TLS_VERSION_2.equals(tlsVersions) && !ciphers.contains(ESSENTIAL_HTTP2_TLS12_CIPHER_SUITE)) {
             if (tlsAllowUnsafeCiphers) {
                 if (!warnedMissingEssentialCipherSuite) {
                     warnedMissingEssentialCipherSuite = true;
@@ -226,7 +126,9 @@ public final class SslContextUtil {
                 throw new IllegalStateException(MISSING_ESSENTIAL_CIPHER_SUITE_MESSAGE);
             }
         }
+    }
 
+    public static void validateProhibitedHttp2Ciphers(Iterable<String> ciphers, boolean tlsAllowUnsafeCiphers) {
         for (String cipher : ciphers) {
             if (BAD_HTTP2_CIPHERS.contains(cipher)) {
                 if (tlsAllowUnsafeCiphers) {
@@ -248,71 +150,38 @@ public final class SslContextUtil {
                "https://datatracker.ietf.org/doc/html/rfc7540#appendix-A";
     }
 
-    private static void applyCommonConfigs(AbstractTlsSpec tlsSpec, SslContextBuilder builder)
-            throws Exception {
-        if (tlsSpec.verifierFactories().isEmpty()) {
-            if (!tlsSpec.trustedCertificates().isEmpty()) {
-                builder.trustManager(tlsSpec.trustedCertificates());
-            }
+    public static X509ExtendedTrustManager toTrustManager(X509ExtendedTrustManager delegate,
+                                                         List<TlsPeerVerifierFactory> verifierFactories,
+                                                         boolean isServer) {
+        return new VerifierBasedTrustManager(delegate, verifierFactories, isServer);
+    }
+
+    public static X509ExtendedTrustManager toTrustManager(
+            @Nullable TrustManagerFactory trustManagerFactory, List<X509Certificate> trustedCertificates,
+            List<TlsPeerVerifierFactory> verifierFactories, boolean server)
+            throws GeneralSecurityException, IOException {
+        final TrustManagerFactory factory;
+        if (trustManagerFactory != null) {
+            factory = trustManagerFactory;
         } else {
-            final KeyStore ks = toKeyStore(tlsSpec.trustedCertificates());
-            final X509ExtendedTrustManager delegate = defaultPkixTrustManager(ks);
-            builder.trustManager(toTrustManager(tlsSpec, delegate));
+            factory = TrustManagerFactory.getInstance(TrustManagerFactory.getDefaultAlgorithm());
+            KeyStore keyStore = null;
+            if (!trustedCertificates.isEmpty()) {
+                keyStore = KeyStore.getInstance(KeyStore.getDefaultType());
+                keyStore.load(null, null);
+                for (int i = 0; i < trustedCertificates.size(); i++) {
+                    keyStore.setCertificateEntry(Integer.toString(i), trustedCertificates.get(i));
+                }
+            }
+            factory.init(keyStore);
         }
 
-        final List<String> protocols = filterProtocols(tlsSpec.tlsVersions(),
-                                                       tlsSpec.engineType().sslProvider());
-        builder.protocols(protocols);
-        builder.ciphers(tlsSpec.ciphers(), SupportedCipherSuiteFilter.INSTANCE);
-        builder.sslProvider(tlsSpec.engineType().sslProvider());
-
-        tlsSpec.tlsCustomizer().accept(builder);
-
-        // configurations aren't configurable by users
-        final ApplicationProtocolConfig alpnConfig = new ApplicationProtocolConfig(
-                Protocol.ALPN,
-                // NO_ADVERTISE is currently the only mode supported by both OpenSsl and JDK providers.
-                SelectorFailureBehavior.NO_ADVERTISE,
-                // ACCEPT is currently the only mode supported by both OpenSsl and JDK providers.
-                SelectedListenerFailureBehavior.ACCEPT, tlsSpec.alpnProtocols());
-        builder.applicationProtocolConfig(alpnConfig);
-    }
-
-    public static X509ExtendedTrustManager toTrustManager(AbstractTlsSpec tlsSpec,
-                                                          X509ExtendedTrustManager delegate)
-            throws Exception {
-        return new VerifierBasedTrustManager(delegate, tlsSpec.verifierFactories(),
-                                             tlsSpec.isServer());
-    }
-
-    private static X509ExtendedTrustManager defaultPkixTrustManager(@Nullable KeyStore ks) throws Exception {
-        X509ExtendedTrustManager pkix = null;
-        final TrustManagerFactory trustManagerFactory =
-                TrustManagerFactory.getInstance(TrustManagerFactory.getDefaultAlgorithm());
-        trustManagerFactory.init(ks);
-        for (TrustManager tm : trustManagerFactory.getTrustManagers()) {
-            if (tm instanceof X509ExtendedTrustManager) {
-                pkix = (X509ExtendedTrustManager) tm;
-                break;
+        for (TrustManager manager : factory.getTrustManagers()) {
+            if (manager instanceof X509ExtendedTrustManager) {
+                return toTrustManager((X509ExtendedTrustManager) manager, verifierFactories, server);
             }
         }
-        if (pkix == null) {
-            throw new IllegalStateException("No X.509 X509ExtendedTrustManager from TMF");
-        }
-        return pkix;
-    }
-
-    @Nullable
-    private static KeyStore toKeyStore(List<X509Certificate> trustAnchors) throws Exception {
-        if (trustAnchors.isEmpty()) {
-            return null;
-        }
-        final KeyStore ks = KeyStore.getInstance(KeyStore.getDefaultType());
-        ks.load(null, null);
-        for (int i = 0; i != trustAnchors.size(); i++) {
-            ks.setCertificateEntry(Integer.toString(i), trustAnchors.get(i));
-        }
-        return ks;
+        throw new IllegalStateException("No X.509 X509ExtendedTrustManager from TMF");
     }
 
     // https://datatracker.ietf.org/doc/html/rfc7540#appendix-A
