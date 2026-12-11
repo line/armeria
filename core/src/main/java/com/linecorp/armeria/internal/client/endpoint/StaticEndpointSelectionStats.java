@@ -16,13 +16,12 @@
 
 package com.linecorp.armeria.internal.client.endpoint;
 
-import static java.util.Objects.requireNonNull;
-
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 
 import com.linecorp.armeria.client.Endpoint;
+import com.linecorp.armeria.common.annotation.Nullable;
 
 final class StaticEndpointSelectionStats extends AbstractEndpointSelectionStats {
 
@@ -35,36 +34,11 @@ final class StaticEndpointSelectionStats extends AbstractEndpointSelectionStats 
     }
 
     @Override
-    public void updateCandidates(List<Endpoint> endpoints) {}
+    public void updateCandidates() {}
 
+    @Nullable
     @Override
-    public int numActiveSelections(Endpoint endpoint) {
-        requireNonNull(endpoint, "endpoint");
-        final RequestCounts counts = entries.get(endpoint);
-        return counts != null ? counts.active() : 0;
-    }
-
-    @Override
-    public long numTotalSelections(Endpoint endpoint) {
-        requireNonNull(endpoint, "endpoint");
-        final RequestCounts counts = entries.get(endpoint);
-        return counts != null ? counts.total() : 0;
-    }
-
-    @Override
-    public boolean increase(Endpoint endpoint) {
-        final RequestCounts counts = entries.get(endpoint);
-        if (counts == null) {
-            return false;
-        }
-        counts.increase();
-        return true;
-    }
-
-    @Override
-    public void decrease(Endpoint endpoint) {
-        final RequestCounts counts = entries.get(endpoint);
-        assert counts != null;
-        counts.decrease();
+    RequestCounts counts(Endpoint endpoint) {
+        return entries.get(endpoint);
     }
 }

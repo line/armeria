@@ -51,7 +51,7 @@ public interface EndpointSelectionStats {
 
     /**
      * Returns the total number of request attempts started for the specified {@link Endpoint}.
-     * Counts are kept for the lifetime of the group.
+     * Counts reset if the endpoint is removed from the group.
      */
     long numTotalSelections(Endpoint endpoint);
 }

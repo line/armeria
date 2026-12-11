@@ -65,8 +65,9 @@ class AbstractEndpointSelectorTest {
 
                 @Override
                 protected void updateNewEndpoints(List<Endpoint> endpoints) {
-                    assertThat(stats.increase(endpoint)).isTrue();
-                    stats.decrease(endpoint);
+                    final Runnable completeSelection = stats.startSelection(endpoint);
+                    assertThat(completeSelection).isNotNull();
+                    completeSelection.run();
                 }
 
                 @Nullable

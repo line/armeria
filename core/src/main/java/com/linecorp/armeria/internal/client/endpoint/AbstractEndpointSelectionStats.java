@@ -16,13 +16,15 @@
 
 package com.linecorp.armeria.internal.client.endpoint;
 
-import java.util.List;
+import static java.util.Objects.requireNonNull;
+
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicLong;
 
 import com.linecorp.armeria.client.Endpoint;
 import com.linecorp.armeria.client.endpoint.EndpointGroup;
 import com.linecorp.armeria.client.endpoint.EndpointSelectionStats;
+import com.linecorp.armeria.common.annotation.Nullable;
 
 public abstract class AbstractEndpointSelectionStats implements EndpointSelectionStats {
 
@@ -35,11 +37,32 @@ public abstract class AbstractEndpointSelectionStats implements EndpointSelectio
 
     AbstractEndpointSelectionStats() {}
 
-    public abstract void updateCandidates(List<Endpoint> endpoints);
+    public abstract void updateCandidates();
 
-    public abstract boolean increase(Endpoint endpoint);
+    @Override
+    public final int numActiveSelections(Endpoint endpoint) {
+        final RequestCounts counts = counts(requireNonNull(endpoint, "endpoint"));
+        return counts != null ? counts.active() : 0;
+    }
 
-    public abstract void decrease(Endpoint endpoint);
+    @Override
+    public final long numTotalSelections(Endpoint endpoint) {
+        final RequestCounts counts = counts(requireNonNull(endpoint, "endpoint"));
+        return counts != null ? counts.total() : 0;
+    }
+
+    @Nullable
+    public final Runnable startSelection(Endpoint endpoint) {
+        final RequestCounts counts = counts(endpoint);
+        if (counts == null) {
+            return null;
+        }
+        counts.increase();
+        return counts::decrease;
+    }
+
+    @Nullable
+    abstract RequestCounts counts(Endpoint endpoint);
 
     static final class RequestCounts {
         private final AtomicInteger active = new AtomicInteger();

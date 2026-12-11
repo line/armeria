@@ -56,13 +56,14 @@ class P2CLeastRequestLoadBalancerTest {
         final LoadBalancer<Endpoint, Object> before =
                 LoadBalancer.ofP2CLeastRequest(ImmutableList.of(busy), stats::numActiveSelections);
         assertThat(before.pick(context)).isEqualTo(busy);
-        assertThat(stats.increase(busy)).isTrue();
+        final Runnable completeSelection = stats.startSelection(busy);
+        assertThat(completeSelection).isNotNull();
 
         final ImmutableList<Endpoint> updated = ImmutableList.of(busy.withWeight(2000), idle);
         final LoadBalancer<Endpoint, Object> after =
                 LoadBalancer.ofP2CLeastRequest(updated, stats::numActiveSelections);
         assertThat(after.pick(context)).isEqualTo(idle);
-        stats.decrease(busy);
+        completeSelection.run();
     }
 
     @Test

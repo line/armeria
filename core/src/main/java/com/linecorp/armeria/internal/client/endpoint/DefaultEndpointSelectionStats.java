@@ -16,24 +16,29 @@
 
 package com.linecorp.armeria.internal.client.endpoint;
 
-import static java.util.Objects.requireNonNull;
-
+import java.util.Collections;
+import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
-import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.atomic.AtomicReference;
 import java.util.function.Consumer;
+
+import com.google.common.collect.ImmutableSet;
 
 import com.linecorp.armeria.client.Endpoint;
 import com.linecorp.armeria.client.endpoint.EndpointGroup;
+import com.linecorp.armeria.common.annotation.Nullable;
 import com.linecorp.armeria.common.util.ListenableAsyncCloseable;
 
 final class DefaultEndpointSelectionStats extends AbstractEndpointSelectionStats {
 
-    private final Map<Endpoint, RequestCounts> entries = new ConcurrentHashMap<>();
-    private volatile boolean closed;
+    private final EndpointGroup group;
+    private final AtomicReference<Map<Endpoint, RequestCounts>> entries =
+            new AtomicReference<>(Collections.emptyMap());
 
     DefaultEndpointSelectionStats(EndpointGroup group) {
-        final Consumer<List<Endpoint>> listener = this::updateCandidates;
+        this.group = group;
+        final Consumer<List<Endpoint>> listener = unused -> updateCandidates();
         try {
             group.addListener(listener, true);
         } catch (Throwable cause) {
@@ -51,58 +56,34 @@ final class DefaultEndpointSelectionStats extends AbstractEndpointSelectionStats
         }
     }
 
+    @Nullable
     @Override
-    public int numActiveSelections(Endpoint endpoint) {
-        requireNonNull(endpoint, "endpoint");
-        final RequestCounts counts = entries.get(endpoint);
-        return counts != null && !closed ? counts.active() : 0;
+    RequestCounts counts(Endpoint endpoint) {
+        final Map<Endpoint, RequestCounts> current = entries.get();
+        return current != null ? current.get(endpoint) : null;
     }
 
     @Override
-    public long numTotalSelections(Endpoint endpoint) {
-        requireNonNull(endpoint, "endpoint");
-        final RequestCounts counts = entries.get(endpoint);
-        return counts != null && !closed ? counts.total() : 0;
-    }
-
-    @Override
-    public boolean increase(Endpoint endpoint) {
-        final RequestCounts counts = entries.get(endpoint);
-        if (counts == null || closed) {
-            return false;
-        }
-        counts.increase();
-        return true;
-    }
-
-    @Override
-    public void decrease(Endpoint endpoint) {
-        final RequestCounts counts = entries.get(endpoint);
-        if (counts != null && !closed) {
-            counts.decrease();
-        }
-    }
-
-    @Override
-    public void updateCandidates(List<Endpoint> endpoints) {
-        if (closed) {
-            return;
-        }
-
-        try {
-            for (Endpoint endpoint : endpoints) {
-                entries.computeIfAbsent(endpoint, unused -> new RequestCounts());
+    public void updateCandidates() {
+        for (;;) {
+            final Map<Endpoint, RequestCounts> current = entries.get();
+            if (current == null) {
+                return;
             }
-        } finally {
-            // Close may have cleared the entries while this update was still adding endpoints.
-            if (closed) {
-                entries.clear();
+            final List<Endpoint> endpoints = group.endpoints();
+            final Map<Endpoint, RequestCounts> updated = new HashMap<>(current);
+            // Use a set to avoid scanning the endpoint list once per tracked endpoint.
+            updated.keySet().retainAll(ImmutableSet.copyOf(endpoints));
+            for (Endpoint endpoint : endpoints) {
+                updated.computeIfAbsent(endpoint, unused -> new RequestCounts());
+            }
+            if (entries.compareAndSet(current, updated)) {
+                return;
             }
         }
     }
 
     private void close() {
-        closed = true;
-        entries.clear();
+        entries.set(null);
     }
 }

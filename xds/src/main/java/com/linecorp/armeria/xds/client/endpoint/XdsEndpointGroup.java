@@ -158,8 +158,8 @@ public final class XdsEndpointGroup extends AbstractListenable<List<Endpoint>>
         final XdsLoadBalancer loadBalancer = clusterSnapshot.loadBalancer();
 
         final List<Endpoint> newEndpoints = loadBalancer.allEndpoints();
-        selectionStats.updateCandidates(newEndpoints);
         endpoints = newEndpoints;
+        selectionStats.updateCandidates();
         this.loadBalancer = loadBalancer;
         notifyListeners(newEndpoints);
         maybeCompleteInitialEndpointsFuture(newEndpoints);

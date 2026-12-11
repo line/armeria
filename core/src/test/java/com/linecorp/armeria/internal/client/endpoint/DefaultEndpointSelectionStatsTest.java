@@ -19,10 +19,11 @@ package com.linecorp.armeria.internal.client.endpoint;
 import static java.util.concurrent.TimeUnit.SECONDS;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
+import static org.mockito.Mockito.doReturn;
+import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.when;
+import static org.mockito.Mockito.withSettings;
 
-import java.util.AbstractList;
-import java.util.Collections;
-import java.util.List;
 import java.util.concurrent.CompletableFuture;
 
 import org.junit.jupiter.api.Test;
@@ -35,6 +36,7 @@ import com.linecorp.armeria.client.Endpoint;
 import com.linecorp.armeria.client.endpoint.DynamicEndpointGroup;
 import com.linecorp.armeria.client.endpoint.EndpointGroup;
 import com.linecorp.armeria.client.endpoint.EndpointSelectionStats;
+import com.linecorp.armeria.common.util.ListenableAsyncCloseable;
 
 class DefaultEndpointSelectionStatsTest {
 
@@ -58,10 +60,11 @@ class DefaultEndpointSelectionStatsTest {
         assertThat(first.selectionStats()).isSameAs(stats);
         assertThat(second.selectionStats()).isNotSameAs(stats);
 
-        assertThat(stats.increase(first)).isTrue();
+        final Runnable completeSelection = stats.startSelection(first);
+        assertThat(completeSelection).isNotNull();
         assertThat(stats.numActiveSelections(first)).isOne();
         assertThat(second.selectionStats().numActiveSelections(second)).isZero();
-        stats.decrease(first);
+        completeSelection.run();
         assertThat(stats.numActiveSelections(first)).isZero();
         assertThat(stats.numTotalSelections(first)).isOne();
     }
@@ -75,101 +78,138 @@ class DefaultEndpointSelectionStatsTest {
         final EndpointGroup group = multipleEndpoints ? EndpointGroup.of(endpoint, extraEndpoint) : endpoint;
         final StaticEndpointSelectionStats stats = (StaticEndpointSelectionStats) group.selectionStats();
 
-        assertThat(stats.increase(unknownEndpoint)).isFalse();
-        assertThat(stats.increase(extraEndpoint)).isEqualTo(multipleEndpoints);
-        assertThat(stats.increase(endpoint)).isTrue();
+        assertThat(stats.startSelection(unknownEndpoint)).isNull();
+        final Runnable completeExtraSelection = stats.startSelection(extraEndpoint);
+        assertThat(completeExtraSelection != null).isEqualTo(multipleEndpoints);
+        if (completeExtraSelection != null) {
+            completeExtraSelection.run();
+        }
+        final Runnable completeSelection = stats.startSelection(endpoint);
+        assertThat(completeSelection).isNotNull();
         assertThat(stats.numActiveSelections(endpoint)).isOne();
         assertThat(stats.numTotalSelections(endpoint)).isOne();
-        stats.decrease(endpoint);
+        completeSelection.run();
         assertThat(stats.numActiveSelections(endpoint)).isZero();
         assertThat(stats.numTotalSelections(endpoint)).isOne();
     }
 
     @Test
-    void retainsCountersAcrossCandidateUpdates() {
+    void retainsCountersForEndpointsThatStayInTheGroup() {
         final Endpoint endpoint = Endpoint.of("localhost", 8080);
         try (TestEndpointGroup group = new TestEndpointGroup()) {
             group.set(endpoint);
             final DefaultEndpointSelectionStats stats = (DefaultEndpointSelectionStats) group.selectionStats();
             assertThat(group.selectionStats()).isSameAs(stats);
-            assertThat(stats.increase(endpoint)).isTrue();
-
-            group.set();
-            assertThat(stats.numActiveSelections(endpoint)).isOne();
+            final Runnable completeSelection = stats.startSelection(endpoint);
+            assertThat(completeSelection).isNotNull();
 
             final Endpoint refreshed = endpoint.withWeight(2000);
             group.set(refreshed);
             assertThat(stats.numActiveSelections(refreshed)).isOne();
 
-            stats.decrease(endpoint);
+            completeSelection.run();
             assertThat(stats.numActiveSelections(refreshed)).isZero();
             assertThat(stats.numTotalSelections(refreshed)).isOne();
+        }
+    }
+
+    @Test
+    void evictsCountersWhenEndpointIsRemoved() {
+        final Endpoint endpoint = Endpoint.of("localhost", 8080);
+        try (TestEndpointGroup group = new TestEndpointGroup()) {
+            group.set(endpoint);
+            final AbstractEndpointSelectionStats stats =
+                    (AbstractEndpointSelectionStats) group.selectionStats();
+            final Runnable completeOldSelection = stats.startSelection(endpoint);
+            assertThat(completeOldSelection).isNotNull();
 
             group.set();
-            assertThat(stats.numTotalSelections(endpoint)).isOne();
-        }
-    }
-
-    @Test
-    void updatesKnownCountersWithoutTakingTheGroupLock() throws Exception {
-        final Endpoint endpoint = Endpoint.of("localhost", 8080);
-        final Endpoint unknown = Endpoint.of("localhost", 8081);
-        try (TestEndpointGroup group = new TestEndpointGroup()) {
-            group.set(endpoint);
-            final DefaultEndpointSelectionStats stats = (DefaultEndpointSelectionStats) group.selectionStats();
-            synchronized (stats) {
-                CompletableFuture.runAsync(() -> {
-                    assertThat(stats.increase(unknown)).isFalse();
-                    assertThat(stats.increase(endpoint)).isTrue();
-                    stats.decrease(endpoint);
-                }).get(10, SECONDS);
-            }
             assertThat(stats.numActiveSelections(endpoint)).isZero();
+            assertThat(stats.numTotalSelections(endpoint)).isZero();
+            assertThat(stats.startSelection(endpoint)).isNull();
+
+            group.set(endpoint.withWeight(2000));
+            assertThat(stats.numActiveSelections(endpoint)).isZero();
+            assertThat(stats.numTotalSelections(endpoint)).isZero();
+
+            final Runnable completeNewSelection = stats.startSelection(endpoint);
+            assertThat(completeNewSelection).isNotNull();
+            completeOldSelection.run();
+            assertThat(stats.numActiveSelections(endpoint)).isOne();
             assertThat(stats.numTotalSelections(endpoint)).isOne();
-            assertThat(stats.numTotalSelections(unknown)).isZero();
+
+            completeNewSelection.run();
+            assertThat(stats.numActiveSelections(endpoint)).isZero();
         }
     }
 
     @Test
-    void clearsCountersAddedByAnUpdateThatRacesWithClose() throws Exception {
+    void blockedCandidateUpdateDoesNotBlockSelectionsOrReopenClosedStats() throws Exception {
         final Endpoint endpoint = Endpoint.of("localhost", 8080);
-        try (TestEndpointGroup group = new TestEndpointGroup()) {
-            group.set(endpoint);
-            final DefaultEndpointSelectionStats stats = (DefaultEndpointSelectionStats) group.selectionStats();
-            assertThat(stats.increase(endpoint)).isTrue();
+        final Endpoint added = Endpoint.of("localhost", 8081);
+        final EndpointGroup group = mock(EndpointGroup.class,
+                                         withSettings().extraInterfaces(ListenableAsyncCloseable.class));
+        final CompletableFuture<Void> closed = new CompletableFuture<>();
+        doReturn(closed).when((ListenableAsyncCloseable) group).whenClosed();
+        final CompletableFuture<Void> updateStarted = new CompletableFuture<>();
+        final CompletableFuture<Void> resumeUpdate = new CompletableFuture<>();
+        when(group.endpoints()).thenReturn(ImmutableList.of(endpoint)).thenAnswer(unused -> {
+            updateStarted.complete(null);
+            resumeUpdate.join();
+            return ImmutableList.of(added);
+        });
+        final DefaultEndpointSelectionStats stats = new DefaultEndpointSelectionStats(group);
+        stats.updateCandidates();
 
-            final CompletableFuture<Void> updateStarted = new CompletableFuture<>();
-            final CompletableFuture<Void> resumeUpdate = new CompletableFuture<>();
-            final List<Endpoint> candidates = new AbstractList<Endpoint>() {
-                @Override
-                public Endpoint get(int index) {
-                    if (index == 0) {
-                        updateStarted.complete(null);
-                        resumeUpdate.join();
-                    } else {
-                        stats.decrease(endpoint);
-                    }
-                    return endpoint;
-                }
-
-                @Override
-                public int size() {
-                    return 2;
-                }
-            };
-
-            final CompletableFuture<Void> update =
-                    CompletableFuture.runAsync(() -> stats.updateCandidates(candidates));
-            try {
-                updateStarted.get(10, SECONDS);
-                CompletableFuture.runAsync(group::close).get(10, SECONDS);
-            } finally {
-                resumeUpdate.complete(null);
-            }
-            update.get(10, SECONDS);
-
-            assertThat(stats).extracting("entries").isEqualTo(Collections.emptyMap());
+        final CompletableFuture<Void> update = CompletableFuture.runAsync(stats::updateCandidates);
+        try {
+            updateStarted.get(10, SECONDS);
+            CompletableFuture.runAsync(() -> {
+                assertThat(stats.startSelection(added)).isNull();
+                final Runnable completeSelection = stats.startSelection(endpoint);
+                assertThat(completeSelection).isNotNull();
+                completeSelection.run();
+                assertThat(stats.numTotalSelections(endpoint)).isOne();
+            }).get(10, SECONDS);
+            CompletableFuture.runAsync(() -> closed.complete(null)).get(10, SECONDS);
+        } finally {
+            resumeUpdate.complete(null);
         }
+        update.get(10, SECONDS);
+
+        assertThat(stats.startSelection(added)).isNull();
+        assertThat(stats.numTotalSelections(endpoint)).isZero();
+    }
+
+    @Test
+    void preservesNewCountersWhenAnOlderCandidateUpdateFinishesLast() throws Exception {
+        final Endpoint first = Endpoint.of("localhost", 8080);
+        final Endpoint added = Endpoint.of("localhost", 8081);
+        final EndpointGroup group = mock(EndpointGroup.class);
+        final CompletableFuture<Void> oldUpdateStarted = new CompletableFuture<>();
+        final CompletableFuture<Void> resumeOldUpdate = new CompletableFuture<>();
+        when(group.endpoints()).thenAnswer(unused -> {
+            oldUpdateStarted.complete(null);
+            resumeOldUpdate.join();
+            return ImmutableList.of(first);
+        }).thenReturn(ImmutableList.of(first, added));
+        final DefaultEndpointSelectionStats stats = new DefaultEndpointSelectionStats(group);
+
+        final CompletableFuture<Void> oldUpdate = CompletableFuture.runAsync(stats::updateCandidates);
+        final Runnable completeSelection;
+        try {
+            oldUpdateStarted.get(10, SECONDS);
+            stats.updateCandidates();
+            completeSelection = stats.startSelection(added);
+            assertThat(completeSelection).isNotNull();
+        } finally {
+            resumeOldUpdate.complete(null);
+        }
+        oldUpdate.get(10, SECONDS);
+
+        assertThat(stats.numActiveSelections(added)).isOne();
+        completeSelection.run();
+        assertThat(stats.numActiveSelections(added)).isZero();
     }
 
     private static final class TestEndpointGroup extends DynamicEndpointGroup {

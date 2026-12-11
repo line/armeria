@@ -120,7 +120,7 @@ public abstract class AbstractEndpointSelector implements EndpointSelector {
         lock.lock();
         try {
             if (stats instanceof AbstractEndpointSelectionStats) {
-                ((AbstractEndpointSelectionStats) stats).updateCandidates(endpoints);
+                ((AbstractEndpointSelectionStats) stats).updateCandidates();
             }
             updateNewEndpoints(endpoints);
         } finally {
