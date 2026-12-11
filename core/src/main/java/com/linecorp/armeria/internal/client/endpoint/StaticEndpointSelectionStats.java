@@ -20,17 +20,21 @@ import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 
+import com.google.common.collect.ImmutableMap;
+
 import com.linecorp.armeria.client.Endpoint;
 import com.linecorp.armeria.common.annotation.Nullable;
 
 final class StaticEndpointSelectionStats extends AbstractEndpointSelectionStats {
 
-    private final Map<Endpoint, RequestCounts> entries = new HashMap<>();
+    private final Map<Endpoint, RequestCounts> entries;
 
     StaticEndpointSelectionStats(List<Endpoint> endpoints) {
+        final Map<Endpoint, RequestCounts> entries = new HashMap<>();
         for (Endpoint endpoint : endpoints) {
             entries.computeIfAbsent(endpoint, unused -> new RequestCounts());
         }
+        this.entries = ImmutableMap.copyOf(entries);
     }
 
     @Override
