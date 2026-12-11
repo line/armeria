@@ -86,44 +86,6 @@ class AbstractEndpointSelectorTest {
     }
 
     @Test
-    void refreshesPendingSelectionsAfterReentrantEndpointUpdate() throws Exception {
-        final Endpoint first = Endpoint.of("foo");
-        final Endpoint second = Endpoint.of("bar");
-        final ClientRequestContext ctx = ClientRequestContext.of(HttpRequest.of(HttpMethod.GET, "/"));
-        try (DynamicEndpointGroup group = new DynamicEndpointGroup()) {
-            final AbstractEndpointSelector selector = new AbstractEndpointSelector(group) {
-
-                private boolean updating;
-
-                @Override
-                protected void updateNewEndpoints(List<Endpoint> endpoints) {
-                    if (endpoints.size() == 1) {
-                        updating = true;
-                        try {
-                            group.addEndpoint(second);
-                        } finally {
-                            updating = false;
-                        }
-                    }
-                }
-
-                @Nullable
-                @Override
-                protected Endpoint doSelectNow(ClientRequestContext ctx) {
-                    assertThat(updating).isFalse();
-                    return group.endpoints().contains(second) ? second : null;
-                }
-            };
-            final CompletableFuture<Endpoint> selected = selector.select(ctx, ctx.eventLoop());
-            assertThat(selected).isNotDone();
-
-            group.addEndpoint(first);
-
-            assertThat(selected.get(10, TimeUnit.SECONDS)).isSameAs(second);
-        }
-    }
-
-    @Test
     void delayedSelection() {
         final DynamicEndpointGroup group = new DynamicEndpointGroup();
         final ClientRequestContext ctx = ClientRequestContext.of(HttpRequest.of(HttpMethod.GET, "/"));

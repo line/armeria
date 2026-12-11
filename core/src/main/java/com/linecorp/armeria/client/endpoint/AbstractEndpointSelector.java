@@ -126,10 +126,7 @@ public abstract class AbstractEndpointSelector implements EndpointSelector {
         } finally {
             lock.unlock();
         }
-        // Let the outermost update refresh pending selections after releasing the lock.
-        if (!lock.isHeldByCurrentThread()) {
-            asyncSelector.refresh();
-        }
+        asyncSelector.refresh();
     }
 
     @VisibleForTesting
