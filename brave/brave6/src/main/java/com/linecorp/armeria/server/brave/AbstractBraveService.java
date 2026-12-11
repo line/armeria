@@ -52,7 +52,7 @@ abstract class AbstractBraveService<BI extends brave.Request, BO extends brave.R
 
     @Override
     public final O serve(ServiceRequestContext ctx, I req) throws Exception {
-        if (!ctx.config().transientServiceOptions().contains(TransientServiceOption.WITH_TRACING)) {
+        if (!ctx.transientServiceOptions().contains(TransientServiceOption.WITH_TRACING)) {
             return unwrap().serve(ctx, req);
         }
         final BI braveReq = braveRequest(ctx);

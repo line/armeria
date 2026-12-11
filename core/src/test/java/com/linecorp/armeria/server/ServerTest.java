@@ -15,6 +15,7 @@
  */
 package com.linecorp.armeria.server;
 
+import static com.linecorp.armeria.server.DefaultServerConfig.DEFAULT_BOSS_GROUP_FACTORY;
 import static java.util.Objects.requireNonNull;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
@@ -35,6 +36,9 @@ import java.util.List;
 import java.util.Queue;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CompletionException;
+import java.util.concurrent.CopyOnWriteArrayList;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.ExecutionException;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.LinkedTransferQueue;
@@ -57,6 +61,8 @@ import org.junit.jupiter.api.Assertions;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.RegisterExtension;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 
 import com.google.common.util.concurrent.MoreExecutors;
 
@@ -87,6 +93,7 @@ import io.micrometer.core.instrument.Gauge;
 import io.micrometer.core.instrument.MeterRegistry;
 import io.netty.bootstrap.ServerBootstrap;
 import io.netty.channel.ChannelOption;
+import io.netty.channel.EventLoopGroup;
 import io.netty.handler.codec.http.HttpStatusClass;
 import io.netty.util.concurrent.DefaultEventExecutorGroup;
 import io.netty.util.concurrent.EventExecutorGroup;
@@ -239,11 +246,60 @@ class ServerTest {
                 .hasRootCauseInstanceOf(IOException.class);
 
         // A failed bind attempt must not leave a dangling boss group thread.
-        final long numBossThreads =
-                Arrays.stream(ManagementFactory.getThreadMXBean().dumpAllThreads(false, false))
-                      .filter(predicate)
-                      .count();
-        assertThat(numBossThreads).isEqualTo(oldNumBossThreads);
+        // Netty completes the termination future before the boss thread exits, so wait for it.
+        await().untilAsserted(() -> {
+            final long numBossThreads =
+                    Arrays.stream(ManagementFactory.getThreadMXBean().dumpAllThreads(false, false))
+                          .filter(predicate)
+                          .count();
+            assertThat(numBossThreads).isEqualTo(oldNumBossThreads);
+        });
+    }
+
+    @ParameterizedTest
+    @ValueSource(ints = { 0, 1, 2 })
+    void serverPortStartListenerFailureStopsStartingRemainingPorts(int failedPortIndex) throws Exception {
+        final List<ServerPort> ports = Arrays.asList(new ServerPort(0, SessionProtocol.HTTP),
+                                                   new ServerPort(0, SessionProtocol.HTTP),
+                                                   new ServerPort(0, SessionProtocol.HTTP));
+        final List<EventLoopGroup> bossGroups = new CopyOnWriteArrayList<>();
+        final ServerBuilder sb = Server.builder()
+                                       .service("/", (ctx, req) -> HttpResponse.of(200))
+                                       .bossGroupFactory(threadName -> {
+                                           final EventLoopGroup group =
+                                                   DEFAULT_BOSS_GROUP_FACTORY.apply(threadName);
+                                           bossGroups.add(group);
+                                           return group;
+                                       });
+        ports.forEach(sb::port);
+        ports.get(failedPortIndex).setActualPort(1);
+
+        final Server server = sb.build();
+        try {
+            assertThatThrownBy(() -> server.start().get(10, TimeUnit.SECONDS))
+                    .isInstanceOf(ExecutionException.class)
+                    .hasCauseInstanceOf(IllegalStateException.class)
+                    .hasMessageContaining("already set");
+            assertThat(bossGroups).hasSize(failedPortIndex + 1);
+            assertThat(server.activePorts()).isEmpty();
+            assertThat(ports).allSatisfy(port -> assertThat(port.actualPort()).isZero());
+        } finally {
+            closeServerAfterStartupFailure(server, bossGroups);
+        }
+    }
+
+    private static void closeServerAfterStartupFailure(Server server, List<EventLoopGroup> bossGroups)
+            throws Exception {
+        try {
+            server.closeAsync().get(10, TimeUnit.SECONDS);
+        } finally {
+            // A regression may leave startup pending or create a group after rollback has begun.
+            bossGroups.forEach(group -> group.shutdownGracefully(0, 0, TimeUnit.SECONDS));
+            // Recheck the list size after each group terminates in case a listener started another port.
+            for (int i = 0; i < bossGroups.size(); i++) {
+                bossGroups.get(i).shutdownGracefully(0, 0, TimeUnit.SECONDS).get(10, TimeUnit.SECONDS);
+            }
+        }
     }
 
     private static void testInvocation0(String path) throws IOException, ParseException {
@@ -410,43 +466,68 @@ class ServerTest {
 
     @Test
     void defaultStartStopExecutor() {
-        final Server server = ServerTest.server.server();
         final Queue<Thread> threads = new LinkedTransferQueue<>();
-        server.addListener(new ThreadRecordingServerListener(threads));
+        assertStartStopExecutorThreads(newStartStopServerBuilder(threads), threads, "startstop-support");
+    }
 
-        threads.add(server.stop().thenApply(unused -> Thread.currentThread()).join());
-        threads.add(server.start().thenApply(unused -> Thread.currentThread()).join());
+    private static void assertStartStopExecutorThreads(ServerBuilder serverBuilder, Queue<Thread> threads,
+                                                      String threadNamePrefix) {
+        final CountDownLatch startCallbackAttached = new CountDownLatch(1);
+        final CountDownLatch stopCallbackAttached = new CountDownLatch(1);
+        final ServerListener completionGate = new ServerListenerAdapter() {
+            @Override
+            public void serverStarted(Server server) throws InterruptedException {
+                assertThat(startCallbackAttached.await(10, TimeUnit.SECONDS))
+                        .as("start callback registered")
+                        .isTrue();
+            }
 
-        threads.forEach(t -> assertThat(t.getName()).startsWith("startstop-support"));
+            @Override
+            public void serverStopped(Server server) throws InterruptedException {
+                assertThat(stopCallbackAttached.await(10, TimeUnit.SECONDS))
+                        .as("stop callback registered")
+                        .isTrue();
+            }
+        };
+        final Server server = serverBuilder.serverListener(completionGate).build();
+        try {
+            final CompletableFuture<Thread> startFuture =
+                    server.start().thenApply(unused -> Thread.currentThread());
+            startCallbackAttached.countDown();
+            threads.add(startFuture.join());
+
+            final CompletableFuture<Thread> stopFuture =
+                    server.stop().thenApply(unused -> Thread.currentThread());
+            stopCallbackAttached.countDown();
+            threads.add(stopFuture.join());
+
+            assertThat(threads).hasSize(6);
+            threads.forEach(t -> assertThat(t.getName()).startsWith(threadNamePrefix));
+        } finally {
+            startCallbackAttached.countDown();
+            stopCallbackAttached.countDown();
+            server.close();
+        }
     }
 
     @Test
     void customStartStopExecutor() {
         final Queue<Thread> threads = new LinkedTransferQueue<>();
         final String prefix = getClass().getName() + "#customStartStopExecutor";
-
-        final AtomicBoolean serverStarted = new AtomicBoolean();
-        final ThreadFactory factory = ThreadFactories.builder(prefix).taskFunction(task -> () -> {
-            await().untilFalse(serverStarted);
-            task.run();
-        }).build();
-
+        final ThreadFactory factory = ThreadFactories.builder(prefix).build();
         final ExecutorService executor = Executors.newSingleThreadExecutor(factory);
-        final Server server = Server.builder()
-                                    .startStopExecutor(executor)
-                                    .service("/", (ctx, req) -> HttpResponse.of(200))
-                                    .serverListener(new ThreadRecordingServerListener(threads))
-                                    .build();
+        try {
+            final ServerBuilder sb = newStartStopServerBuilder(threads).startStopExecutor(executor);
+            assertStartStopExecutorThreads(sb, threads, prefix);
+        } finally {
+            assertThat(MoreExecutors.shutdownAndAwaitTermination(executor, 10, TimeUnit.SECONDS)).isTrue();
+        }
+    }
 
-        threads.add(server.start().thenApply(unused -> Thread.currentThread()).join());
-        serverStarted.set(true);
-
-        final CompletableFuture<Thread> stopFuture = server.stop().thenApply(
-                unused -> Thread.currentThread());
-        serverStarted.set(false);
-        threads.add(stopFuture.join());
-
-        threads.forEach(t -> assertThat(t.getName()).startsWith(prefix));
+    private static ServerBuilder newStartStopServerBuilder(Queue<Thread> threads) {
+        return Server.builder()
+                     .service("/", (ctx, req) -> HttpResponse.of(200))
+                     .serverListener(new ThreadRecordingServerListener(threads));
     }
 
     @Test

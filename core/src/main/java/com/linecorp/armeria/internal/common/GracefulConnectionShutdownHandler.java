@@ -39,13 +39,18 @@ import io.netty.channel.EventLoop;
 public abstract class GracefulConnectionShutdownHandler {
     private static final Logger logger = LoggerFactory.getLogger(GracefulConnectionShutdownHandler.class);
 
-    private boolean started;
+    private enum State {
+        NOT_STARTED,
+        DRAINING,
+        DRAIN_ENDED
+    }
+
+    private State state = State.NOT_STARTED;
     @Nullable
     private ScheduledFuture<?> drainFuture;
 
     // Drain duration in microseconds used during the graceful connection shutdown start.
     private long drainDurationMicros;
-    private boolean canCallOnDrainStart = true;
 
     protected GracefulConnectionShutdownHandler(long drainDurationMicros) {
         this.drainDurationMicros = drainDurationMicros;
@@ -62,14 +67,19 @@ public abstract class GracefulConnectionShutdownHandler {
      */
     protected abstract void onDrainEnd(ChannelHandlerContext ctx) throws Exception;
 
+    /**
+     * Returns whether the drain has ended.
+     */
+    public boolean isDrainEnded() {
+        return state == State.DRAIN_ENDED;
+    }
+
     public void start(ChannelHandlerContext ctx, ChannelPromise promise) {
         final Channel ch = ctx.channel();
         if (!ch.isActive()) {
             promise.trySuccess();
             return;
         }
-
-        started = true;
 
         // Ensure the given promise is fulfilled when the channel is closed.
         ch.closeFuture().addListener((ChannelFutureListener) future -> {
@@ -84,6 +94,9 @@ public abstract class GracefulConnectionShutdownHandler {
     }
 
     private void run(ChannelHandlerContext ctx) {
+        if (state == State.DRAIN_ENDED) {
+            return;
+        }
         if (drainFuture != null) {
             final boolean cancelled;
             if (drainFuture.getDelay(TimeUnit.MICROSECONDS) > drainDurationMicros) {
@@ -100,19 +113,22 @@ public abstract class GracefulConnectionShutdownHandler {
                 return;
             }
         }
-        if (drainDurationMicros > 0) {
-            if (canCallOnDrainStart) {
-                onDrainStart(ctx);
-            }
+        if (drainDurationMicros <= 0) {
+            finish(ctx);
+            return;
+        }
+        if (state == State.NOT_STARTED) {
+            state = State.DRAINING;
+            onDrainStart(ctx);
+        }
+        if (state == State.DRAINING && drainFuture == null) {
             drainFuture = ctx.executor().schedule(() -> finish(ctx),
                                                   drainDurationMicros, TimeUnit.MICROSECONDS);
-        } else {
-            finish(ctx);
         }
-        canCallOnDrainStart = false;
     }
 
     private void finish(ChannelHandlerContext ctx) {
+        state = State.DRAIN_ENDED;
         try {
             onDrainEnd(ctx);
         } catch (Exception e) {
@@ -133,7 +149,7 @@ public abstract class GracefulConnectionShutdownHandler {
             drainDurationMicros = event.drainDurationMicros();
         }
 
-        if (started) {
+        if (state != State.NOT_STARTED) {
             // Maybe reschedule drain end.
             run(ctx);
         } else {
