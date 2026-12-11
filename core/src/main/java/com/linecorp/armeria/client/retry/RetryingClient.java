@@ -53,6 +53,7 @@ import com.linecorp.armeria.common.util.Exceptions;
 import com.linecorp.armeria.internal.client.AggregatedHttpRequestDuplicator;
 import com.linecorp.armeria.internal.client.ClientPendingThrowableUtil;
 import com.linecorp.armeria.internal.client.ClientRequestContextExtension;
+import com.linecorp.armeria.internal.client.ClientUtil;
 import com.linecorp.armeria.internal.client.TruncatingHttpResponse;
 
 import io.netty.handler.codec.DateFormatter;
@@ -314,6 +315,14 @@ public final class RetryingClient extends AbstractRetryingClient<HttpRequest, Ht
             return;
         }
 
+        returnedRes.whenComplete().exceptionally(cause -> {
+            if (derivedCtx.log().isComplete()) {
+                return null;
+            }
+            derivedCtx.cancel(ClientUtil.normalizeCancellationCause(cause));
+            return null;
+        });
+
         final RetryConfig<HttpResponse> config = mappedRetryConfig(ctx);
         if (!initialAttempt) {
             final boolean shouldRetry = config.retryLimiter().shouldRetry(derivedCtx);
@@ -341,6 +350,15 @@ public final class RetryingClient extends AbstractRetryingClient<HttpRequest, Ht
             response = executeWithFallback(unwrap(), derivedCtx,
                                            (context, cause) -> HttpResponse.ofFailure(cause), ctxReq, false);
         }
+
+        // Forward outer response cancellation to responses created directly by decorators.
+        returnedRes.whenComplete().exceptionally(cause -> {
+            if (response.whenComplete().isDone()) {
+                return null;
+            }
+            response.abort(ClientUtil.normalizeCancellationCause(cause));
+            return null;
+        });
 
         if (!ctx.exchangeType().isResponseStreaming() || config.requiresResponseTrailers()) {
             response.aggregate().handle((aggregated, cause) -> {
@@ -417,6 +435,14 @@ public final class RetryingClient extends AbstractRetryingClient<HttpRequest, Ht
                                                            retryConfig.maxContentLength());
                         final HttpResponse duplicated = duplicator.duplicate();
                         duplicator.close();
+                        CompletableFuture.anyOf(returnedRes.whenComplete(), duplicated.whenComplete())
+                                         .exceptionally(cause -> {
+                                             final Throwable abortCause =
+                                                     ClientUtil.normalizeCancellationCause(cause);
+                                             truncatingHttpResponse.abort(abortCause);
+                                             duplicated.abort(abortCause);
+                                             return null;
+                                         });
 
                         final RetryRuleWithContent<HttpResponse> ruleWithContent =
                                 retryConfig.retryRuleWithContent();
