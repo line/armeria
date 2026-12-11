@@ -327,6 +327,18 @@ final class SystemPropertyFlagsProvider implements FlagsProvider {
 
     @Nullable
     @Override
+    public Double defaultMaxServerConnectionAgeJitterRate() {
+        return getDouble("defaultMaxServerConnectionAgeJitterRate");
+    }
+
+    @Nullable
+    @Override
+    public Double defaultMaxClientConnectionAgeJitterRate() {
+        return getDouble("defaultMaxClientConnectionAgeJitterRate");
+    }
+
+    @Nullable
+    @Override
     public Long defaultServerConnectionDrainDurationMicros() {
         return getLong("defaultServerConnectionDrainDurationMicros");
     }
@@ -655,6 +667,11 @@ final class SystemPropertyFlagsProvider implements FlagsProvider {
     @Nullable
     private static Float getFloat(String name) {
         return getAndParse(name, Float::parseFloat);
+    }
+
+    @Nullable
+    private static Double getDouble(String name) {
+        return getAndParse(name, Double::parseDouble);
     }
 
     @Nullable

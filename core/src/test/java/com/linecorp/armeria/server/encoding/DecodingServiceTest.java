@@ -93,12 +93,11 @@ class DecodingServiceTest {
                 RequestHeaders.of(HttpMethod.POST, "/decodeTest",
                                   HttpHeaderNames.CONTENT_ENCODING, factory.encodingHeaderValue());
         final ByteBuf buf = Unpooled.buffer();
-        final OutputStream encodingStream = factory.newEncoder(new ByteBufOutputStream(buf));
-
         final String testString = "Armeria " + factory.encodingHeaderValue() + " Test";
         final byte[] testByteArray = testString.getBytes(StandardCharsets.UTF_8);
-        encodingStream.write(testByteArray);
-        encodingStream.flush();
+        try (OutputStream encodingStream = factory.newEncoder(new ByteBufOutputStream(buf))) {
+            encodingStream.write(testByteArray);
+        }
 
         assertThat(client.execute(headers, HttpData.wrap(ByteBufUtil.getBytes(buf))).aggregate().join()
                          .contentUtf8()).isEqualTo("Hello " + testString + '!');
@@ -122,10 +121,8 @@ class DecodingServiceTest {
             final byte[] original = Strings.repeat("1", ORIGINAL_MESSAGE_LENGTH).getBytes();
             return Arrays.stream(StreamEncoderFactories.values()).map(factory -> {
                 final ByteBuf buf = Unpooled.buffer();
-                final OutputStream encodingStream = factory.newEncoder(new ByteBufOutputStream(buf));
-                try {
+                try (OutputStream encodingStream = factory.newEncoder(new ByteBufOutputStream(buf))) {
                     encodingStream.write(original);
-                    encodingStream.flush();
                 } catch (IOException e) {
                     throw new RuntimeException(e);
                 }

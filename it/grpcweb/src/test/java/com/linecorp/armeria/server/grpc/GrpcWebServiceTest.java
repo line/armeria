@@ -42,12 +42,11 @@ import akka.actor.typed.ActorSystem;
 import akka.actor.typed.javadsl.Adapter;
 import akka.actor.typed.javadsl.Behaviors;
 import akka.grpc.javadsl.WebHandler;
-import akka.http.javadsl.ConnectHttp;
 import akka.http.javadsl.Http;
 import akka.http.javadsl.ServerBinding;
 import akka.http.javadsl.model.HttpRequest;
 import akka.http.javadsl.model.HttpResponse;
-import akka.japi.Function;
+import akka.japi.function.Function;
 import akka.stream.Materializer;
 import akka.stream.SystemMaterializer;
 import testing.grpcweb.HelloReply;
@@ -71,8 +70,8 @@ class GrpcWebServiceTest {
 
         final CompletionStage<ServerBinding> future =
                 Http.get(Adapter.toClassic(system))
-                    .bindAndHandleAsync(grpcWebServiceHandlers, ConnectHttp.toHost("127.0.0.1", 0),
-                                        materializer);
+                    .newServerAt("127.0.0.1", 0)
+                    .bind(grpcWebServiceHandlers);
         serverBinding = future.toCompletableFuture().join();
     }
 

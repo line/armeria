@@ -55,7 +55,7 @@ class XdsClientToSidecarTest {
     @RegisterExtension
     @Order(2)
     static IstioServerExtension server =
-            new IstioServerExtension("echo-server", 8080, EchoConfigurator.class);
+            new IstioServerExtension("echo-server", 8080, EchoConfigurator.class).useDnsSni();
 
     @IstioPodTest
     void clusterLoad() throws Exception {

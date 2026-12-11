@@ -170,6 +170,14 @@ public interface ServerConfig {
     long maxConnectionAgeMillis();
 
     /**
+     * Returns the jitter rate applied to the maximum allowed age of a connection.
+     *
+     * @see ServerBuilder#maxConnectionAgeJitterRate(double)
+     */
+    @UnstableApi
+    double maxConnectionAgeJitterRate();
+
+    /**
      * Returns the graceful connection shutdown drain duration.
      */
     long connectionDrainDurationMicros();
