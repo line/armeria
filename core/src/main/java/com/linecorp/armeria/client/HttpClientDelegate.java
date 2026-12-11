@@ -24,6 +24,7 @@ import java.util.function.BiConsumer;
 
 import com.linecorp.armeria.client.HttpChannelPool.PoolKey;
 import com.linecorp.armeria.client.endpoint.EmptyEndpointGroupException;
+import com.linecorp.armeria.client.endpoint.EndpointSelectionStats;
 import com.linecorp.armeria.client.proxy.HAProxyConfig;
 import com.linecorp.armeria.client.proxy.ProxyConfig;
 import com.linecorp.armeria.client.proxy.ProxyType;
@@ -42,6 +43,7 @@ import com.linecorp.armeria.internal.client.ClientRequestContextExtension;
 import com.linecorp.armeria.internal.client.DecodedHttpResponse;
 import com.linecorp.armeria.internal.client.HttpSession;
 import com.linecorp.armeria.internal.client.PooledChannel;
+import com.linecorp.armeria.internal.client.endpoint.AbstractEndpointSelectionStats;
 import com.linecorp.armeria.internal.common.RequestContextUtil;
 import com.linecorp.armeria.server.ProxiedAddresses;
 import com.linecorp.armeria.server.ServiceRequestContext;
@@ -88,6 +90,15 @@ final class HttpClientDelegate implements HttpClient {
             //
             // See `DefaultClientRequestContext.init()` for more information.
             return earlyFailedResponse(EmptyEndpointGroupException.get(ctx.endpointGroup()), ctx);
+        }
+
+        final EndpointSelectionStats selectionStats = ctx.endpointGroup().selectionStats();
+        if (selectionStats instanceof AbstractEndpointSelectionStats) {
+            final AbstractEndpointSelectionStats stats = (AbstractEndpointSelectionStats) selectionStats;
+            final Runnable completeSelection = stats.startSelection(endpoint);
+            if (completeSelection != null) {
+                ctx.log().whenComplete().thenRun(completeSelection);
+            }
         }
 
         final SessionProtocol protocol = ctx.sessionProtocol();

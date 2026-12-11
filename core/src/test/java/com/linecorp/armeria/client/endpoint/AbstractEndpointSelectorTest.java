@@ -38,6 +38,7 @@ import com.linecorp.armeria.common.HttpRequest;
 import com.linecorp.armeria.common.SessionProtocol;
 import com.linecorp.armeria.common.annotation.Nullable;
 import com.linecorp.armeria.common.util.Exceptions;
+import com.linecorp.armeria.internal.client.endpoint.AbstractEndpointSelectionStats;
 
 class AbstractEndpointSelectorTest {
 
@@ -52,6 +53,36 @@ class AbstractEndpointSelectorTest {
         // The AbstractEndpointSelector should be initialized when the first selection is made.
         assertThat(endpointSelector.isInitialized()).isTrue();
         assertThat(endpointSelector.pendingFutures()).isEmpty();
+    }
+
+    @Test
+    void updatesSelectionStatsBeforeCustomSelector() {
+        final Endpoint endpoint = Endpoint.of("foo");
+        try (DynamicEndpointGroup group = new DynamicEndpointGroup()) {
+            final AbstractEndpointSelectionStats stats =
+                    (AbstractEndpointSelectionStats) group.selectionStats();
+            final AbstractEndpointSelector selector = new AbstractEndpointSelector(group) {
+
+                @Override
+                protected void updateNewEndpoints(List<Endpoint> endpoints) {
+                    final Runnable completeSelection = stats.startSelection(endpoint);
+                    assertThat(completeSelection).isNotNull();
+                    completeSelection.run();
+                }
+
+                @Nullable
+                @Override
+                protected Endpoint doSelectNow(ClientRequestContext ctx) {
+                    return null;
+                }
+            };
+            final CompletableFuture<Long> selectionsAtInitialization = group.whenReady().thenApply(unused -> {
+                selector.initialize();
+                return stats.numTotalSelections(endpoint);
+            });
+            group.addEndpoint(endpoint);
+            assertThat(selectionsAtInitialization.join()).isOne();
+        }
     }
 
     @Test
