@@ -16,7 +16,6 @@
 
 package com.linecorp.armeria.server.grpc;
 
-import static com.google.common.base.Preconditions.checkState;
 import static com.google.common.collect.ImmutableList.toImmutableList;
 import static com.linecorp.armeria.server.grpc.HttpJsonTranscodingQueryParamMatchRule.ORIGINAL_FIELD;
 import static java.util.Objects.requireNonNull;
@@ -80,17 +79,12 @@ final class HttpJsonTranscoderBuilder {
 
     private static final Logger logger = LoggerFactory.getLogger(HttpJsonTranscoderBuilder.class);
 
-    private static final Function<? super io.grpc.ServiceDescriptor, ? extends GrpcJsonMarshaller>
-            DEFAULT_JSON_MARSHALLER_FACTORY = GrpcJsonMarshaller::of;
-
     private final Map<String, HttpJsonGrpcMethod> methods = new HashMap<>();
     private final List<ServerServiceDefinition> serviceDefinitions = new ArrayList<>();
     private final List<io.grpc.ServiceDescriptor> serviceDescriptors = new ArrayList<>();
     private HttpJsonTranscodingOptions options = HttpJsonTranscodingOptions.of();
-    private boolean protoSerialization = true;
     @Nullable
-    private Function<? super io.grpc.ServiceDescriptor, ? extends GrpcJsonMarshaller> jsonMarshallerFactory =
-            DEFAULT_JSON_MARSHALLER_FACTORY;
+    private Function<? super io.grpc.ServiceDescriptor, ? extends GrpcJsonMarshaller> jsonMarshallerFactory;
 
     HttpJsonTranscoderBuilder serviceDefinitions(
             Iterable<ServerServiceDefinition> serviceDefinitions) {
@@ -138,12 +132,7 @@ final class HttpJsonTranscoderBuilder {
         return this;
     }
 
-    HttpJsonTranscoderBuilder protoSerialization(boolean protoSerialization) {
-        this.protoSerialization = protoSerialization;
-        return this;
-    }
-
-    HttpJsonTranscoderBuilder jsonMarshallerFactory(
+    HttpJsonTranscoderBuilder enableProtoSerialization(
             Function<? super io.grpc.ServiceDescriptor, ? extends GrpcJsonMarshaller> jsonMarshallerFactory) {
         this.jsonMarshallerFactory = requireNonNull(jsonMarshallerFactory, "jsonMarshallerFactory");
         return this;
@@ -387,14 +376,6 @@ final class HttpJsonTranscoderBuilder {
 
     @Nullable
     HttpJsonTranscoder build() {
-        // A custom 'jsonMarshallerFactory' is used only when the transcoder converts messages itself.
-        // This needs Protobuf serialization between the transcoder and the gRPC service.
-        checkState(jsonMarshallerFactory == DEFAULT_JSON_MARSHALLER_FACTORY || protoSerialization,
-                   "A custom 'jsonMarshallerFactory' requires 'protoSerialization' to be enabled.");
-        if (!protoSerialization) {
-            // The JSON marshaller is not used when the gRPC service handles JSON itself.
-            jsonMarshallerFactory = null;
-        }
         for (ServerServiceDefinition serviceDefinition : serviceDefinitions) {
             serviceDefinition(serviceDefinition);
         }
@@ -406,7 +387,7 @@ final class HttpJsonTranscoderBuilder {
             return null;
         }
         final Map<Route, TranscodingSpec> routeAndSpecs = buildRouteAndSpecs(httpRules);
-        return new HttpJsonTranscoder(routeAndSpecs, options, protoSerialization);
+        return new HttpJsonTranscoder(routeAndSpecs, options, jsonMarshallerFactory != null);
     }
 
     private Map<Descriptors.MethodDescriptor, HttpRule> buildHttpRules() {

@@ -22,6 +22,7 @@ import org.junit.jupiter.api.Test;
 
 import com.google.common.collect.ImmutableList;
 
+import com.linecorp.armeria.common.grpc.GrpcJsonMarshaller;
 import com.linecorp.armeria.server.Route;
 
 import testing.grpc.jsonname.JsonNameTestServiceGrpc;
@@ -31,13 +32,15 @@ class HttpJsonTranscoderBuilderTest {
     @Test
     void jsonMarshallerIsBuiltOnlyForProtoSerialization() {
         for (boolean protoSerialization : new boolean[] { true, false }) {
-            final HttpJsonTranscoder transcoder =
+            final HttpJsonTranscoderBuilder builder =
                     new HttpJsonTranscoderBuilder()
-                            .protoSerialization(protoSerialization)
                             .serviceDefinitions(ImmutableList.of(
                                     new JsonNameTestServiceGrpc.JsonNameTestServiceImplBase() {}
-                                            .bindService()))
-                            .build();
+                                            .bindService()));
+            if (protoSerialization) {
+                builder.enableProtoSerialization(GrpcJsonMarshaller::of);
+            }
+            final HttpJsonTranscoder transcoder = builder.build();
             assertThat(transcoder).isNotNull();
             assertThat(transcoder.routes()).isNotEmpty();
             for (Route route : transcoder.routes()) {
