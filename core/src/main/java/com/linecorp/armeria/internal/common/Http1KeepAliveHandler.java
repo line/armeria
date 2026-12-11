@@ -22,11 +22,11 @@ import io.netty.channel.Channel;
 public abstract class Http1KeepAliveHandler extends AbstractKeepAliveHandler {
     protected Http1KeepAliveHandler(Channel channel, String name, Timer keepAliveTimer, long idleTimeoutMillis,
                                     long pingIntervalMillis, long maxConnectionAgeMillis,
-                                    double maxConnectionAgeJitterRate, long replacementTimeoutMillis,
+                                    double maxConnectionAgeJitterRate, boolean replacementEnabled,
                                     long maxNumRequestsPerConnection, boolean keepAliveOnPing,
                                     ConnectionEventListener listener) {
         super(channel, name, keepAliveTimer, idleTimeoutMillis, pingIntervalMillis, maxConnectionAgeMillis,
-              maxConnectionAgeJitterRate, replacementTimeoutMillis, maxNumRequestsPerConnection,
+              maxConnectionAgeJitterRate, replacementEnabled, maxNumRequestsPerConnection,
               keepAliveOnPing, listener);
     }
 

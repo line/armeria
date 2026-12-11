@@ -31,7 +31,7 @@ final class Http1ServerKeepAliveHandler extends Http1KeepAliveHandler {
                                 double maxConnectionAgeJitterRate, int maxNumRequestsPerConnection) {
         super(channel, "server", keepAliveTimer, idleTimeoutMillis, /* pingIntervalMillis(unsupported) */ 0,
               maxConnectionAgeMillis, maxConnectionAgeJitterRate,
-              /* replacementTimeoutMillis(client-only) */ 0, maxNumRequestsPerConnection, false,
+              /* replacementEnabled */ false, maxNumRequestsPerConnection, false,
               ConnectionEventListener.NOOP);
     }
 

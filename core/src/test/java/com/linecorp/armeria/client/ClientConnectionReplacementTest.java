@@ -17,18 +17,17 @@
 package com.linecorp.armeria.client;
 
 import static org.assertj.core.api.Assertions.assertThat;
-import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.awaitility.Awaitility.await;
 
 import java.net.InetSocketAddress;
 import java.net.SocketAddress;
-import java.nio.channels.ClosedChannelException;
 import java.time.Duration;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.function.Consumer;
 
@@ -37,8 +36,6 @@ import org.junit.jupiter.api.extension.RegisterExtension;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.EnumSource;
 import org.junit.jupiter.params.provider.ValueSource;
-
-import com.google.common.collect.ImmutableList;
 
 import com.linecorp.armeria.client.websocket.WebSocketClient;
 import com.linecorp.armeria.client.websocket.WebSocketSession;
@@ -53,7 +50,6 @@ import com.linecorp.armeria.server.ServerBuilder;
 import com.linecorp.armeria.server.websocket.WebSocketService;
 import com.linecorp.armeria.testing.junit5.server.ServerExtension;
 
-import io.netty.channel.Channel;
 import io.netty.channel.ChannelHandlerContext;
 import io.netty.channel.ChannelInboundHandlerAdapter;
 import io.netty.channel.ChannelOutboundHandlerAdapter;
@@ -253,34 +249,23 @@ class ClientConnectionReplacementTest {
 
     @EnumSource(value = SessionProtocol.class, names = { "H1C", "H2C" })
     @ParameterizedTest
-    void slowReplacementDelaysRetirementByAtMostTheConnectTimeout(SessionProtocol protocol)
-            throws Exception {
-        final long slowConnectMillis = 6 * SHORT_CONNECT_TIMEOUT_MILLIS;
+    void waitsForReplacementPastConnectTimeout(SessionProtocol protocol) {
+        final long slowConnectMillis = 4 * SHORT_CONNECT_TIMEOUT_MILLIS;
         final ConnectionEvents connections = new ConnectionEvents();
-        final CompletableFuture<Long> replacementStarted = new CompletableFuture<>();
-        final ClientFactoryBuilder builder =
-                factoryBuilder(connections)
-                        .connectTimeoutMillis(SHORT_CONNECT_TIMEOUT_MILLIS)
-                        .idleTimeoutMillis(0)
-                        .option(ClientFactoryOptions.CHANNEL_PIPELINE_CUSTOMIZER,
-                                onSecondChannel(pipeline -> {
-                                    pipeline.addFirst(new SlowConnectHandler(slowConnectMillis));
-                                    replacementStarted.complete(System.nanoTime());
-                                }));
+        final ClientFactoryBuilder builder = factoryBuilder(connections)
+                .connectTimeoutMillis(SHORT_CONNECT_TIMEOUT_MILLIS)
+                .idleTimeoutMillis(0)
+                .option(ClientFactoryOptions.CHANNEL_PIPELINE_CUSTOMIZER,
+                        onSecondChannel(pipeline -> pipeline.addFirst(
+                                new SlowConnectHandler(slowConnectMillis))));
         try (ClientFactory factory = builder.build()) {
             final WebClient client = WebClient.builder(server.uri(protocol)).factory(factory).build();
             assertThat(client.get("/").aggregate().join().status()).isEqualTo(HttpStatus.OK);
 
-            final long replacementStartedNanos = replacementStarted.get(5, TimeUnit.SECONDS);
-            await().untilAsserted(() -> assertThat(connections.closed()).isGreaterThanOrEqualTo(1));
+            await().untilAsserted(() -> assertThat(connections.closed()).isOne());
             final List<ConnectionEvent> events = connections.events();
-            final ConnectionEvent firstOpened = events.get(0);
-            final ConnectionEvent firstClosed =
-                    events.stream().filter(e -> !e.open).findFirst().get();
-            assertThat(firstClosed.localPort).isEqualTo(firstOpened.localPort);
-            assertThat(TimeUnit.NANOSECONDS.toMillis(firstClosed.nanoTime - replacementStartedNanos))
-                    .as("how long the retiring connection waits for the replacement to connect")
-                    .isBetween(SHORT_CONNECT_TIMEOUT_MILLIS / 2, SHORT_CONNECT_TIMEOUT_MILLIS + 300);
+            assertThat(events).extracting(event -> event.open).containsExactly(true, true, false);
+            assertThat(events.get(2).localPort).isEqualTo(events.get(0).localPort);
         }
     }
 
@@ -308,56 +293,35 @@ class ClientConnectionReplacementTest {
     }
 
     @Test
-    void failedSharedReplacementIsNotRetried() throws Exception {
+    void sharedReplacementUsesThePoolFallbackAfterFailure() throws Exception {
         final ConnectionEvents connections = new ConnectionEvents();
         final AtomicInteger numChannels = new AtomicInteger();
+        final AtomicBoolean failed = new AtomicBoolean();
+        final AtomicBoolean fallbackAfterFailure = new AtomicBoolean();
         final ClientFactoryBuilder builder = factoryBuilder(connections).idleTimeoutMillis(0).option(
-                ClientFactoryOptions.CHANNEL_PIPELINE_CUSTOMIZER,
-                afterSecondChannel(pipeline -> {
-                    pipeline.addFirst(new SlowConnectHandler(SLOW_CONNECT_MILLIS));
-                    pipeline.addLast(new CloseOnActiveHandler());
-                }, numChannels));
+                ClientFactoryOptions.CHANNEL_PIPELINE_CUSTOMIZER, pipeline -> {
+                    final int channelId = numChannels.incrementAndGet();
+                    if (channelId == 3) {
+                        pipeline.addFirst(new SlowConnectHandler(SLOW_CONNECT_MILLIS));
+                        pipeline.addLast(new ChannelInboundHandlerAdapter() {
+                            @Override
+                            public void channelActive(ChannelHandlerContext ctx) {
+                                failed.set(true);
+                                ctx.close();
+                            }
+                        });
+                    } else if (channelId == 4) {
+                        fallbackAfterFailure.set(failed.get());
+                    }
+                });
         try (ClientFactory factory = builder.build()) {
             final WebClient client =
                     WebClient.builder(oneStreamServer.uri(SessionProtocol.H2C)).factory(factory).build();
             sendConcurrentRequests(client);
             await().untilAsserted(() -> assertThat(connections.closed()).isEqualTo(2));
-            Thread.sleep(200);
-            assertThat(numChannels)
-                    .as("the failed replacement is not retried for the connection that shared it")
-                    .hasValue(3);
-        }
-    }
-
-    @Test
-    void failedSharedReplacementCompletesExceptionally() throws Exception {
-        final ClosedChannelException cause = new ClosedChannelException();
-        final ClientFactoryBuilder builder = ClientFactory.builder().option(
-                ClientFactoryOptions.CHANNEL_PIPELINE_CUSTOMIZER,
-                onSecondChannel(pipeline -> pipeline.addFirst(new ChannelOutboundHandlerAdapter() {
-                    @Override
-                    public void connect(ChannelHandlerContext ctx, SocketAddress remoteAddress,
-                                        SocketAddress localAddress, ChannelPromise promise) {
-                        ctx.executor().execute(() -> {
-                            promise.setFailure(cause);
-                            ctx.close();
-                        });
-                    }
-                })));
-        try (ClientFactory factory = builder.build();
-             ClientRequestContextCaptor captor = Clients.newContextCaptor()) {
-            final WebClient client =
-                    WebClient.builder(server.uri(SessionProtocol.H2C)).factory(factory).build();
-            assertThat(client.get("/").aggregate().join().status()).isEqualTo(HttpStatus.OK);
-            final Channel channel = captor.get().log().whenComplete().join().channel();
-            assert channel != null;
-            final List<CompletableFuture<Void>> replacements = channel.eventLoop().submit(
-                    () -> ImmutableList.of(HttpSessionHandler.connectReplacement(channel),
-                                           HttpSessionHandler.connectReplacement(channel)))
-                    .get(5, TimeUnit.SECONDS);
-            for (CompletableFuture<Void> replacement : replacements) {
-                assertThatThrownBy(() -> replacement.get(5, TimeUnit.SECONDS)).rootCause().isSameAs(cause);
-            }
+            assertThat(connections.opened()).isEqualTo(3);
+            assertThat(numChannels).hasValue(4);
+            assertThat(fallbackAfterFailure).isTrue();
         }
     }
 

@@ -17,12 +17,14 @@ package com.linecorp.armeria.client;
 
 import static com.linecorp.armeria.internal.testing.Http2ByteUtil.handleInitialExchange;
 import static com.linecorp.armeria.internal.testing.Http2ByteUtil.newClientFactory;
+import static com.linecorp.armeria.internal.testing.Http2ByteUtil.readBytes;
 import static com.linecorp.armeria.internal.testing.Http2ByteUtil.readFrame;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.awaitility.Awaitility.await;
 
 import java.io.BufferedOutputStream;
+import java.io.DataOutputStream;
 import java.io.InputStream;
 import java.net.ServerSocket;
 import java.net.Socket;
@@ -32,6 +34,8 @@ import java.util.concurrent.CompletionException;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.Timeout;
 import org.junit.jupiter.api.extension.RegisterExtension;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 
 import com.linecorp.armeria.common.AggregatedHttpResponse;
 import com.linecorp.armeria.testing.junit5.common.EventLoopExtension;
@@ -48,10 +52,22 @@ class Http2GoAwayTest {
     /**
      * Server sends a GOAWAY frame after finishing all streams.
      */
-    @Test
-    void streamEndsBeforeGoAway() throws Exception {
+    @ParameterizedTest
+    @ValueSource(ints = { 3, Integer.MAX_VALUE })
+    void streamEndsBeforeGoAway(int lastStreamId) throws Exception {
         try (ServerSocket ss = new ServerSocket(0);
-             ClientFactory clientFactory = newClientFactory(eventLoop.get())) {
+             ClientFactory clientFactory = ClientFactory.builder()
+                                                        .useHttp2Preface(true)
+                                                        .http2InitialConnectionWindowSize(
+                                                                Http2CodecUtil.DEFAULT_WINDOW_SIZE)
+                                                        .http2InitialStreamWindowSize(
+                                                                Http2CodecUtil.DEFAULT_WINDOW_SIZE)
+                                                        .workerGroup(eventLoop.get(), false)
+                                                        .idleTimeoutMillis(0)
+                                                        .pingIntervalMillis(0)
+                                                        .maxConnectionAgeMillis(0)
+                                                        .maxNumRequestsPerConnection(0)
+                                                        .build()) {
 
             final int port = ss.getLocalPort();
 
@@ -61,7 +77,7 @@ class Http2GoAwayTest {
             final CompletableFuture<AggregatedHttpResponse> future = client.get("/").aggregate();
 
             try (Socket s = ss.accept()) {
-
+                s.setSoTimeout(5000);
                 final InputStream in = s.getInputStream();
                 final BufferedOutputStream bos = new BufferedOutputStream(s.getOutputStream());
                 handleInitialExchange(in, bos);
@@ -74,11 +90,10 @@ class Http2GoAwayTest {
                         0x00, 0x00, 0x06, 0x01, 0x25, 0x00, 0x00, 0x00, 0x03,
                         0x00, 0x00, 0x00, 0x00, 0x0f, (byte) 0x88
                 });
-                bos.write(new byte[] {
-                        0x00, 0x00, 0x08, 0x07, 0x00, 0x00, 0x00, 0x00, 0x00,
-                        0x00, 0x00, 0x00, 0x03, // lastStreamId = 3
-                        0x00, 0x00, 0x00, 0x00  // errorCode = 0
-                });
+                final DataOutputStream out = new DataOutputStream(bos);
+                out.write(new byte[] { 0, 0, 8, 7, 0, 0, 0, 0, 0 });
+                out.writeInt(lastStreamId);
+                out.writeInt(0);
                 bos.flush();
 
                 // Read a GOAWAY frame.
@@ -96,8 +111,9 @@ class Http2GoAwayTest {
     /**
      * Server sends GOAWAY before finishing all streams.
      */
-    @Test
-    void streamEndsAfterGoAway() throws Exception {
+    @ParameterizedTest
+    @ValueSource(ints = { 3, Integer.MAX_VALUE })
+    void streamEndsAfterGoAway(int lastStreamId) throws Exception {
         try (ServerSocket ss = new ServerSocket(0);
              ClientFactory clientFactory = newClientFactory(eventLoop.get())) {
 
@@ -109,7 +125,7 @@ class Http2GoAwayTest {
             final CompletableFuture<AggregatedHttpResponse> future = client.get("/").aggregate();
 
             try (Socket s = ss.accept()) {
-
+                s.setSoTimeout(5000);
                 final InputStream in = s.getInputStream();
                 final BufferedOutputStream bos = new BufferedOutputStream(s.getOutputStream());
                 handleInitialExchange(in, bos);
@@ -118,11 +134,10 @@ class Http2GoAwayTest {
                 assertThat(readFrame(in).getByte(3)).isEqualTo(Http2FrameTypes.HEADERS);
 
                 // Send a GOAWAY frame first followed by a HEADERS frame.
-                bos.write(new byte[] {
-                        0x00, 0x00, 0x08, 0x07, 0x00, 0x00, 0x00, 0x00, 0x00,
-                        0x00, 0x00, 0x00, 0x03, // lastStreamId = 3
-                        0x00, 0x00, 0x00, 0x00  // errorCode = 0
-                });
+                final DataOutputStream out = new DataOutputStream(bos);
+                out.write(new byte[] { 0, 0, 8, 7, 0, 0, 0, 0, 0 });
+                out.writeInt(lastStreamId);
+                out.writeInt(0);
                 bos.write(new byte[] {
                         0x00, 0x00, 0x06, 0x01, 0x25, 0x00, 0x00, 0x00, 0x03,
                         0x00, 0x00, 0x00, 0x00, 0x0f, (byte) 0x88
@@ -187,6 +202,49 @@ class Http2GoAwayTest {
                     response.join();
                     assertThat(readFrame(in).getByte(3)).isEqualTo(Http2FrameTypes.GO_AWAY);
                     assertThat(in.read()).isEqualTo(-1);
+                }
+            }
+        }
+    }
+
+    @Test
+    void pingTimeoutClosesUnhealthyConnectionWhileReplacementConnects() throws Exception {
+        try (ServerSocket server = new ServerSocket(0);
+             ClientFactory factory = ClientFactory.builder()
+                                                  .useHttp2Preface(true)
+                                                  .http2InitialConnectionWindowSize(
+                                                          Http2CodecUtil.DEFAULT_WINDOW_SIZE)
+                                                  .http2InitialStreamWindowSize(
+                                                          Http2CodecUtil.DEFAULT_WINDOW_SIZE)
+                                                  .workerGroup(eventLoop.get(), false)
+                                                  .connectTimeoutMillis(10000)
+                                                  .idleTimeoutMillis(0)
+                                                  .pingIntervalMillis(1000)
+                                                  .maxNumRequestsPerConnection(1)
+                                                  .replaceRetiringConnections(true)
+                                                  .build()) {
+            server.setSoTimeout(5000);
+            final WebClient client = WebClient.builder("h2c://127.0.0.1:" + server.getLocalPort())
+                                              .factory(factory)
+                                              .build();
+            final CompletableFuture<AggregatedHttpResponse> response = client.get("/").aggregate();
+            try (Socket original = server.accept()) {
+                original.setSoTimeout(5000);
+                final InputStream in = original.getInputStream();
+                handleInitialExchange(in, new BufferedOutputStream(original.getOutputStream()));
+                assertThat(readFrame(in).getByte(3)).isEqualTo(Http2FrameTypes.HEADERS);
+
+                try (Socket replacement = server.accept()) {
+                    replacement.setSoTimeout(5000);
+                    final InputStream replacementIn = replacement.getInputStream();
+                    readBytes(replacementIn, Http2CodecUtil.connectionPrefaceBuf().readableBytes());
+                    assertThat(readFrame(replacementIn).getByte(3)).isEqualTo(Http2FrameTypes.SETTINGS);
+
+                    // Withhold the replacement SETTINGS and the original PING ACK.
+                    assertThat(readFrame(in).getByte(3)).isEqualTo(Http2FrameTypes.PING);
+                    assertThat(readFrame(in).getByte(3)).isEqualTo(Http2FrameTypes.GO_AWAY);
+                    assertThat(in.read()).isEqualTo(-1);
+                    assertThatThrownBy(response::join).isInstanceOf(CompletionException.class);
                 }
             }
         }

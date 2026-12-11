@@ -174,6 +174,12 @@ final class Http2ResponseDecoder extends AbstractHttpResponseDecoder implements 
         // Should not reuse a connection that received a GOAWAY frame.
         session().markUnacquirable();
         goAwayHandler.onGoAwayReceived(channel(), lastStreamId, errorCode, debugData);
+
+        // The initial GOAWAY may arrive with no active streams left to drain.
+        if (lastStreamId == Integer.MAX_VALUE && errorCode == Http2Error.NO_ERROR.code() &&
+            shouldSendGoAway()) {
+            channel().close();
+        }
     }
 
     @Override
@@ -289,8 +295,7 @@ final class Http2ResponseDecoder extends AbstractHttpResponseDecoder implements 
      * Returns whether to start the local graceful shutdown after the last response.
      */
     private boolean shouldSendGoAway() {
-        return needsToDisconnectNow() && !goAwayHandler.sentGoAway() &&
-               (keepAliveHandler.needsDisconnection() || !goAwayHandler.receivedGoAway());
+        return needsToDisconnectNow() && !goAwayHandler.sentGoAway();
     }
 
     @Override

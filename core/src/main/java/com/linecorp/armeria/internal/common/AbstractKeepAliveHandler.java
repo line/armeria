@@ -79,9 +79,8 @@ public abstract class AbstractKeepAliveHandler implements KeepAliveHandler {
     private ScheduledFuture<?> maxConnectionAgeFuture;
     private final long maxConnectionAgeNanos;
 
-    private final long replacementTimeoutNanos;
-    @Nullable
-    private ScheduledFuture<?> replacementTimeoutFuture;
+    private final boolean replacementEnabled;
+    private boolean replacementInProgress;
     @Nullable
     private ChannelHandlerContext ctx;
 
@@ -98,7 +97,7 @@ public abstract class AbstractKeepAliveHandler implements KeepAliveHandler {
     protected AbstractKeepAliveHandler(Channel channel, String name, Timer keepAliveTimer,
                                        long idleTimeoutMillis, long pingIntervalMillis,
                                        long maxConnectionAgeMillis, double maxConnectionAgeJitterRate,
-                                       long replacementTimeoutMillis, long maxNumRequestsPerConnection,
+                                       boolean replacementEnabled, long maxNumRequestsPerConnection,
                                        boolean keepAliveOnPing, ConnectionEventListener listener) {
         this.channel = channel;
         this.name = name;
@@ -106,6 +105,7 @@ public abstract class AbstractKeepAliveHandler implements KeepAliveHandler {
         this.keepAliveTimer = keepAliveTimer;
         this.maxNumRequestsPerConnection = maxNumRequestsPerConnection;
         this.keepAliveOnPing = keepAliveOnPing;
+        this.replacementEnabled = replacementEnabled;
         this.listener = listener;
 
         if (idleTimeoutMillis <= 0) {
@@ -125,12 +125,6 @@ public abstract class AbstractKeepAliveHandler implements KeepAliveHandler {
         } else {
             maxConnectionAgeNanos = KeepAliveHandlerUtil.jitteredMaxConnectionAgeNanos(
                     TimeUnit.MILLISECONDS.toNanos(maxConnectionAgeMillis), maxConnectionAgeJitterRate);
-        }
-
-        if (replacementTimeoutMillis <= 0 || isServer) {
-            replacementTimeoutNanos = 0;
-        } else {
-            replacementTimeoutNanos = TimeUnit.MILLISECONDS.toNanos(replacementTimeoutMillis);
         }
     }
 
@@ -175,23 +169,26 @@ public abstract class AbstractKeepAliveHandler implements KeepAliveHandler {
         isInitialized = true;
         pingState = PingState.SHUTDOWN;
         cancelKeepAliveTimers();
-        cancelReplacementTimeout();
     }
 
     private void cancelKeepAliveTimers() {
-        if (connectionIdleTimeout != null) {
-            connectionIdleTimeout.cancel(false);
-            connectionIdleTimeout = null;
-        }
+        cancelRetirementTimers();
         if (pingIdleTimeout != null) {
             pingIdleTimeout.cancel(false);
             pingIdleTimeout = null;
+        }
+        cancelFutures();
+    }
+
+    private void cancelRetirementTimers() {
+        if (connectionIdleTimeout != null) {
+            connectionIdleTimeout.cancel(false);
+            connectionIdleTimeout = null;
         }
         if (maxConnectionAgeFuture != null) {
             maxConnectionAgeFuture.cancel(false);
             maxConnectionAgeFuture = null;
         }
-        cancelFutures();
     }
 
     @Override
@@ -267,31 +264,13 @@ public abstract class AbstractKeepAliveHandler implements KeepAliveHandler {
     }
 
     private CompletableFuture<Void> startReplacement() {
+        replacementInProgress = true;
         disableRequestLimit();
-        cancelKeepAliveTimers();
-        // Keep the timeout local to retirement because the connection attempt can be shared.
-        final CompletableFuture<Void> retirement = new CompletableFuture<>();
-        replacementTimeoutFuture = executor().schedule(() -> retirement.complete(null), replacementTimeoutNanos,
-                                                       TimeUnit.NANOSECONDS);
+        cancelRetirementTimers();
         try {
-            connectReplacement().handle((unused, cause) -> {
-                if (cause != null) {
-                    retirement.completeExceptionally(cause);
-                } else {
-                    retirement.complete(null);
-                }
-                return null;
-            });
-        } catch (Exception e) {
-            retirement.completeExceptionally(e);
-        }
-        return retirement;
-    }
-
-    private void cancelReplacementTimeout() {
-        if (replacementTimeoutFuture != null) {
-            replacementTimeoutFuture.cancel(false);
-            replacementTimeoutFuture = null;
+            return connectReplacement();
+        } catch (Exception cause) {
+            return UnmodifiableFuture.exceptionallyCompletedFuture(cause);
         }
     }
 
@@ -426,18 +405,27 @@ public abstract class AbstractKeepAliveHandler implements KeepAliveHandler {
 
         @Override
         public final void run() {
-            if (closed || !ctx.channel().isOpen() || replacementTimeoutFuture != null) {
+            if (closed || !ctx.channel().isOpen()) {
                 return;
             }
 
-            if (!isReplaceableTask() || disconnectWhenFinished || replacementTimeoutNanos == 0 ||
-                !canBeReplaced()) {
+            // Keep PING checks running while a replacement is in progress.
+            if (!replacementEnabled || !isReplaceableTask()) {
+                run(ctx);
+                return;
+            }
+
+            if (replacementInProgress) {
+                return;
+            }
+
+            if (disconnectWhenFinished || !canBeReplaced()) {
                 run(ctx);
                 return;
             }
 
             startReplacement().handle((unused, cause) -> {
-                cancelReplacementTimeout();
+                replacementInProgress = false;
                 if (cause != null) {
                     logger.warn("{} Failed to open a replacement connection", channel, Exceptions.peel(cause));
                 }
