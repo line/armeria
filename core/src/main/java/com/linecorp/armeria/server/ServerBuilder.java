@@ -304,6 +304,16 @@ public final class ServerBuilder implements ConnectionLevelSetters, TlsSetters,
     }
 
     /**
+     * Sets an HTTP content processing option for all virtual hosts and services unless overridden.
+     * The order of different options does not affect processing order.
+     */
+    @UnstableApi
+    public <T> ServerBuilder option(ServerOption<T> option, T value) {
+        virtualHostTemplate.option(option, value);
+        return this;
+    }
+
+    /**
      * Adds an HTTP port that listens on all available network interfaces.
      *
      * @param port the HTTP port number.

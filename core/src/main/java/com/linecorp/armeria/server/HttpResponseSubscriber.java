@@ -84,7 +84,7 @@ final class HttpResponseSubscriber extends AbstractHttpResponseSubscriber {
             if (CLOSE_STRING.equalsIgnoreCase(connectionOption)) {
                 disconnectWhenFinished();
             }
-            logBuilder().responseHeaders(merged);
+            logResponseHeaders(merged);
         }
 
         responseEncoder.writeHeaders(req.id(), req.streamId(), merged,

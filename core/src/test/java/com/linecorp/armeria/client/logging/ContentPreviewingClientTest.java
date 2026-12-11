@@ -93,6 +93,22 @@ class ContentPreviewingClientTest {
     };
 
     @Test
+    void emptyRequestPreservesFragment() {
+        final BlockingWebClient client = WebClient.builder(server.httpUri())
+                                                  .decorator(ContentPreviewingClient.newDecorator(100))
+                                                  .build()
+                                                  .blocking();
+        try (ClientRequestContextCaptor captor = Clients.newContextCaptor()) {
+            assertThat(client.get("/#section").status()).isEqualTo(HttpStatus.OK);
+
+            final ClientRequestContext ctx = captor.get();
+            // The request sent to the server contains only the path and query.
+            assertThat(ctx.fragment()).isEqualTo("section");
+            assertThat(ctx.log().whenComplete().join().requestContentPreview()).isEmpty();
+        }
+    }
+
+    @Test
     void decodedContentPreview() {
         final BlockingWebClient client = WebClient.builder(server.httpUri())
                                                   .decorator(DecodingClient.newDecorator())
@@ -235,7 +251,7 @@ class ContentPreviewingClientTest {
         }
 
         final RequestLog requestLog = ctx.log().whenComplete().join();
-        assertThat(requestLog.requestContentPreview()).isEqualTo("Armeria");
+        assertThat(requestLog.requestContentPreview()).isNull();
         assertThat(requestLog.responseContentPreview()).isEqualTo("Hello Armeria!");
     }
 
@@ -244,7 +260,7 @@ class ContentPreviewingClientTest {
         final BlockingWebClient client =
                 WebClient.builder(server.httpUri())
                          .decorator(ContentPreviewingClient.builder(ContentPreviewerFactory.text(100))
-                                                           .requestPreviewSanitizer(FAILING_CONTENT_SANITIZER)
+                                                           .responsePreviewSanitizer(FAILING_CONTENT_SANITIZER)
                                                            .newDecorator())
                          .build()
                          .blocking();
@@ -260,7 +276,7 @@ class ContentPreviewingClientTest {
 
         final RequestLog requestLog = ctx.log().whenComplete().join();
         assertThat(requestLog.requestContentPreview()).isEqualTo("Armeria");
-        assertThat(requestLog.responseContentPreview()).isEqualTo("Hello Armeria!");
+        assertThat(requestLog.responseContentPreview()).isNull();
     }
 
     private static Function<? super HttpClient, ContentPreviewingClient> decodingContentPreviewDecorator() {
