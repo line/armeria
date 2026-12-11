@@ -18,6 +18,7 @@ package com.linecorp.armeria.client;
 
 import static java.util.Objects.requireNonNull;
 
+import java.net.InetAddress;
 import java.net.InetSocketAddress;
 import java.net.SocketAddress;
 import java.util.Map;
@@ -229,9 +230,8 @@ public final class SessionProtocolNegotiationCache {
     static String key(Endpoint endpoint, SessionProtocol protocol) {
         if (endpoint.isDomainSocket()) {
             return endpoint.host();
-        } else {
-            return endpoint.host() + '|' + endpoint.port(protocol.defaultPort());
         }
+        return key(endpoint.toSocketAddress(protocol.defaultPort()));
     }
 
     @VisibleForTesting
@@ -243,12 +243,11 @@ public final class SessionProtocolNegotiationCache {
         if (remoteAddress instanceof InetSocketAddress) {
             final InetSocketAddress raddr = (InetSocketAddress) remoteAddress;
             final String hostOrIpAddr = raddr.getHostString();
-            final String normalizedIpAddr = IpAddrUtil.normalize(hostOrIpAddr);
-            if (normalizedIpAddr != null) {
-                return normalizedIpAddr + '|' + raddr.getPort();
-            } else {
-                return hostOrIpAddr + '|' + raddr.getPort();
-            }
+            final String normalizedHost = IpAddrUtil.normalize(hostOrIpAddr);
+            final String host = normalizedHost != null ? normalizedHost : hostOrIpAddr;
+            final InetAddress addr = raddr.getAddress();
+            final String ipAddr = addr != null ? IpAddrUtil.normalize(addr.getHostAddress()) : null;
+            return host + '|' + (ipAddr != null ? ipAddr : "") + '|' + raddr.getPort();
         }
 
         if (remoteAddress instanceof io.netty.channel.unix.DomainSocketAddress) {
