@@ -44,7 +44,9 @@ public class KeyStoreCredentialResolverBuilderTest {
 
         final KeyStore keyStore = KeyStore.getInstance("JKS");
         keyStore.load(null, null);
-        keyStore.store(new FileOutputStream(file), "".toCharArray());
+        try (FileOutputStream out = new FileOutputStream(file)) {
+            keyStore.store(out, "".toCharArray());
+        }
 
         assertThat(file.length()).isGreaterThan(0);
         assertThat(file.canRead()).isTrue();
