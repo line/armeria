@@ -20,27 +20,17 @@ import java.util.List;
 import java.util.Map;
 import java.util.Map.Entry;
 import java.util.function.Predicate;
-import java.util.function.ToIntFunction;
 import java.util.stream.Collectors;
 
 import com.google.common.collect.ImmutableMap;
 
-import com.linecorp.armeria.client.ClientRequestContext;
 import com.linecorp.armeria.client.Endpoint;
-import com.linecorp.armeria.client.endpoint.AbstractEndpointSelector;
 import com.linecorp.armeria.client.endpoint.EndpointGroup;
-import com.linecorp.armeria.client.endpoint.EndpointSelectionStats;
 import com.linecorp.armeria.client.endpoint.EndpointSelectionStrategy;
-import com.linecorp.armeria.common.annotation.Nullable;
-import com.linecorp.armeria.common.loadbalancer.LoadBalancer;
 
 import io.envoyproxy.envoy.config.core.v3.Locality;
 
 final class EndpointGroupUtil {
-
-    static EndpointSelectionStrategy p2cLeastRequest() {
-        return LeastRequestSelector::new;
-    }
 
     static Map<Locality, List<Endpoint>> endpointsByLocality(List<Endpoint> endpoints) {
         return endpoints.stream().collect(Collectors.groupingBy(EndpointUtil::locality));
@@ -85,20 +75,4 @@ final class EndpointGroupUtil {
     }
 
     private EndpointGroupUtil() {}
-
-    private static final class LeastRequestSelector extends AbstractEndpointSelector {
-
-        LeastRequestSelector(EndpointGroup endpointGroup) {
-            super(endpointGroup);
-        }
-
-        @Nullable
-        @Override
-        protected Endpoint doSelectNow(ClientRequestContext ctx) {
-            final EndpointSelectionStats stats = ctx.endpointGroup().selectionStats();
-            final ToIntFunction<Endpoint> numActiveRequests =
-                    stats != EndpointSelectionStats.noop() ? stats::numActiveSelections : unused -> 0;
-            return LoadBalancer.ofP2CLeastRequest(group().endpoints(), numActiveRequests).pick(ctx);
-        }
-    }
 }
