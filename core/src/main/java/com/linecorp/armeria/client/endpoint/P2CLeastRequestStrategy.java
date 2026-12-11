@@ -30,6 +30,7 @@ enum P2CLeastRequestStrategy implements EndpointSelectionStrategy {
         checkState(stats != EndpointSelectionStats.noop(),
                    "P2C least-request selection requires endpoint selection stats");
         return new DefaultEndpointSelector<>(endpointGroup, (oldLoadBalancer, candidates) ->
-                LoadBalancer.ofP2CLeastRequest(candidates, stats::numActiveSelections));
+                LoadBalancer.ofP2CLeastRequest(
+                        candidates, (context, endpoint) -> stats.numActiveSelections(endpoint)));
     }
 }

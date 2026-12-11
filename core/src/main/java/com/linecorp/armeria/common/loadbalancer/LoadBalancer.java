@@ -18,6 +18,7 @@ package com.linecorp.armeria.common.loadbalancer;
 
 import static java.util.Objects.requireNonNull;
 
+import java.util.function.ToIntBiFunction;
 import java.util.function.ToIntFunction;
 import java.util.function.ToLongFunction;
 
@@ -41,10 +42,11 @@ public interface LoadBalancer<T, C> extends SafeCloseable {
 
     /**
      * Returns a {@link LoadBalancer} that samples two distinct candidates at random and selects the
-     * one with fewer active requests, as reported by {@code numActiveRequests}.
+     * one with fewer active requests. The supplied function receives the selection context followed by
+     * the sampled candidate.
      */
     static <T, C> LoadBalancer<T, C> ofP2CLeastRequest(
-            Iterable<? extends T> candidates, ToIntFunction<? super T> numActiveRequests) {
+            Iterable<? extends T> candidates, ToIntBiFunction<? super C, ? super T> numActiveRequests) {
         requireNonNull(candidates, "candidates");
         requireNonNull(numActiveRequests, "numActiveRequests");
         return new P2CLeastRequestLoadBalancer<>(candidates, numActiveRequests);

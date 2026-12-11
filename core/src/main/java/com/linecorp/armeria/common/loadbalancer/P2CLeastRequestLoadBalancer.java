@@ -18,7 +18,7 @@ package com.linecorp.armeria.common.loadbalancer;
 
 import java.util.List;
 import java.util.concurrent.ThreadLocalRandom;
-import java.util.function.ToIntFunction;
+import java.util.function.ToIntBiFunction;
 
 import com.google.common.base.MoreObjects;
 import com.google.common.collect.ImmutableList;
@@ -28,9 +28,10 @@ import com.linecorp.armeria.common.annotation.Nullable;
 final class P2CLeastRequestLoadBalancer<T, C> implements LoadBalancer<T, C> {
 
     private final List<T> candidates;
-    private final ToIntFunction<? super T> numActiveRequest;
+    private final ToIntBiFunction<? super C, ? super T> numActiveRequest;
 
-    P2CLeastRequestLoadBalancer(Iterable<? extends T> candidates, ToIntFunction<? super T> numActiveRequest) {
+    P2CLeastRequestLoadBalancer(Iterable<? extends T> candidates,
+                                ToIntBiFunction<? super C, ? super T> numActiveRequest) {
         this.candidates = ImmutableList.copyOf(candidates);
         this.numActiveRequest = numActiveRequest;
     }
@@ -54,8 +55,8 @@ final class P2CLeastRequestLoadBalancer<T, C> implements LoadBalancer<T, C> {
 
         final T candidate1 = candidates.get(index1);
         final T candidate2 = candidates.get(index2);
-        final int numActiveRequest1 = numActiveRequest.applyAsInt(candidate1);
-        final int numActiveRequest2 = numActiveRequest.applyAsInt(candidate2);
+        final int numActiveRequest1 = numActiveRequest.applyAsInt(context, candidate1);
+        final int numActiveRequest2 = numActiveRequest.applyAsInt(context, candidate2);
         return numActiveRequest1 <= numActiveRequest2 ? candidate1 : candidate2;
     }
 

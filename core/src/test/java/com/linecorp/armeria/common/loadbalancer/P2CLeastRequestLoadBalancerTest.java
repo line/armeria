@@ -18,8 +18,6 @@ package com.linecorp.armeria.common.loadbalancer;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
-import java.util.concurrent.atomic.AtomicInteger;
-
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.Timeout;
 import org.junit.jupiter.api.Timeout.ThreadMode;
@@ -37,15 +35,13 @@ class P2CLeastRequestLoadBalancerTest {
     void pick() {
         final Endpoint first = Endpoint.parse("localhost:1234");
         final Endpoint second = Endpoint.parse("localhost:2345");
-        final AtomicInteger firstActiveRequests = new AtomicInteger();
-        final LoadBalancer<Endpoint, Object> loadBalancer = LoadBalancer.ofP2CLeastRequest(
+        final LoadBalancer<Endpoint, Integer> loadBalancer = LoadBalancer.ofP2CLeastRequest(
                 ImmutableList.of(first, second),
-                endpoint -> endpoint.equals(first) ? firstActiveRequests.get() : 1);
+                (firstActiveRequests, endpoint) -> endpoint.equals(first) ? firstActiveRequests : 1);
 
         // With two candidates, each pick compares both endpoints.
-        assertThat(loadBalancer.pick(context)).isEqualTo(first);
-        firstActiveRequests.set(2);
-        assertThat(loadBalancer.pick(context)).isEqualTo(second);
+        assertThat(loadBalancer.pick(0)).isEqualTo(first);
+        assertThat(loadBalancer.pick(2)).isEqualTo(second);
     }
 
     @Test
@@ -53,15 +49,15 @@ class P2CLeastRequestLoadBalancerTest {
         final Endpoint busy = Endpoint.of("localhost", 1234);
         final Endpoint idle = Endpoint.of("localhost", 2345);
         final AbstractEndpointSelectionStats stats = (AbstractEndpointSelectionStats) busy.selectionStats();
-        final LoadBalancer<Endpoint, Object> before =
-                LoadBalancer.ofP2CLeastRequest(ImmutableList.of(busy), stats::numActiveSelections);
+        final LoadBalancer<Endpoint, Object> before = LoadBalancer.ofP2CLeastRequest(
+                ImmutableList.of(busy), (unused, endpoint) -> stats.numActiveSelections(endpoint));
         assertThat(before.pick(context)).isEqualTo(busy);
         final Runnable completeSelection = stats.startSelection(busy);
         assertThat(completeSelection).isNotNull();
 
         final ImmutableList<Endpoint> updated = ImmutableList.of(busy.withWeight(2000), idle);
-        final LoadBalancer<Endpoint, Object> after =
-                LoadBalancer.ofP2CLeastRequest(updated, stats::numActiveSelections);
+        final LoadBalancer<Endpoint, Object> after = LoadBalancer.ofP2CLeastRequest(
+                updated, (unused, endpoint) -> stats.numActiveSelections(endpoint));
         assertThat(after.pick(context)).isEqualTo(idle);
         completeSelection.run();
     }
@@ -71,14 +67,14 @@ class P2CLeastRequestLoadBalancerTest {
     void pickSingle() {
         final Endpoint endpoint = Endpoint.parse("localhost:1234");
         final LoadBalancer<Endpoint, Object> loadBalancer =
-                LoadBalancer.ofP2CLeastRequest(ImmutableList.of(endpoint), unused -> 0);
+                LoadBalancer.ofP2CLeastRequest(ImmutableList.of(endpoint), (unused, candidate) -> 0);
         assertThat(loadBalancer.pick(context)).isEqualTo(endpoint);
     }
 
     @Test
     void pickEmpty() {
         final LoadBalancer<Endpoint, Object> loadBalancer =
-                LoadBalancer.ofP2CLeastRequest(ImmutableList.of(), unused -> 0);
+                LoadBalancer.ofP2CLeastRequest(ImmutableList.of(), (unused, candidate) -> 0);
         assertThat(loadBalancer.pick(context)).isNull();
     }
 }

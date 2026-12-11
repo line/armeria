@@ -55,7 +55,7 @@ final class EndpointUtil {
             case RANDOM:
                 return EndpointSelectionStrategy.roundRobin();
             case LEAST_REQUEST:
-                return EndpointSelectionStrategy.p2cLeastRequest();
+                return EndpointGroupUtil.p2cLeastRequest();
             default:
                 if (cluster.getLbPolicy() != LbPolicy.ROUND_ROBIN) {
                     logger.warn("The supported 'Cluster.LbPolicy' values are 'RANDOM', 'ROUND_ROBIN', and" +
