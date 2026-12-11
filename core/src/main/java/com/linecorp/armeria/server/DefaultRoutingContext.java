@@ -207,6 +207,7 @@ final class DefaultRoutingContext implements RoutingContext {
     // 2 : Path
     // 3 : Content-Type
     // 4 : Accept
+    // 5 : RoutingStatus
     //
     // Note that we don't use query(), params(), header() and result() for generating hashCode and comparing
     // objects, because this class can be cached in RouteCache class. Using all properties may cause cache
@@ -229,6 +230,8 @@ final class DefaultRoutingContext implements RoutingContext {
             result *= 31;
             result += mediaType.hashCode();
         }
+        result *= 31;
+        result += Objects.hashCode(routingCtx.status());
         return result;
     }
 
@@ -251,7 +254,8 @@ final class DefaultRoutingContext implements RoutingContext {
                self.method() == other.method() &&
                self.path().equals(other.path()) &&
                Objects.equals(self.contentType(), other.contentType()) &&
-               self.acceptTypes().equals(other.acceptTypes());
+               self.acceptTypes().equals(other.acceptTypes()) &&
+               self.status() == other.status();
     }
 
     @Override
