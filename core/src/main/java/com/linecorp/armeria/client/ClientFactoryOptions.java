@@ -262,7 +262,8 @@ public final class ClientFactoryOptions
      * Whether to start opening a replacement as soon as a connection reaches its max connection age or
      * its max number of requests. The replacement uses the retiring connection's resolved endpoint and
      * proxy configuration. Retirement is deferred until the replacement acquisition completes.
-     * This option applies to pooled HTTP connections and is disabled by default.
+     * This option applies to pooled HTTP connections used for at least one application request.
+     * It is disabled by default.
      *
      * @see ClientFactoryBuilder#replaceRetiringConnections(boolean)
      */

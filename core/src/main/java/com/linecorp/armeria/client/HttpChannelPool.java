@@ -52,6 +52,7 @@ import com.linecorp.armeria.common.ClosedSessionException;
 import com.linecorp.armeria.common.NonBlocking;
 import com.linecorp.armeria.common.SerializationFormat;
 import com.linecorp.armeria.common.SessionProtocol;
+import com.linecorp.armeria.common.ShuttingDownException;
 import com.linecorp.armeria.common.annotation.Nullable;
 import com.linecorp.armeria.common.logging.ClientConnectionTimings;
 import com.linecorp.armeria.common.logging.ClientConnectionTimingsBuilder;
@@ -330,7 +331,7 @@ final class HttpChannelPool implements AsyncCloseable {
                                                SerializationFormat serializationFormat, PoolKey key) {
         assert eventLoop.inEventLoop();
         if (closeable.isClosing()) {
-            return UnmodifiableFuture.exceptionallyCompletedFuture(ClosedSessionException.get());
+            return UnmodifiableFuture.exceptionallyCompletedFuture(ShuttingDownException.get());
         }
 
         return acquireLater(desiredProtocol, serializationFormat, key, ClientConnectionTimings.builder())

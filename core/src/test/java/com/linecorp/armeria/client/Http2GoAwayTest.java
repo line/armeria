@@ -17,7 +17,6 @@ package com.linecorp.armeria.client;
 
 import static com.linecorp.armeria.internal.testing.Http2ByteUtil.handleInitialExchange;
 import static com.linecorp.armeria.internal.testing.Http2ByteUtil.newClientFactory;
-import static com.linecorp.armeria.internal.testing.Http2ByteUtil.readBytes;
 import static com.linecorp.armeria.internal.testing.Http2ByteUtil.readFrame;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
@@ -28,8 +27,13 @@ import java.io.DataOutputStream;
 import java.io.InputStream;
 import java.net.ServerSocket;
 import java.net.Socket;
+import java.net.SocketAddress;
+import java.nio.channels.ClosedChannelException;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CompletionException;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicInteger;
+import java.util.function.Consumer;
 
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.Timeout;
@@ -40,6 +44,10 @@ import org.junit.jupiter.params.provider.ValueSource;
 import com.linecorp.armeria.common.AggregatedHttpResponse;
 import com.linecorp.armeria.testing.junit5.common.EventLoopExtension;
 
+import io.netty.channel.ChannelHandlerContext;
+import io.netty.channel.ChannelOutboundHandlerAdapter;
+import io.netty.channel.ChannelPipeline;
+import io.netty.channel.ChannelPromise;
 import io.netty.handler.codec.http2.Http2CodecUtil;
 import io.netty.handler.codec.http2.Http2FrameTypes;
 
@@ -167,7 +175,8 @@ class Http2GoAwayTest {
                                                           Http2CodecUtil.DEFAULT_WINDOW_SIZE)
                                                   .workerGroup(eventLoop.get(), false)
                                                   .idleTimeoutMillis(0)
-                                                  .maxNumRequestsPerConnection(1)
+                                                  .maxConnectionAgeMillis(1500)
+                                                  .maxConnectionAgeJitterRate(0)
                                                   .replaceRetiringConnections(true)
                                                   .build()) {
             ss.setSoTimeout(5000);
@@ -209,6 +218,19 @@ class Http2GoAwayTest {
 
     @Test
     void pingTimeoutClosesUnhealthyConnectionWhileReplacementConnects() throws Exception {
+        final AtomicInteger numChannels = new AtomicInteger();
+        final CompletableFuture<ChannelPromise> replacementConnect = new CompletableFuture<>();
+        final Consumer<ChannelPipeline> holdReplacement = pipeline -> {
+            if (numChannels.incrementAndGet() == 2) {
+                pipeline.addFirst(new ChannelOutboundHandlerAdapter() {
+                    @Override
+                    public void connect(ChannelHandlerContext ctx, SocketAddress remote,
+                                        SocketAddress local, ChannelPromise promise) {
+                        replacementConnect.complete(promise);
+                    }
+                });
+            }
+        };
         try (ServerSocket server = new ServerSocket(0);
              ClientFactory factory = ClientFactory.builder()
                                                   .useHttp2Preface(true)
@@ -219,9 +241,12 @@ class Http2GoAwayTest {
                                                   .workerGroup(eventLoop.get(), false)
                                                   .connectTimeoutMillis(10000)
                                                   .idleTimeoutMillis(0)
-                                                  .pingIntervalMillis(1000)
-                                                  .maxNumRequestsPerConnection(1)
+                                                  .pingIntervalMillis(1500)
+                                                  .maxConnectionAgeMillis(1200)
+                                                  .maxConnectionAgeJitterRate(0)
                                                   .replaceRetiringConnections(true)
+                                                  .option(ClientFactoryOptions.CHANNEL_PIPELINE_CUSTOMIZER,
+                                                          holdReplacement)
                                                   .build()) {
             server.setSoTimeout(5000);
             final WebClient client = WebClient.builder("h2c://127.0.0.1:" + server.getLocalPort())
@@ -234,17 +259,17 @@ class Http2GoAwayTest {
                 handleInitialExchange(in, new BufferedOutputStream(original.getOutputStream()));
                 assertThat(readFrame(in).getByte(3)).isEqualTo(Http2FrameTypes.HEADERS);
 
-                try (Socket replacement = server.accept()) {
-                    replacement.setSoTimeout(5000);
-                    final InputStream replacementIn = replacement.getInputStream();
-                    readBytes(replacementIn, Http2CodecUtil.connectionPrefaceBuf().readableBytes());
-                    assertThat(readFrame(replacementIn).getByte(3)).isEqualTo(Http2FrameTypes.SETTINGS);
-
-                    // Withhold the replacement SETTINGS and the original PING ACK.
+                final ChannelPromise replacement = replacementConnect.get(5, TimeUnit.SECONDS);
+                try {
+                    // Leave the replacement pending and withhold the original PING ACK.
                     assertThat(readFrame(in).getByte(3)).isEqualTo(Http2FrameTypes.PING);
                     assertThat(readFrame(in).getByte(3)).isEqualTo(Http2FrameTypes.GO_AWAY);
                     assertThat(in.read()).isEqualTo(-1);
                     assertThatThrownBy(response::join).isInstanceOf(CompletionException.class);
+                    assertThat(replacement.isDone()).isFalse();
+                } finally {
+                    replacement.tryFailure(new ClosedChannelException());
+                    replacement.channel().close();
                 }
             }
         }

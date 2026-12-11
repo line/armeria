@@ -28,6 +28,7 @@ import org.slf4j.LoggerFactory;
 import com.google.common.annotations.VisibleForTesting;
 import com.google.common.base.Stopwatch;
 
+import com.linecorp.armeria.common.ShuttingDownException;
 import com.linecorp.armeria.common.annotation.Nullable;
 import com.linecorp.armeria.common.util.Exceptions;
 import com.linecorp.armeria.common.util.UnmodifiableFuture;
@@ -246,26 +247,20 @@ public abstract class AbstractKeepAliveHandler implements KeepAliveHandler {
 
     @Override
     public final void increaseNumRequests() {
+        ++currentNumRequests;
         if (maxNumRequestsPerConnection <= 0 || disconnectWhenFinished) {
             return;
         }
-        // The HTTP/2 upgrade request can reach the limit before the handler is initialized.
-        final ChannelHandlerContext ctx = this.ctx;
-        if (++currentNumRequests >= maxNumRequestsPerConnection && ctx != null) {
-            final long maxNumRequests = maxNumRequestsPerConnection;
-            disableRequestLimit();
-            new MaxNumRequestsExceededTask(ctx, maxNumRequests).run();
+        if (currentNumRequests == maxNumRequestsPerConnection) {
+            final ChannelHandlerContext ctx = this.ctx;
+            assert ctx != null;
+            new MaxNumRequestsExceededTask(ctx, maxNumRequestsPerConnection).run();
         }
-    }
-
-    private void disableRequestLimit() {
-        currentNumRequests = 0;
-        maxNumRequestsPerConnection = 0;
     }
 
     private CompletableFuture<Void> startReplacement() {
         replacementInProgress = true;
-        disableRequestLimit();
+        maxNumRequestsPerConnection = 0;
         cancelRetirementTimers();
         try {
             return connectReplacement();
@@ -419,7 +414,8 @@ public abstract class AbstractKeepAliveHandler implements KeepAliveHandler {
                 return;
             }
 
-            if (disconnectWhenFinished || !canBeReplaced()) {
+            // Skip unused connections to avoid repeated replacements without application traffic.
+            if (currentNumRequests == 0 || disconnectWhenFinished || !canBeReplaced()) {
                 run(ctx);
                 return;
             }
@@ -427,7 +423,10 @@ public abstract class AbstractKeepAliveHandler implements KeepAliveHandler {
             startReplacement().handle((unused, cause) -> {
                 replacementInProgress = false;
                 if (cause != null) {
-                    logger.warn("{} Failed to open a replacement connection", channel, Exceptions.peel(cause));
+                    final Throwable peeledCause = Exceptions.peel(cause);
+                    if (!(peeledCause instanceof ShuttingDownException)) {
+                        logger.warn("{} Failed to open a replacement connection", channel, peeledCause);
+                    }
                 }
                 if (!closed && ctx.channel().isOpen()) {
                     run(ctx);
