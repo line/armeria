@@ -46,6 +46,7 @@ const sidebars: SidebarsConfig = {
         'server/multipart',
         'server/timeouts',
         'server/graceful-shutdown',
+        'server/management',
       ],
     },
     {
