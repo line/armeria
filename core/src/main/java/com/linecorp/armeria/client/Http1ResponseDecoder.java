@@ -93,7 +93,7 @@ final class Http1ResponseDecoder extends AbstractHttpResponseDecoder implements 
             keepAliveHandler = new Http1ClientKeepAliveHandler(
                     channel, this, keepAliveTimer, idleTimeoutMillis,
                     pingIntervalMillis, maxConnectionAgeMillis, maxConnectionAgeJitterRate,
-                    maxNumRequestsPerConnection,
+                    clientFactory.replacementEnabled(), maxNumRequestsPerConnection,
                     keepAliveOnPing);
         } else {
             keepAliveHandler = new NoopKeepAliveHandler();

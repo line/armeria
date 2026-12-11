@@ -101,6 +101,7 @@ final class HttpClientFactory implements ClientFactory {
     private final long pingIntervalMillis;
     private final long maxConnectionAgeMillis;
     private final double maxConnectionAgeJitterRate;
+    private final boolean replacementEnabled;
     private final int maxNumRequestsPerConnection;
     private final boolean useHttp2Preface;
     private final boolean useHttp2WithoutAlpn;
@@ -187,6 +188,7 @@ final class HttpClientFactory implements ClientFactory {
         http1HeaderNaming = options.http1HeaderNaming();
         maxConnectionAgeMillis = options.maxConnectionAgeMillis();
         maxConnectionAgeJitterRate = options.maxConnectionAgeJitterRate();
+        replacementEnabled = options.replaceRetiringConnections();
         maxNumRequestsPerConnection = options.maxNumRequestsPerConnection();
         channelPipelineCustomizer = options.channelPipelineCustomizer();
         this.autoCloseConnectionPoolListener = autoCloseConnectionPoolListener;
@@ -269,6 +271,10 @@ final class HttpClientFactory implements ClientFactory {
 
     double maxConnectionAgeJitterRate() {
         return maxConnectionAgeJitterRate;
+    }
+
+    boolean replacementEnabled() {
+        return replacementEnabled;
     }
 
     int maxNumRequestsPerConnection() {

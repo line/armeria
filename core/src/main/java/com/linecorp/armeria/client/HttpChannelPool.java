@@ -52,11 +52,15 @@ import com.linecorp.armeria.common.ClosedSessionException;
 import com.linecorp.armeria.common.NonBlocking;
 import com.linecorp.armeria.common.SerializationFormat;
 import com.linecorp.armeria.common.SessionProtocol;
+import com.linecorp.armeria.common.ShuttingDownException;
 import com.linecorp.armeria.common.annotation.Nullable;
+import com.linecorp.armeria.common.logging.ClientConnectionTimings;
 import com.linecorp.armeria.common.logging.ClientConnectionTimingsBuilder;
 import com.linecorp.armeria.common.util.AsyncCloseable;
 import com.linecorp.armeria.common.util.AsyncCloseableSupport;
 import com.linecorp.armeria.common.util.DomainSocketAddress;
+import com.linecorp.armeria.common.util.Exceptions;
+import com.linecorp.armeria.common.util.UnmodifiableFuture;
 import com.linecorp.armeria.internal.client.HttpSession;
 import com.linecorp.armeria.internal.client.PooledChannel;
 import com.linecorp.armeria.internal.common.ConnectionEventListener;
@@ -316,6 +320,34 @@ final class HttpChannelPool implements AsyncCloseable {
             connect(desiredProtocol, serializationFormat, key, promise, timingsBuilder);
         }
         return promise;
+    }
+
+    /**
+     * Opens a new connection for {@code key} with no request behind it, so that requests move to it before
+     * an existing connection retires. Uses the normal acquisition path, including sharing a pending
+     * HTTP/2 acquisition and opening a connection if sharing fails.
+     */
+    CompletableFuture<Void> connectReplacement(SessionProtocol desiredProtocol,
+                                               SerializationFormat serializationFormat, PoolKey key) {
+        assert eventLoop.inEventLoop();
+        if (closeable.isClosing()) {
+            return UnmodifiableFuture.exceptionallyCompletedFuture(ShuttingDownException.get());
+        }
+
+        return acquireLater(desiredProtocol, serializationFormat, key, ClientConnectionTimings.builder())
+                .handle((pch, cause) -> {
+                    if (cause != null) {
+                        return Exceptions.throwUnsafely(cause);
+                    }
+                    // An acquired channel has a response reserved for the request that acquired it, but
+                    // a replacement has no such request.
+                    HttpSession.get(pch.get()).decrementNumUnfinishedResponses();
+                    if (!pch.protocol().isMultiplex()) {
+                        // An HTTP/1 channel enters the pool when it is released.
+                        pch.release();
+                    }
+                    return null;
+                });
     }
 
     /**

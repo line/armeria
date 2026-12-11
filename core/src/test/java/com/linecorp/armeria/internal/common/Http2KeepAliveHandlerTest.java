@@ -66,6 +66,7 @@ class Http2KeepAliveHandlerTest {
                 channel, frameWriter, "test", NoopMeterRegistry.get().timer(""),
                 idleTimeoutMillis, pingIntervalMillis,
                 /* maxConnectionAgeMillis */ 0, /* maxConnectionAgeJitterRate */ 0.0,
+                /* replacementEnabled */ false,
                 /* maxNumRequestsPerConnection */ 0,
                 keepAliveOnPing, ConnectionEventListener.NOOP) {
             @Override

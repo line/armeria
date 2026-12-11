@@ -24,6 +24,8 @@ import static org.mockito.Mockito.spy;
 import static org.mockito.Mockito.when;
 
 import java.time.Duration;
+import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.CompletionException;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicLong;
@@ -36,17 +38,25 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.RegisterExtension;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.CsvSource;
+import org.junit.jupiter.params.provider.ValueSource;
 import org.mockito.junit.jupiter.MockitoSettings;
 import org.mockito.quality.Strictness;
+import org.slf4j.LoggerFactory;
 
 import com.google.common.base.Stopwatch;
 import com.google.common.collect.ImmutableList;
 
+import com.linecorp.armeria.common.ShuttingDownException;
 import com.linecorp.armeria.common.metric.MoreMeters;
+import com.linecorp.armeria.common.util.UnmodifiableFuture;
 import com.linecorp.armeria.internal.common.AbstractKeepAliveHandler.PingState;
 import com.linecorp.armeria.internal.testing.FlakyTest;
 import com.linecorp.armeria.testing.junit5.common.EventLoopExtension;
 
+import ch.qos.logback.classic.Level;
+import ch.qos.logback.classic.Logger;
+import ch.qos.logback.classic.spi.ILoggingEvent;
+import ch.qos.logback.core.AppenderBase;
 import io.micrometer.core.instrument.MeterRegistry;
 import io.micrometer.core.instrument.Timer;
 import io.micrometer.core.instrument.simple.SimpleMeterRegistry;
@@ -90,12 +100,83 @@ class KeepAliveHandlerTest {
         channel.finish();
     }
 
+    @ParameterizedTest
+    @ValueSource(booleans = { true, false })
+    void logsReplacementFailureUnlessShuttingDown(boolean shuttingDown) throws Exception {
+        final Throwable cause = shuttingDown ? ShuttingDownException.get()
+                                             : new IllegalStateException("replacement failed");
+        final AtomicInteger replacementAttempts = new AtomicInteger();
+        final CompletableFuture<Void> retired = new CompletableFuture<>();
+        final AbstractKeepAliveHandler keepAliveHandler =
+                new Http1KeepAliveHandler(channel, "client", keepAliveTimer, 0, 0, 1, 0.0, true, 0, false,
+                                          ConnectionEventListener.NOOP) {
+                    @Override
+                    protected ChannelFuture writePing(ChannelHandlerContext ctx) {
+                        return ctx.channel().newSucceededFuture();
+                    }
+
+                    @Override
+                    protected boolean pingResetsPreviousPing() {
+                        return false;
+                    }
+
+                    @Override
+                    protected boolean hasRequestsInProgress(ChannelHandlerContext ctx) {
+                        return true;
+                    }
+
+                    @Override
+                    protected boolean canBeReplaced() {
+                        return true;
+                    }
+
+                    @Override
+                    protected CompletableFuture<Void> connectReplacement() {
+                        replacementAttempts.incrementAndGet();
+                        return UnmodifiableFuture.exceptionallyCompletedFuture(new CompletionException(cause));
+                    }
+
+                    @Override
+                    public void disconnectWhenFinished() {
+                        super.disconnectWhenFinished();
+                        retired.complete(null);
+                    }
+                };
+
+        final Logger logger = (Logger) LoggerFactory.getLogger(AbstractKeepAliveHandler.class);
+        final AtomicInteger warnings = new AtomicInteger();
+        final AppenderBase<ILoggingEvent> appender = new AppenderBase<ILoggingEvent>() {
+            @Override
+            protected void append(ILoggingEvent event) {
+                if (event.getLevel() == Level.WARN && event.getMessage().contains("replacement connection") &&
+                    event.getArgumentArray()[0] == channel) {
+                    warnings.incrementAndGet();
+                }
+            }
+        };
+        appender.start();
+        logger.addAppender(appender);
+        try {
+            eventLoop.get().submit(() -> {
+                keepAliveHandler.initialize(ctx);
+                keepAliveHandler.increaseNumRequests();
+            }).syncUninterruptibly();
+            retired.get(5, TimeUnit.SECONDS);
+            assertThat(keepAliveHandler.needsDisconnection()).isTrue();
+            assertThat(replacementAttempts).hasValue(1);
+            assertThat(warnings).hasValue(shuttingDown ? 0 : 1);
+        } finally {
+            logger.detachAppender(appender);
+            appender.stop();
+        }
+    }
+
     @Test
     void testIdle() {
         final AtomicInteger counter = new AtomicInteger();
 
         final AbstractKeepAliveHandler idleTimeoutScheduler =
-                new AbstractKeepAliveHandler(channel, "test", keepAliveTimer, 1000, 0, 0, 0.0, 0, false,
+                new AbstractKeepAliveHandler(channel, "test", keepAliveTimer, 1000, 0, 0, 0.0, false, 0, false,
                                              ConnectionEventListener.NOOP) {
 
                     @Override
@@ -139,7 +220,7 @@ class KeepAliveHandlerTest {
         final Stopwatch stopwatch = Stopwatch.createStarted();
 
         final AbstractKeepAliveHandler idleTimeoutScheduler =
-                new AbstractKeepAliveHandler(channel, "test", keepAliveTimer, 0, 1000, 0, 0.0, 0, false,
+                new AbstractKeepAliveHandler(channel, "test", keepAliveTimer, 0, 1000, 0, 0.0, false, 0, false,
                                              ConnectionEventListener.NOOP) {
 
                     @Override
@@ -180,7 +261,7 @@ class KeepAliveHandlerTest {
         final long maxConnectionAgeMillis = 0;
         final AbstractKeepAliveHandler
                 keepAliveHandler = new AbstractKeepAliveHandler(channel, "test", keepAliveTimer, 0, 0,
-                                                                maxConnectionAgeMillis, 0.0, 0, false,
+                                                                maxConnectionAgeMillis, 0.0, false, 0, false,
                                                                 ConnectionEventListener.NOOP) {
             @Override
             public boolean isHttp2() {
@@ -216,7 +297,7 @@ class KeepAliveHandlerTest {
         final long maxConnectionAgeMillis = 500;
         final AbstractKeepAliveHandler
                 keepAliveHandler = new AbstractKeepAliveHandler(channel, "test", keepAliveTimer, 0, 0,
-                                                                maxConnectionAgeMillis, 0.0, 0, false,
+                                                                maxConnectionAgeMillis, 0.0, false, 0, false,
                                                                 ConnectionEventListener.NOOP) {
             @Override
             public boolean isHttp2() {
@@ -256,7 +337,7 @@ class KeepAliveHandlerTest {
 
         final AbstractKeepAliveHandler pingScheduler =
                 new AbstractKeepAliveHandler(channel, "test", keepAliveTimer, 0,
-                                             pingInterval, 0, 0.0, 0, false,
+                                             pingInterval, 0, 0.0, false, 0, false,
                                              ConnectionEventListener.NOOP) {
 
                     @Override
@@ -306,7 +387,7 @@ class KeepAliveHandlerTest {
 
         final AbstractKeepAliveHandler idleTimeoutScheduler =
                 new AbstractKeepAliveHandler(channel, "test", keepAliveTimer, idleTimeout,
-                                             0, 0, 0.0, 0, false, ConnectionEventListener.NOOP) {
+                                             0, 0, 0.0, false, 0, false, ConnectionEventListener.NOOP) {
 
                     @Override
                     public boolean isHttp2() {
@@ -358,7 +439,7 @@ class KeepAliveHandlerTest {
 
         final AbstractKeepAliveHandler idleTimeoutScheduler =
                 new AbstractKeepAliveHandler(channel, "test", keepAliveTimer, idleTimeout,
-                                             0, 0, 0.0, 0, keepAliveOnPing,
+                                             0, 0, 0.0, false, 0, keepAliveOnPing,
                                              ConnectionEventListener.NOOP) {
 
                     @Override
@@ -410,7 +491,7 @@ class KeepAliveHandlerTest {
 
         final AbstractKeepAliveHandler keepAliveHandler =
                 new AbstractKeepAliveHandler(channel, "test", keepAliveTimer, idleTimeout, pingInterval,
-                                             maxConnectionAgeMillis, 0.0, 0, false,
+                                             maxConnectionAgeMillis, 0.0, false, 0, false,
                                              ConnectionEventListener.NOOP) {
                     @Override
                     public boolean isHttp2() {
@@ -465,7 +546,7 @@ class KeepAliveHandlerTest {
         final int maxNumRequestsPerConnection = 0;
         final AbstractKeepAliveHandler keepAliveHandler =
                 new AbstractKeepAliveHandler(channel, "test", keepAliveTimer, idleTimeout, pingInterval,
-                                             maxConnectionAgeMillis, 0.0,
+                                             maxConnectionAgeMillis, 0.0, false,
                                              maxNumRequestsPerConnection, false,
                                              ConnectionEventListener.NOOP) {
                     @Override
@@ -524,7 +605,7 @@ class KeepAliveHandlerTest {
         final ChannelPromise promise = channel.newPromise();
         final AbstractKeepAliveHandler keepAliveHandler =
                 new AbstractKeepAliveHandler(channel, "test", keepAliveTimer, idleTimeout, pingInterval,
-                                             maxConnectionAgeMillis, 0.0,
+                                             maxConnectionAgeMillis, 0.0, false,
                                              maxNumRequestsPerConnection, false,
                                              ConnectionEventListener.NOOP) {
                     @Override
