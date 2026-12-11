@@ -263,10 +263,7 @@ includeWithFlags ':it:internal-logging',                       'java', 'relocate
 includeWithFlags ':it:jackson-provider',                       'java', 'relocate'
 includeWithFlags ':it:kotlin',                                 'java', 'relocate', 'kotlin'
 includeWithFlags ':it:retrofit2-kotlin',                        'java', 'relocate', 'kotlin'
-def buildJdkVersion = providers.gradleProperty('buildJdkVersion').getOrElse(JavaVersion.current().majorVersion)
-if (buildJdkVersion.toInteger() >= 21) {
-    includeWithFlags ':it:retrofit2-virtual-threads',            'java21'
-}
+includeWithFlags ':it:retrofit2-virtual-threads',                'java21'
 includeWithFlags ':it:kotlin-compat',                          'java'
 includeWithFlags ':it:kubernetes-chaos-tests',                 'java11', 'relocate'
 includeWithFlags ':it:logback1.4',                             'java11', 'relocate'
