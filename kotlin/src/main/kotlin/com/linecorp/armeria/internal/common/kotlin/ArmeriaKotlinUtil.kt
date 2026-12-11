@@ -25,6 +25,11 @@ import java.lang.reflect.Field
 import java.lang.reflect.Method
 import java.lang.reflect.Parameter
 import java.lang.reflect.Type
+import java.util.function.BiFunction
+import java.util.function.Function
+import kotlin.reflect.KClass
+import kotlin.reflect.KVisibility
+import kotlin.reflect.full.primaryConstructor
 import kotlin.reflect.full.valueParameters
 import kotlin.reflect.jvm.javaType
 import kotlin.reflect.jvm.jvmErasure
@@ -114,3 +119,20 @@ internal fun isMarkedNullable(element: AnnotatedElement): Boolean =
  * Returns true if the [Class] is a Kotlin data class.
  */
 internal fun isData(clazz: Class<*>): Boolean = clazz.kotlin.isData
+
+internal fun valueClassConverter(
+    clazz: Class<*>,
+    converter: BiFunction<String, Class<*>, *>,
+): Function<String, *>? {
+    val type = clazz.kotlin
+    if (!type.isValue) return null
+
+    val constructor = type.primaryConstructor ?: return null
+    if (constructor.visibility != KVisibility.PUBLIC) return null
+
+    val parameterType = constructor.parameters.singleOrNull()?.type ?: return null
+    if (parameterType.arguments.isNotEmpty()) return null
+
+    val underlyingType = (parameterType.classifier as? KClass<*>)?.java ?: return null
+    return Function { value -> constructor.call(converter.apply(value, underlyingType)) }
+}
