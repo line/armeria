@@ -52,10 +52,12 @@ import com.google.common.collect.ImmutableMap;
 import com.linecorp.armeria.client.RefreshingAddressResolver.CacheEntry;
 import com.linecorp.armeria.client.endpoint.dns.TestDnsServer;
 import com.linecorp.armeria.client.retry.Backoff;
+import com.linecorp.armeria.common.HttpResponse;
 import com.linecorp.armeria.common.annotation.Nullable;
 import com.linecorp.armeria.common.prometheus.PrometheusMeterRegistries;
 import com.linecorp.armeria.internal.client.dns.ByteArrayDnsRecord;
 import com.linecorp.armeria.internal.client.dns.DnsQuestionWithoutTrailingDot;
+import com.linecorp.armeria.server.Server;
 import com.linecorp.armeria.testing.junit5.common.EventLoopExtension;
 
 import io.netty.channel.ChannelHandlerContext;
@@ -69,6 +71,7 @@ import io.netty.handler.codec.dns.DnsRecord;
 import io.netty.handler.codec.dns.DnsRecordType;
 import io.netty.handler.codec.dns.DnsSection;
 import io.netty.resolver.AddressResolver;
+import io.netty.resolver.AddressResolverGroup;
 import io.netty.resolver.ResolvedAddressTypes;
 import io.netty.resolver.dns.DnsErrorCauseException;
 import io.netty.resolver.dns.DnsServerAddressStreamProvider;
@@ -91,7 +94,7 @@ class RefreshingAddressResolverTest {
                 new DefaultDnsResponse(0).addRecord(ANSWER, newAddressRecord("bar.com.", "1.2.3.4"))))
         ) {
             final EventLoop eventLoop = eventLoopExtension.get();
-            try (RefreshingAddressResolverGroup group = builder(server).build(eventLoop)) {
+            try (RefreshingAddressResolverGroup group = builder(server).buildRefreshing(eventLoop)) {
                 final AddressResolver<InetSocketAddress> resolver = group.getResolver(eventLoop);
                 final Future<InetSocketAddress> foo = resolver.resolve(
                         InetSocketAddress.createUnresolved("foo.com", 36462));
@@ -135,7 +138,7 @@ class RefreshingAddressResolverTest {
         ) {
             final EventLoop eventLoop = eventLoopExtension.get();
             final DnsResolverGroupBuilder builder = builder(server);
-            try (RefreshingAddressResolverGroup group = builder.build(eventLoop)) {
+            try (RefreshingAddressResolverGroup group = builder.buildRefreshing(eventLoop)) {
                 final AddressResolver<InetSocketAddress> resolver = group.getResolver(eventLoop);
 
                 final Future<InetSocketAddress> foo = resolver.resolve(
@@ -157,7 +160,7 @@ class RefreshingAddressResolverTest {
                 new DefaultDnsResponse(0).addRecord(ANSWER, newAddressRecord("baz.com.", "1.1.1.1", 1))))
         ) {
             final EventLoop eventLoop = eventLoopExtension.get();
-            try (RefreshingAddressResolverGroup group = builder(server).build(eventLoop)) {
+            try (RefreshingAddressResolverGroup group = builder(server).buildRefreshing(eventLoop)) {
                 final AddressResolver<InetSocketAddress> resolver = group.getResolver(eventLoop);
 
                 final long start = System.nanoTime();
@@ -199,7 +202,7 @@ class RefreshingAddressResolverTest {
             final EventLoop eventLoop = eventLoopExtension.get();
             final DnsResolverGroupBuilder builder = builder(server);
             builder.autoRefreshBackoff(Backoff.ofDefault().withMaxAttempts(1));
-            try (RefreshingAddressResolverGroup group = builder.build(eventLoop)) {
+            try (RefreshingAddressResolverGroup group = builder.buildRefreshing(eventLoop)) {
                 final AddressResolver<InetSocketAddress> resolver = group.getResolver(eventLoop);
 
                 final long start = System.nanoTime();
@@ -238,7 +241,7 @@ class RefreshingAddressResolverTest {
                 new DefaultDnsResponse(0).addRecord(ANSWER, newAddressRecord("foo.com.", "1.1.1.1"))))
         ) {
             final EventLoop eventLoop = eventLoopExtension.get();
-            final RefreshingAddressResolverGroup group = builder(server).build(eventLoop);
+            final RefreshingAddressResolverGroup group = builder(server).buildRefreshing(eventLoop);
             final AddressResolver<InetSocketAddress> resolver = group.getResolver(eventLoop);
             final Future<InetSocketAddress> foo = resolver.resolve(
                     InetSocketAddress.createUnresolved("foo.com", 36462));
@@ -262,7 +265,7 @@ class RefreshingAddressResolverTest {
                     builder(false, server).negativeTtl(600)
                                           .queryTimeoutMillis(1000)
                                           .searchDomains(ImmutableList.of());
-            try (RefreshingAddressResolverGroup group = builder.build(eventLoop)) {
+            try (RefreshingAddressResolverGroup group = builder.buildRefreshing(eventLoop)) {
                 final AddressResolver<InetSocketAddress> resolver = group.getResolver(eventLoop);
 
                 final Future<InetSocketAddress> future = resolver.resolve(
@@ -288,6 +291,56 @@ class RefreshingAddressResolverTest {
                 // Because it is NXDOMAIN, the result is cached.
                 assertThat(cache.estimatedSize()).isOne();
             }
+        }
+    }
+
+    @Test
+    void buildPublicAddressResolverGroup() {
+        try (TestDnsServer server = new TestDnsServer(ImmutableMap.of(
+                new DefaultDnsQuestion("foo.com.", A),
+                new DefaultDnsResponse(0).addRecord(ANSWER, newAddressRecord("foo.com.", "1.1.1.1"))))
+        ) {
+            final EventLoop eventLoop = eventLoopExtension.get();
+            // Only the public type is used so that this test fails if the API is not usable by users.
+            final AddressResolverGroup<InetSocketAddress> group = builder(server).build(eventLoop);
+            try {
+                final AddressResolver<InetSocketAddress> resolver = group.getResolver(eventLoop);
+                final Future<InetSocketAddress> foo = resolver.resolve(
+                        InetSocketAddress.createUnresolved("foo.com", 36462));
+                assertIpAddress(foo).isEqualTo("1.1.1.1");
+                assertPort(foo).isEqualTo(36462);
+            } finally {
+                group.close();
+            }
+        }
+    }
+
+    @Test
+    void buildWithNullEventLoopGroup() {
+        assertThat(catchThrowable(() -> new DnsResolverGroupBuilder().build(null)))
+                .isInstanceOf(NullPointerException.class)
+                .hasMessageContaining("eventLoopGroup");
+    }
+
+    @Test
+    void useBuiltAddressResolverGroupInClientFactory() {
+        final Server server = Server.builder()
+                                    .http(0)
+                                    .service("/", (ctx, req) -> HttpResponse.of("OK"))
+                                    .build();
+        server.start().join();
+        try (TestDnsServer dnsServer = new TestDnsServer(ImmutableMap.of(
+                new DefaultDnsQuestion("foo.com.", A),
+                new DefaultDnsResponse(0).addRecord(ANSWER, newAddressRecord("foo.com.", "127.0.0.1"))));
+             ClientFactory factory = ClientFactory.builder()
+                                                  .addressResolverGroupFactory(builder(dnsServer)::build)
+                                                  .build()) {
+            final WebClient client = WebClient.builder("http://foo.com:" + server.activeLocalPort())
+                                              .factory(factory)
+                                              .build();
+            assertThat(client.blocking().get("/").contentUtf8()).isEqualTo("OK");
+        } finally {
+            server.stop().join();
         }
     }
 
@@ -324,7 +377,7 @@ class RefreshingAddressResolverTest {
             final DnsResolverGroupBuilder builder = builder(server1, server2)
                     .queryTimeoutMillis(1000)
                     .resolvedAddressTypes(ResolvedAddressTypes.IPV4_PREFERRED);
-            try (RefreshingAddressResolverGroup group = builder.build(eventLoop)) {
+            try (RefreshingAddressResolverGroup group = builder.buildRefreshing(eventLoop)) {
                 final AddressResolver<InetSocketAddress> resolver = group.getResolver(eventLoop);
                 final Future<InetSocketAddress> future = resolver.resolve(
                         InetSocketAddress.createUnresolved("foo.com", 36462));
@@ -346,7 +399,7 @@ class RefreshingAddressResolverTest {
             final DnsResolverGroupBuilder builder = builder(server)
                     .queryTimeoutMillis(1000)
                     .resolvedAddressTypes(ResolvedAddressTypes.IPV4_PREFERRED);
-            try (RefreshingAddressResolverGroup group = builder.build(eventLoop)) {
+            try (RefreshingAddressResolverGroup group = builder.buildRefreshing(eventLoop)) {
                 final AddressResolver<InetSocketAddress> resolver = group.getResolver(eventLoop);
                 final Future<InetSocketAddress> future = resolver.resolve(
                         InetSocketAddress.createUnresolved("foo.com", 36462));
@@ -368,7 +421,7 @@ class RefreshingAddressResolverTest {
             final EventLoop eventLoop = eventLoopExtension.get();
             final DnsResolverGroupBuilder builder = builder(server)
                     .resolvedAddressTypes(ResolvedAddressTypes.IPV4_PREFERRED);
-            try (RefreshingAddressResolverGroup group = builder.build(eventLoop)) {
+            try (RefreshingAddressResolverGroup group = builder.buildRefreshing(eventLoop)) {
                 final AddressResolver<InetSocketAddress> resolver = group.getResolver(eventLoop);
                 final Future<InetSocketAddress> future = resolver.resolve(
                         InetSocketAddress.createUnresolved("foo.com", 36462));
@@ -390,7 +443,7 @@ class RefreshingAddressResolverTest {
             final EventLoop eventLoop = eventLoopExtension.get();
             final DnsResolverGroupBuilder builder = builder(server)
                     .resolvedAddressTypes(ResolvedAddressTypes.IPV6_PREFERRED);
-            try (RefreshingAddressResolverGroup group = builder.build(eventLoop)) {
+            try (RefreshingAddressResolverGroup group = builder.buildRefreshing(eventLoop)) {
                 final AddressResolver<InetSocketAddress> resolver = group.getResolver(eventLoop);
                 final Future<InetSocketAddress> future = resolver.resolve(
                         InetSocketAddress.createUnresolved("foo.com", 36462));
@@ -415,7 +468,7 @@ class RefreshingAddressResolverTest {
                     .serverAddressStreamProvider(dnsServerAddressStreamProvider)
                     .resolvedAddressTypes(ResolvedAddressTypes.IPV4_ONLY)
                     .dnsCache(dnsCache)
-                    .build(eventLoop);
+                    .buildRefreshing(eventLoop);
             final AddressResolver<InetSocketAddress> resolver = group.getResolver(eventLoop);
             final Cache<String, CacheEntry> cache = group.cache();
 
@@ -476,7 +529,7 @@ class RefreshingAddressResolverTest {
                     // Make foo.com.aremeria.dev take precedence.
                     .ndots(2)
                     .dnsCache(dnsCache)
-                    .build(eventLoop);
+                    .buildRefreshing(eventLoop);
             final AddressResolver<InetSocketAddress> resolver = group.getResolver(eventLoop);
             final Cache<String, CacheEntry> cache = group.cache();
 
@@ -544,7 +597,7 @@ class RefreshingAddressResolverTest {
             final DnsCache dnsCache = DnsCache.builder().build();
             try (RefreshingAddressResolverGroup group = builder(false, server).enableAutoRefresh(false)
                                                                               .dnsCache(dnsCache)
-                                                                              .build(eventLoop)) {
+                                                                              .buildRefreshing(eventLoop)) {
                 final AddressResolver<InetSocketAddress> resolver = group.getResolver(eventLoop);
                 final AtomicBoolean removed = new AtomicBoolean();
                 dnsCache.addListener(new DnsCacheListener() {
@@ -602,7 +655,7 @@ class RefreshingAddressResolverTest {
                                      return 0;
                                  })
                                  .dnsCache(dnsCache)
-                                 .build(eventLoop)) {
+                                 .buildRefreshing(eventLoop)) {
                 final AddressResolver<InetSocketAddress> resolver = group.getResolver(eventLoop);
                 final AtomicInteger removalCounter = new AtomicInteger();
                 dnsCache.addListener(new DnsCacheListener() {
@@ -678,7 +731,7 @@ class RefreshingAddressResolverTest {
                          builder(false, server)
                                  .autoRefreshTimeoutMillis(5 * 1000) // refresh for 5 seconds
                                  .dnsCache(dnsCache)
-                                 .build(eventLoop)) {
+                                 .buildRefreshing(eventLoop)) {
 
                 final AddressResolver<InetSocketAddress> resolver = group.getResolver(eventLoop);
                 final AtomicInteger removalCounter = new AtomicInteger();
@@ -738,7 +791,7 @@ class RefreshingAddressResolverTest {
                          builder(false, server)
                                  .autoRefreshTimeout(hostname -> 0)
                                  .dnsCache(dnsCache)
-                                 .build(eventLoop)) {
+                                 .buildRefreshing(eventLoop)) {
 
                 final AddressResolver<InetSocketAddress> resolver = group.getResolver(eventLoop);
                 final AtomicInteger removalCounter = new AtomicInteger();
@@ -790,7 +843,7 @@ class RefreshingAddressResolverTest {
                          builder(false, server)
                                  .autoRefreshTimeoutMillis(5 * 1000) // refresh for 5 seconds
                                  .dnsCache(dnsCache)
-                                 .build(eventLoop)) {
+                                 .buildRefreshing(eventLoop)) {
 
                 final AddressResolver<InetSocketAddress> resolver = group.getResolver(eventLoop);
                 final AtomicInteger removalCounter = new AtomicInteger();
@@ -859,7 +912,7 @@ class RefreshingAddressResolverTest {
             try (RefreshingAddressResolverGroup group =
                          builder(false, server)
                                  .dnsCache(dnsCache)
-                                 .build(eventLoop)) {
+                                 .buildRefreshing(eventLoop)) {
                 final AddressResolver<InetSocketAddress> resolver = group.getResolver(eventLoop);
                 final AtomicInteger removalCounter = new AtomicInteger();
                 final AtomicInteger evictionCounter = new AtomicInteger();
@@ -915,7 +968,7 @@ class RefreshingAddressResolverTest {
                                           .build();
         try (RefreshingAddressResolverGroup group = new DnsResolverGroupBuilder()
                 .dnsCache(dnsCache)
-                .build(eventLoop)) {
+                .buildRefreshing(eventLoop)) {
             final AddressResolver<InetSocketAddress> resolver = group.getResolver(eventLoop);
             resolver.close();
             final DefaultDnsCache defaultDnsCache = (DefaultDnsCache) dnsCache;
