@@ -1,0 +1,278 @@
+---
+date: 2026-12-11
+---
+
+# v1.44.0
+
+## 🌟 New features
+
+- **JSON Client Methods**: You can now send Java objects as JSON with
+  [WebClient#postJson(String,Object)](type) and the corresponding PUT, PATCH and
+  [BlockingWebClient](type) methods. Overloads accept a custom Jackson `ObjectMapper`.
+  You can also create requests with [HttpRequest#ofJson(HttpMethod,String,Object)](type).
+  #3707 #6984
+  ```java
+  WebClient client = WebClient.of("https://api.example.com");
+  Map<String, String> payload =
+      Collections.singletonMap("name", "Armeria");
+  HttpResponse response =
+      client.postJson("/items", payload); // 👈👈👈
+  ```
+- **Least-Request Load Balancing**: [EndpointSelectionStrategy#p2cLeastRequest()](type)
+  samples two endpoints and selects the one with fewer active requests. xDS clients also
+  support `LEAST_REQUEST`. [EndpointSelectionStats](type) exposes active and total request
+  attempt counts for each endpoint. #7171
+  ```java
+  EndpointGroup endpoints = EndpointGroup.of(
+      EndpointSelectionStrategy.p2cLeastRequest(), // 👈👈👈
+      Endpoint.of("backend-a.example.com", 443),
+      Endpoint.of("backend-b.example.com", 443));
+  WebClient client = WebClient.builder(SessionProtocol.HTTPS, endpoints)
+                              .build();
+  ```
+  Custom endpoint groups must provide statistics through
+  [EndpointGroup#selectionStats()](type) to use this strategy. Slow start is not supported.
+- **Client Connection Replacement**: You can now keep a healthy HTTP/1 or HTTP/2 connection
+  usable while a replacement connects after the maximum age or request count is reached.
+  Enable this with [ClientFactoryBuilder#replaceRetiringConnections(boolean)](type);
+  it is disabled by default. Replacements reuse the resolved endpoint and proxy settings.
+  #7131 #7132
+  ```java
+  ClientFactory factory =
+      ClientFactory.builder()
+                   .maxConnectionAge(Duration.ofHours(1))
+                   .replaceRetiringConnections(true) // 👈👈👈
+                   .build();
+  ```
+- **Per-Request Log Names**: You can now set request log names using
+  [RequestOptionsBuilder#name(String,String)](type) or fluent request preparations.
+  Names are available to decorators and carried into retry and redirect attempts. #7143
+  ```java
+  WebClient client = WebClient.of("https://api.example.com");
+  HttpResponse response = client.prepare()
+                                .get("/items")
+                                .name("CatalogService", "listItems") // 👈👈👈
+                                .execute();
+  ```
+- **Sensitive Header Redaction**: [DocService](type) now redacts `Authorization` values
+  from debug-page URLs, keeping them out of browser history. Customize the header names with
+  [DocServiceBuilder#sensitiveHeaders(Iterable)](type). Redacted values must be re-entered
+  after reloading the page. #7074
+  ```java
+  DocService docs = DocService.builder()
+      .sensitiveHeaders(Arrays.asList( // 👈👈👈
+          HttpHeaderNames.AUTHORIZATION,
+          HttpHeaderNames.COOKIE,
+          "x-api-key"))
+      .build();
+  ```
+- **Deadlock Health Checks**: [HealthChecker#ofDeadlock(Duration)](type) periodically checks
+  for deadlocked JVM threads on a dedicated daemon thread and reports the server as unhealthy
+  when a deadlock is found. #7081
+  ```java
+  Server server = Server.builder()
+      .service("/internal/healthcheck",
+               HealthCheckService.of(
+                   HealthChecker.ofDeadlock(Duration.ofSeconds(10)))) // 👈👈👈
+      .build();
+  ```
+- **Authentication Challenges**: Set [AuthServiceBuilder#realm(String)](type) to return
+  `WWW-Authenticate` challenges for Basic, OAuth 1.0a and OAuth 2.0 authorizers using the
+  standard `Authorization` header. Custom failure handlers take precedence. #4997 #6944
+  ```java
+  ServerBuilder sb = Server.builder();
+  sb.decorator(AuthService.builder()
+                          .addBasicAuth(basicAuthorizer)
+                          .realm("My Service") // 👈👈👈
+                          .newDecorator());
+  ```
+- **Service Error Handlers**: Services can now supply a default [ServiceErrorHandler](type)
+  through [ServiceOptionsBuilder#errorHandler(ServiceErrorHandler)](type), allowing a service
+  to render exceptions in its own response format. #7089
+- **JUnit 6 Support**: The new `armeria-junit6` module provides testing extensions for Java 17
+  or later. To migrate from `armeria-junit5`, change the dependency and replace
+  `com.linecorp.armeria.testing.junit5` imports with `com.linecorp.armeria.testing.junit`.
+  See the [testing guide](/docs/advanced/unit-testing#testing-with-a-server-on-junit-6). #7191
+  ```java
+  import com.linecorp.armeria.testing.junit.server.ServerExtension; // 👈👈👈
+
+  @RegisterExtension
+  static final ServerExtension server = new ServerExtension() {
+      @Override
+      protected void configure(ServerBuilder sb) {
+          sb.service("/hello", (ctx, req) -> HttpResponse.of("Hello!"));
+      }
+  };
+  ```
+- **OpenSAML 5 Support**: The new `armeria-saml5` module supports SAML integration with
+  OpenSAML 5 on Java 17 or later. Add the Shibboleth Releases repository to resolve its
+  dependencies. #6969 #7086
+  ```groovy
+  repositories {
+      mavenCentral()
+      maven { url = uri('https://build.shibboleth.net/maven/releases/') }
+  }
+  dependencies {
+      implementation 'com.linecorp.armeria:armeria-saml5:1.44.0' // 👈👈👈
+  }
+  ```
+- **Shared Athenz Authorizers**: [AthenzService#builder(AthenzAuthorizer)](type) lets decorators
+  share keys, policies and token caches while configuring their own actions, resources and
+  token headers. Configure shared policies and caches on the authorizer. #7201
+  ```java
+  AthenzAuthorizer authorizer = AthenzAuthorizer.builder(ztsBaseClient)
+      .policyConfig(new AthenzPolicyConfig("my-domain"))
+      .build();
+  ServerBuilder sb = Server.builder();
+  sb.decorator("/users", AthenzService.builder(authorizer) // 👈👈👈
+                                    .action("read").resource("users").newDecorator());
+  sb.decorator("/orders", AthenzService.builder(authorizer)
+                                     .action("read").resource("orders").newDecorator());
+  ```
+- **xDS Upstream SNI**: xDS clients now support `auto_sni`, `auto_host_sni` and fixed `sni`,
+  including deriving SNI from a rewritten authority for IP-discovered endpoints.
+  `auto_sni_san_validation` validates certificate names against the selected SNI hostname
+  while preserving CA and certificate pin verification. #7196
+
+## 📈 Improvements
+
+- Client and server connections now apply 10% downward jitter to a configured maximum age,
+  spreading reconnections across time. Customize or disable it with
+  [ClientFactoryBuilder#maxConnectionAgeJitterRate(double)](type) or
+  [ServerBuilder#maxConnectionAgeJitterRate(double)](type). #6933
+- Synchronous Retrofit calls now respond to thread interruption, abort the HTTP response and
+  throw `InterruptedIOException`. Explicit cancellation also reaches active HTTP requests,
+  including retry and redirect attempts, and releases buffered response data. #7165
+- gRPC services with HTTP/JSON transcoding no longer build an unused default JSON marshaller,
+  reducing startup work when a custom marshaller is configured. #7161 #7198
+- Endpoint update logs now use the concrete endpoint group class as the logger name, making
+  candidate updates distinguishable from health-checked endpoint updates. #7163
+
+## 🛠️ Bug fixes
+
+- HTTP/2 requests accepted during the GOAWAY handover on server shutdown can now finish within
+  the graceful shutdown timeout instead of being aborted after the connection drain. #7076
+- Cancelling an HTTP/2 request as its response arrives no longer closes the shared connection
+  and fails unrelated in-flight requests. #7130 #7164
+- Failed connection attempts now close their underlying channels, preventing leaks and
+  event-loop CPU spikes with the Linux epoll transport. #7168 #7169
+- A long-lived [ClientFactory](type) no longer retains empty connection pool entries for every
+  endpoint it has used, preventing memory growth when endpoints change frequently. #7187 #7188
+- Concurrent health check updates no longer restore unhealthy endpoints to a
+  [HealthCheckedEndpointGroup](type) by overwriting a newer endpoint list. #7162
+- Repeated virtual host configuration no longer duplicates services or fails server building.
+  Mixing fixed-port [ServerBuilder#virtualHost(int)](type) and
+  [ServerBuilder#virtualHost(ServerPort)](type) now reuses the same builder in either order.
+  #7137 #7174
+- A server using an ephemeral port can now be stopped and restarted without an
+  `actualPort is already set` failure, and port-based hostnames reflect the newly assigned port.
+  #6544 #7084
+- Failures while initializing bound server ports now fail the startup future instead of
+  only being logged. #7084
+- [Server#stop()](type) now honors the boss event loop group's configured graceful shutdown
+  quiet period and timeout instead of using Netty's defaults. #7067 #7179
+- Valid TLS 1.3-only HTTP/2 configurations are no longer rejected for lacking a required TLS 1.2
+  cipher or for listing inactive, blacklisted TLS 1.2 ciphers. #7112 #7120 #7185
+- A service running on a separate service worker group that throws while receiving an HTTP/2
+  request body now returns `500 Internal Server Error` instead of resetting the stream with
+  `INTERNAL_ERROR`. #7061 #7126
+- Completed requests no longer remain in the active request gauge when a custom
+  [SuccessFunction](type) or metric prefix function throws during completion. #7127
+- [TransientService](type) route decorators now take effect for logging, metrics, tracing and
+  graceful shutdown. A matching transient decorator overrides the service's own transient
+  options. #7160
+- Framed gRPC calls that time out before gRPC cancellation handling is initialized now return
+  a gRPC error instead of a plain HTTP 503 mapped to `UNAVAILABLE`. #7089
+- A gRPC service relaying another service's error no longer sends duplicate `content-type`,
+  `grpc-encoding` or `grpc-accept-encoding` headers that some clients reject. #7129
+- Spring Boot WebFlux applications now include `@ControllerEndpoint` and
+  `@RestControllerEndpoint` entries in Actuator discovery links when the controller endpoints
+  are served. Controller links are omitted with a separate Spring management port. #6249 #7139
+- Retrofit invocation metadata and request log names no longer leak into independent requests
+  started by a decorator on the same thread. #7143
+- Annotated Kotlin suspend services now accept nullable value-class arguments instead of
+  incorrectly returning `400 Bad Request` for both absent and present values. #7107 #7108
+- Annotated ScalaPB services now return `400 Bad Request` instead of
+  `500 Internal Server Error` for malformed Protobuf or JSON request bodies. #4062 #7172
+- Snappy-encoded responses containing multiple frames in one data chunk now decode without an
+  `IndexOutOfBoundsException`. #7053 #7059
+
+## 📃 Documentation
+
+- Fixed the [HttpStatus](type) Javadoc link explaining the non-standard `499` status code. #7075
+
+## ☢️ Breaking changes
+
+- Jetty 9.3 is no longer supported. Upgrade to Jetty 9.4 when using `armeria-jetty9`. #7167
+- [ServiceRequestContext#findService(Class)](type) now accepts types beyond [HttpService](type),
+  changing its erased return type. Recompile callers. Direct implementations of
+  [ServiceRequestContext](type) must also implement
+  [ServiceRequestContext#transientServiceOptions()](type). #7160
+- Connections with a configured maximum age now use 90–100% of that age by default.
+  Set [ClientFactoryBuilder#maxConnectionAgeJitterRate(double)](type) or
+  [ServerBuilder#maxConnectionAgeJitterRate(double)](type) to `0.0` to disable jitter. #6933
+- Spring Boot 3 and 4 starters now depend on `armeria-logback14`. Remove direct
+  `armeria-logback` or `armeria-logback12` dependencies to avoid duplicate appender classes.
+  Use the Spring Boot BOM, or manage compatible Logback and SLF4J versions explicitly;
+  unmanaged Maven builds may otherwise select Logback 1.4.14 where Boot requires 1.5 or later.
+  #7203
+
+## ⛓ Dependencies
+
+Updated the following dependencies used by published modules: #7200
+
+- Athenz 1.12.51 → 1.12.53
+- GraphQL Java 26.1 → 26.2
+- gRPC-Java 1.85.1 → 1.86.0
+- Jackson 2.22.4 → 2.23.0
+- Jetty 12.0.40 → 12.0.42
+- JUnit 5.14.4 → 5.14.5
+- Kubernetes Client 7.7.0 → 7.9.0
+- Micrometer 1.17.2 → 1.18.0
+- Netty 4.2.19 → 4.2.22
+- OpenSAML 5.2.3 → 5.3.0
+- RE2/J 1.8 → 1.9
+- Reactor 3.8.8 → 3.9.0
+- Spring Boot 4.1.2 → 4.2.0
+- Spring Cloud Context 5.0.4 → 5.1.0
+- Spring Framework 7.0.10 → 7.1.0
+- Tomcat 9.0.123 → 9.0.124, 10.1.61 → 10.1.62
+- ZooKeeper 3.9.4 → 3.9.3 (aligned with Curator 5.9.0)
+
+## 🙇 Thank you
+
+<ThankYou usernames={[
+  '0x1306e6d',
+  'AbineshDev01',
+  'C0mbatwombat',
+  'Choi-Jung-Hyeon',
+  'Dullaz',
+  'Gautam-aman',
+  'HendyLiang27',
+  'LeeKyuHyeong',
+  'Shikugawa',
+  'Vinu2111',
+  'ateirney-nz',
+  'benmoss',
+  'blakeday',
+  'blihio',
+  'brendanw68138',
+  'cprayer',
+  'dkakkar-cflt',
+  'ghostdogpr',
+  'havefunatcode',
+  'hboon',
+  'ikhoon',
+  'imasahiro',
+  'immortalchandan',
+  'jrhee17',
+  'kdomo',
+  'minwoox',
+  'sh-cho',
+  'spotnana-dlee',
+  'trevorc',
+  'trustin',
+  'tttanikawa',
+  'yzfeng2020',
+  'zatharox'
+]} />
