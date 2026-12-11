@@ -86,9 +86,6 @@ date: 2026-12-11
                           .realm("My Service") // 👈👈👈
                           .newDecorator());
   ```
-- **Service Error Handlers**: Services can now supply a default [ServiceErrorHandler](type)
-  through [ServiceOptionsBuilder#errorHandler(ServiceErrorHandler)](type), allowing a service
-  to render exceptions in its own response format. #7089
 - **JUnit 6 Support**: The new `armeria-junit6` module provides testing extensions for Java 17
   or later. To migrate from `armeria-junit5`, change the dependency and replace
   `com.linecorp.armeria.testing.junit5` imports with `com.linecorp.armeria.testing.junit`.
@@ -181,8 +178,6 @@ date: 2026-12-11
 - [TransientService](type) route decorators now take effect for logging, metrics, tracing and
   graceful shutdown. A matching transient decorator overrides the service's own transient
   options. #7160
-- Framed gRPC calls that time out before gRPC cancellation handling is initialized now return
-  a gRPC error instead of a plain HTTP 503 mapped to `UNAVAILABLE`. #7089
 - A gRPC service relaying another service's error no longer sends duplicate `content-type`,
   `grpc-encoding` or `grpc-accept-encoding` headers that some clients reject. #7129
 - Spring Boot WebFlux applications now include `@ControllerEndpoint` and
@@ -266,7 +261,6 @@ Updated the following dependencies used by published modules: #7200
   'imasahiro',
   'immortalchandan',
   'jrhee17',
-  'kdomo',
   'minwoox',
   'sh-cho',
   'spotnana-dlee',
