@@ -125,8 +125,9 @@ includeWithFlags ':jetty11',                             'java11', 'publish', 'r
 project(':jetty11').projectDir = file('jetty/jetty11')
 includeWithFlags ':jetty12',                             'java17', 'publish', 'relocate', 'no_aggregation'
 project(':jetty12').projectDir = file('jetty/jetty12')
-includeWithFlags ':junit4',                              'java', 'publish', 'relocate'
-includeWithFlags ':junit5',                              'java', 'publish', 'relocate'
+includeWithFlags ':junit4',                              'java', 'publish', 'relocate', 'no_aggregation'
+includeWithFlags ':junit5',                              'java', 'publish', 'relocate', 'no_aggregation'
+includeWithFlags ':junit6',                              'java17', 'publish', 'relocate'
 includeWithFlags ':jsonrpc',                             'java', 'publish', 'relocate'
 includeWithFlags ':kafka',                               'java', 'publish', 'relocate', 'native'
 includeWithFlags ':kotlin',                              'java', 'publish', 'relocate', 'kotlin', 'kotlin2.2', 'native'
