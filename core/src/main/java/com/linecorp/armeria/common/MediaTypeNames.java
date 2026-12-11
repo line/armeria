@@ -375,6 +375,11 @@ public final class MediaTypeNames {
     @UnstableApi
     public static final String GIT_UPLOAD_PACK_RESULT = "application/x-git-upload-pack-result";
     /**
+     * {@value #APPLICATION_GZIP}.
+     */
+    @UnstableApi
+    public static final String APPLICATION_GZIP = "application/gzip";
+    /**
      * {@value #GZIP}.
      */
     public static final String GZIP = "application/x-gzip";
