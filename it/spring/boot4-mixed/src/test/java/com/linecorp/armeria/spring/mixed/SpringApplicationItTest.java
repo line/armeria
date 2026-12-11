@@ -36,6 +36,12 @@ class SpringApplicationItTest {
     private ApplicationContext applicationContext;
 
     @Test
+    void singleLogbackAppenderOnClasspath() {
+        assertThat(getClass().getClassLoader().resources(
+                "com/linecorp/armeria/common/logback/RequestContextExportingAppender.class")).hasSize(1);
+    }
+
+    @Test
     void contextLoads() {
         assertThat(applicationContext.getBean(ArmeriaReactiveWebServerFactory.class)).isNotNull();
         assertThatThrownBy(() -> {

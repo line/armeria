@@ -1,7 +1,7 @@
 dependencies {
     // To let a user choose between thrift and thrift0.9.
     compileOnly project(':thrift0.18')
-    implementation project(':logback')
+    implementation project(':logback14')
 
     optionalApi project(':prometheus1')
     optionalApi libs.micrometer.prometheus.legacy
