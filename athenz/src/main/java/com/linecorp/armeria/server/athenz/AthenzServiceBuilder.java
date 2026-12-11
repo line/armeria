@@ -27,7 +27,6 @@ import java.util.function.Function;
 import com.google.common.collect.ImmutableList;
 import com.google.common.collect.Iterables;
 
-import com.linecorp.armeria.client.HttpClient;
 import com.linecorp.armeria.client.athenz.ZtsBaseClient;
 import com.linecorp.armeria.common.annotation.Nullable;
 import com.linecorp.armeria.common.annotation.UnstableApi;
@@ -61,6 +60,10 @@ public final class AthenzServiceBuilder extends AbstractAthenzServiceBuilder<Ath
 
     AthenzServiceBuilder(ZtsBaseClient ztsBaseClient) {
         super(ztsBaseClient);
+    }
+
+    AthenzServiceBuilder(AthenzAuthorizer authorizer) {
+        super(authorizer);
     }
 
     /**
@@ -184,7 +187,10 @@ public final class AthenzServiceBuilder extends AbstractAthenzServiceBuilder<Ath
     }
 
     /**
-     * Returns a new {@link HttpClient} decorator that performs access checks using Athenz policies.
+     * Returns a new {@link HttpService} decorator that performs access checks using Athenz policies.
+     * If the builder was created with a {@link ZtsBaseClient}, this method creates an authorizer
+     * using the configured {@link AthenzPolicyConfig}. If it was created with an {@link AthenzAuthorizer},
+     * the decorator uses that instance.
      */
     public Function<? super HttpService, AthenzService> newDecorator() {
         final AthenzResourceProvider athenzResourceProvider = this.athenzResourceProvider;
@@ -196,7 +202,7 @@ public final class AthenzServiceBuilder extends AbstractAthenzServiceBuilder<Ath
         checkState(athenzAction != null, "action is not set");
         checkState(resourceTagValue != null, "resourceTagValue is not set");
 
-        final AthenzAuthorizer authorizer = new AthenzAuthorizer(buildAuthZpeClient());
+        final AthenzAuthorizer authorizer = buildAuthorizer();
         return delegate -> new AthenzService(
                 delegate, authorizer, athenzResourceProvider,
                 athenzAction, tokenHeaders, meterIdPrefix(), meterRegistry(), resourceTagValue);

@@ -33,6 +33,6 @@ public final class AthenzAuthorizerBuilder extends AbstractAthenzAuthorizerBuild
      * Builds a new {@link AthenzAuthorizer} based on the properties set in this builder.
      */
     public AthenzAuthorizer build() {
-        return new AthenzAuthorizer(buildAuthZpeClient());
+        return buildAuthorizer();
     }
 }

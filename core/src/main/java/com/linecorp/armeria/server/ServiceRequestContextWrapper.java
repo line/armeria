@@ -20,6 +20,7 @@ import java.net.InetAddress;
 import java.net.InetSocketAddress;
 import java.time.Duration;
 import java.util.Map;
+import java.util.Set;
 import java.util.concurrent.CompletableFuture;
 import java.util.function.Consumer;
 import java.util.function.Supplier;
@@ -94,8 +95,13 @@ public class ServiceRequestContextWrapper
 
     @Nullable
     @Override
-    public <T extends HttpService> T findService(Class<? extends T> serviceClass) {
+    public <T> T findService(Class<? extends T> serviceClass) {
         return unwrap().findService(serviceClass);
+    }
+
+    @Override
+    public Set<TransientServiceOption> transientServiceOptions() {
+        return unwrap().transientServiceOptions();
     }
 
     @Override

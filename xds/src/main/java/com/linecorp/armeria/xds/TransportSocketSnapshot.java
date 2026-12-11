@@ -31,6 +31,7 @@ import com.google.common.collect.ImmutableList;
 
 import com.linecorp.armeria.client.ClientTlsSpec;
 import com.linecorp.armeria.client.ClientTlsSpecBuilder;
+import com.linecorp.armeria.client.Endpoint;
 import com.linecorp.armeria.common.AbstractTlsSpecBuilder;
 import com.linecorp.armeria.common.TlsKeyPair;
 import com.linecorp.armeria.common.TlsPeerVerifierFactory;
@@ -62,6 +63,8 @@ public final class TransportSocketSnapshot implements Snapshot<TransportSocket> 
     @Nullable
     private final ClientTlsSpec clientTlsSpec;
     @Nullable
+    private final UpstreamTlsContext upstreamTlsContext;
+    @Nullable
     private final ServerTlsSpecSelector serverTlsSpecSelector;
 
     TransportSocketSnapshot(TransportSocket transportSocket) {
@@ -69,6 +72,7 @@ public final class TransportSocketSnapshot implements Snapshot<TransportSocket> 
         tlsCertificates = ImmutableList.of();
         validationContext = null;
         clientTlsSpec = null;
+        upstreamTlsContext = null;
         serverTlsSpecSelector = null;
     }
 
@@ -77,6 +81,7 @@ public final class TransportSocketSnapshot implements Snapshot<TransportSocket> 
                             List<TlsCertificateSnapshot> tlsCertificates,
                             Optional<CertificateValidationContextSnapshot> validationContext) {
         this.transportSocket = transportSocket;
+        this.upstreamTlsContext = upstreamTlsContext;
         this.tlsCertificates = ImmutableList.copyOf(tlsCertificates);
         this.validationContext = validationContext.orElse(null);
         final TlsCertificateSnapshot firstCert = tlsCertificates.isEmpty() ? null
@@ -93,6 +98,7 @@ public final class TransportSocketSnapshot implements Snapshot<TransportSocket> 
         this.tlsCertificates = ImmutableList.copyOf(tlsCertificates);
         this.validationContext = validationContext.orElse(null);
         clientTlsSpec = null;
+        upstreamTlsContext = null;
 
         final List<ServerTlsSpec> specs =
                 tlsCertificates.stream()
@@ -137,6 +143,19 @@ public final class TransportSocketSnapshot implements Snapshot<TransportSocket> 
      */
     public @Nullable ClientTlsSpec clientTlsSpec() {
         return clientTlsSpec;
+    }
+
+    @Nullable
+    String sniHostname(Endpoint endpoint) {
+        if (upstreamTlsContext == null) {
+            return null;
+        }
+        if (upstreamTlsContext.getAutoHostSni() &&
+            !endpoint.isIpAddrOnly() && !endpoint.isDomainSocket()) {
+            return endpoint.host();
+        }
+        final String sni = upstreamTlsContext.getSni();
+        return sni.isEmpty() ? null : sni;
     }
 
     /**
@@ -209,7 +228,8 @@ public final class TransportSocketSnapshot implements Snapshot<TransportSocket> 
                             "Set 'system_root_certs: \\{}' or provide trusted_ca.");
                 verifiersBuilder.add(TlsPeerVerifierFactory.noVerify());
             }
-            final List<TlsPeerVerifierFactory> verifierFactories = validationContext.peerVerifierFactories();
+            final List<TlsPeerVerifierFactory> verifierFactories =
+                    validationContext.peerVerifierFactories(autoSniSanValidation);
             if (!verifierFactories.isEmpty()) {
                 verifiersBuilder.addAll(verifierFactories);
             }

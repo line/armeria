@@ -360,7 +360,9 @@ public void b() { ... }
 
 ## Use JUnit 5 instead of JUnit 4 for testing
 
-We support both [JUnit 4](https://junit.org/junit4/) and [JUnit 5](https://junit.org/junit5/) for testing, but we recommend to use JUnit 5.
+Armeria supports [JUnit 4](https://junit.org/junit4/) rules and
+[JUnit 5](https://junit.org/junit5/) extensions. Use JUnit 5 for new tests that run on Java 8.
+Armeria also provides [JUnit 6 extensions for Java 17 or later](/docs/advanced/unit-testing#testing-with-a-server-on-junit-6).
 
 ```java
 // Imports of JUnit5, Good
