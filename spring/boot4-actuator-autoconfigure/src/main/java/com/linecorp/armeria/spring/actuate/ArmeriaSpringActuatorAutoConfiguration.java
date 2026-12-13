@@ -192,12 +192,12 @@ public class ArmeriaSpringActuatorAutoConfiguration {
             final Collection<ExposableWebEndpoint> endpoints = endpointsSupplier.getEndpoints();
             final ImmutableList.Builder<ExposableEndpoint<?>> linkableEndpointsBuilder =
                     ImmutableList.<ExposableEndpoint<?>>builder().addAll(endpoints);
-            // Spring Boot serves controller endpoints only when the management port is the same.
-            if (ManagementPortType.get(environment) != ManagementPortType.DIFFERENT) {
-                controllerEndpointsSupplier.ifAvailable(
-                        supplier -> linkableEndpointsBuilder.addAll(supplier.getEndpoints()));
-            }
-            final List<ExposableEndpoint<?>> linkableEndpoints = linkableEndpointsBuilder.build();
+            controllerEndpointsSupplier.ifAvailable(
+                    supplier -> linkableEndpointsBuilder.addAll(supplier.getEndpoints()));
+            final List<ExposableEndpoint<?>> endpointsWithControllers = linkableEndpointsBuilder.build();
+            // With a different management port, Spring Boot serves controller endpoints only on that port.
+            final boolean differentManagementPort =
+                    ManagementPortType.get(environment) == ManagementPortType.DIFFERENT;
 
             final ImmutableList.Builder<Map.Entry<EndpointMapping, Integer>> endpointMappingBuilder =
                     ImmutableList.builder();
@@ -222,12 +222,15 @@ public class ArmeriaSpringActuatorAutoConfiguration {
                                                 internalServicePort));
                 }
             }
-            endpointMappingBuilder.build()
-                                  .forEach(entry -> configureExposableWebEndpoint(sb, entry.getValue(),
-                                                                                  endpoints, linkableEndpoints,
-                                                                                  statusMapper,
-                                                                                  mediaTypes, entry.getKey(),
-                                                                                  cors, properties));
+            endpointMappingBuilder.build().forEach(entry -> {
+                final Integer targetPort = entry.getValue();
+                final boolean servesControllerEndpoints =
+                        !differentManagementPort || (targetPort != null && targetPort.equals(managementPort));
+                final List<ExposableEndpoint<?>> linkableEndpoints =
+                        servesControllerEndpoints ? endpointsWithControllers : ImmutableList.copyOf(endpoints);
+                configureExposableWebEndpoint(sb, targetPort, endpoints, linkableEndpoints, statusMapper,
+                                              mediaTypes, entry.getKey(), cors, properties);
+            });
 
             if (cors != null) {
                 sb.routeDecorator().pathPrefix("/").build(cors.newDecorator());
