@@ -63,8 +63,7 @@ public final class LoggingUtils {
 
     private static boolean isTransientService(RequestContext ctx) {
         return ctx instanceof ServiceRequestContext &&
-               !((ServiceRequestContext) ctx).config()
-                                             .transientServiceOptions()
+               !((ServiceRequestContext) ctx).transientServiceOptions()
                                              .contains(TransientServiceOption.WITH_SERVICE_LOGGING);
     }
 

@@ -2,15 +2,15 @@ dependencies {
     api libs.junit4
 }
 
-// Copy common files from junit5 module to gen-src directory in order to use them as a source set.
+// Copy common files from junit6 module to gen-src directory in order to use them as a source set.
 task generateSources(type: Copy) {
-    from "${rootProject.projectDir}/junit5/src/main/java/com/linecorp/armeria/internal/testing"
+    from "${rootProject.projectDir}/junit6/src/main/java/com/linecorp/armeria/internal/testing"
     into "${project.ext.genSrcDir}/main/java/com/linecorp/armeria/internal/testing"
 }
 
-// Copy shared files from junit5 module to junit4 module.
+// Copy shared files from junit6 module to junit4 module.
 task copyJunitSources(type: Copy) {
-    from "${rootProject.projectDir}/junit5/src/main/java/com/linecorp/armeria/testing/server/ServiceRequestContextCaptor.java"
+    from "${rootProject.projectDir}/junit6/src/main/java/com/linecorp/armeria/testing/server/ServiceRequestContextCaptor.java"
     into "${project.ext.genSrcDir}/main/java/com/linecorp/armeria/testing/server"
 }
 

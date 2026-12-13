@@ -421,6 +421,7 @@ final class HttpChannelPool implements AsyncCloseable {
                 clientFactory.channelPipelineCustomizer().accept(channel.pipeline());
 
                 final ChannelPromise connectionPromise = channel.newPromise();
+                connectionPromise.addListener(ChannelFutureListener.CLOSE_ON_FAILURE);
                 // Add a listener in advance so that the HTTP/1 pipeline can deliver the SessionProtocol event
                 // to HttpSessionHandler.
                 connectionPromise.addListener((ChannelFuture connectFuture) -> {

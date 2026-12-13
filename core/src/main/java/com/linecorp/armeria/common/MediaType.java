@@ -536,6 +536,13 @@ public final class MediaType {
     public static final MediaType GIT_UPLOAD_PACK_RESULT =
             createConstant(APPLICATION_TYPE, "x-git-upload-pack-result");
 
+    /**
+     * The {@code application/gzip} media type, as defined in
+     * <a href="https://datatracker.ietf.org/doc/html/rfc6713">RFC 6713</a>.
+     */
+    @UnstableApi
+    public static final MediaType APPLICATION_GZIP = createConstant(APPLICATION_TYPE, "gzip");
+
     public static final MediaType GZIP = createConstant(APPLICATION_TYPE, "x-gzip");
 
     /**

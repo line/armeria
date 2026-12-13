@@ -48,9 +48,9 @@ class DecoderLengthLimitTest {
     void decodedDataShouldNotExceedLengthLimit(StreamEncoderFactories factory) throws IOException {
         final String originalMessage = Strings.repeat("1", 10000);
         final ByteBuf buf = Unpooled.buffer();
-        final OutputStream encodingStream = factory.newEncoder(new ByteBufOutputStream(buf));
-        encodingStream.write(originalMessage.getBytes());
-        encodingStream.flush();
+        try (OutputStream encodingStream = factory.newEncoder(new ByteBufOutputStream(buf))) {
+            encodingStream.write(originalMessage.getBytes());
+        }
         final HttpData httpData = HttpData.wrap(ByteBufUtil.getBytes(buf));
         buf.release();
         final StreamDecoder lenientStreamDecoder = newStreamDecoder(factory, 10001);
@@ -80,9 +80,9 @@ class DecoderLengthLimitTest {
                          .collect(Collectors.joining());
 
         final ByteBuf buf = Unpooled.buffer();
-        final OutputStream encodingStream = factory.newEncoder(new ByteBufOutputStream(buf));
-        encodingStream.write(originalMessage.getBytes());
-        encodingStream.flush();
+        try (OutputStream encodingStream = factory.newEncoder(new ByteBufOutputStream(buf))) {
+            encodingStream.write(originalMessage.getBytes());
+        }
         final byte[] compressed = ByteBufUtil.getBytes(buf);
         buf.release();
         final int middle = compressed.length / 2;

@@ -15,6 +15,7 @@
  */
 package com.linecorp.armeria.common.util;
 
+import static com.google.common.base.Preconditions.checkArgument;
 import static java.util.Objects.requireNonNull;
 
 import java.util.concurrent.ThreadFactory;
@@ -271,7 +272,21 @@ public enum TransportType {
     public IoEventLoopGroup newIoEventLoopGroup(int nThreads,
                                                 Function<TransportType, ThreadFactory> threadFactoryFactory) {
         final ThreadFactory threadFactory = threadFactoryFactory.apply(this);
-        return provider.eventLoopGroupFactory().apply(nThreads, threadFactory);
+        return provider.eventLoopGroupFactory().create(nThreads, threadFactory, -1, -1);
+    }
+
+    IoEventLoopGroup newIoEventLoopGroup(int nThreads,
+                                         Function<TransportType, ThreadFactory> threadFactoryFactory,
+                                         long shutdownQuietPeriodMillis,
+                                         long shutdownTimeoutMillis) {
+        checkArgument(shutdownQuietPeriodMillis >= 0,
+                      "shutdownQuietPeriodMillis: %s (expected: >= 0)", shutdownQuietPeriodMillis);
+        checkArgument(shutdownTimeoutMillis >= shutdownQuietPeriodMillis,
+                      "shutdownTimeoutMillis: %s (expected: >= shutdownQuietPeriodMillis)",
+                      shutdownTimeoutMillis);
+        final ThreadFactory threadFactory = threadFactoryFactory.apply(this);
+        return provider.eventLoopGroupFactory().create(
+                nThreads, threadFactory, shutdownQuietPeriodMillis, shutdownTimeoutMillis);
     }
 
     private static IllegalStateException unsupportedEventLoopType(EventLoopGroup eventLoopGroup) {

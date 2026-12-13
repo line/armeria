@@ -11,7 +11,7 @@ configurations {
 dependencies {
     // To let a user choose between thrift and thrift0.9.
     compileOnly project(':thrift0.18')
-    implementation project(':logback')
+    implementation project(':logback14')
     implementation project(':spring:spring7')
 
     api libs.spring.boot4.starter.webflux

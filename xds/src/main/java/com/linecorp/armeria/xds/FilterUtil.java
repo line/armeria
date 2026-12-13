@@ -27,7 +27,6 @@ import com.google.protobuf.Any;
 
 import com.linecorp.armeria.client.ClientDecoration;
 import com.linecorp.armeria.client.ClientDecorationBuilder;
-import com.linecorp.armeria.client.HttpClient;
 import com.linecorp.armeria.common.HttpResponse;
 import com.linecorp.armeria.common.HttpStatus;
 import com.linecorp.armeria.common.MediaType;
@@ -37,7 +36,6 @@ import com.linecorp.armeria.server.HttpService;
 import com.linecorp.armeria.xds.filter.FactoryContext;
 import com.linecorp.armeria.xds.filter.HttpFilterFactory;
 import com.linecorp.armeria.xds.filter.XdsHttpFilter;
-import com.linecorp.armeria.xds.internal.DelegatingHttpClient;
 import com.linecorp.armeria.xds.stream.SnapshotStream;
 
 import io.envoyproxy.envoy.config.route.v3.RetryPolicy;
@@ -172,18 +170,6 @@ final class FilterUtil {
         }
         return factory.createStream(httpFilter, filterConfig, factoryContext)
                       .rescheduleEventsOn(factoryContext.eventLoop());
-    }
-
-    static HttpClient buildHttpClient(@Nullable ClientDecoration retryDecoration,
-                                      ClientDecoration downstreamDecoration,
-                                      ClientDecoration upstreamDecoration) {
-        // Envoy ordering: downstream → retry → upstream → cluster → delegate
-        HttpClient client = ClusterFilterFactory.DECORATION.decorate(
-                upstreamDecoration.decorate(DelegatingHttpClient.of()));
-        if (retryDecoration != null) {
-            client = retryDecoration.decorate(client);
-        }
-        return downstreamDecoration.decorate(client);
     }
 
     private FilterUtil() {}
