@@ -16,6 +16,7 @@
 
 package com.linecorp.armeria.xds.client.endpoint;
 
+import static com.google.common.collect.ImmutableList.toImmutableList;
 import static com.linecorp.armeria.xds.XdsTestResources.createStaticCluster;
 import static com.linecorp.armeria.xds.XdsTestResources.endpoint;
 import static com.linecorp.armeria.xds.XdsTestResources.localityLbEndpoints;
@@ -27,10 +28,12 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.awaitility.Awaitility.await;
 
 import java.util.List;
+import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.TimeUnit;
 import java.util.stream.Stream;
 
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.extension.RegisterExtension;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.Arguments;
 import org.junit.jupiter.params.provider.MethodSource;
@@ -40,9 +43,15 @@ import com.google.protobuf.UInt32Value;
 
 import com.linecorp.armeria.client.ClientRequestContext;
 import com.linecorp.armeria.client.Endpoint;
+import com.linecorp.armeria.client.WebClient;
+import com.linecorp.armeria.common.AggregatedHttpResponse;
 import com.linecorp.armeria.common.HttpMethod;
 import com.linecorp.armeria.common.HttpRequest;
+import com.linecorp.armeria.common.HttpResponse;
+import com.linecorp.armeria.common.SessionProtocol;
 import com.linecorp.armeria.common.annotation.Nullable;
+import com.linecorp.armeria.server.ServerBuilder;
+import com.linecorp.armeria.testing.junit5.server.ServerExtension;
 import com.linecorp.armeria.xds.ListenerRoot;
 import com.linecorp.armeria.xds.XdsBootstrap;
 import com.linecorp.armeria.xds.client.endpoint.XdsRandom.RandomHint;
@@ -50,6 +59,7 @@ import com.linecorp.armeria.xds.client.endpoint.XdsRandom.RandomHint;
 import io.envoyproxy.envoy.config.bootstrap.v3.Bootstrap;
 import io.envoyproxy.envoy.config.cluster.v3.Cluster;
 import io.envoyproxy.envoy.config.cluster.v3.Cluster.CommonLbConfig;
+import io.envoyproxy.envoy.config.cluster.v3.Cluster.LbPolicy;
 import io.envoyproxy.envoy.config.core.v3.HealthStatus;
 import io.envoyproxy.envoy.config.core.v3.Locality;
 import io.envoyproxy.envoy.config.endpoint.v3.ClusterLoadAssignment;
@@ -59,6 +69,61 @@ import io.envoyproxy.envoy.config.listener.v3.Listener;
 import io.envoyproxy.envoy.type.v3.Percent;
 
 class PriorityTest {
+
+    private final CompletableFuture<Integer> busyPort = new CompletableFuture<>();
+    private final CompletableFuture<HttpResponse> heldResponse = new CompletableFuture<>();
+
+    @RegisterExtension
+    final ServerExtension server = new ServerExtension(false) {
+        @Override
+        protected void configure(ServerBuilder sb) {
+            sb.http(0);
+            sb.http(0);
+            sb.service("/hold", (ctx, req) -> {
+                busyPort.complete(ctx.localAddress().getPort());
+                return HttpResponse.of(heldResponse);
+            });
+            sb.service("/", (ctx, req) -> HttpResponse.of(Integer.toString(ctx.localAddress().getPort())));
+        }
+    };
+
+    @Test
+    void leastRequestAvoidsBusyEndpoint() throws Exception {
+        server.start();
+        final List<LbEndpoint> lbEndpoints = server.server().activePorts().keySet().stream()
+                                                   .map(address -> endpoint(address, 1))
+                                                   .collect(toImmutableList());
+        final ClusterLoadAssignment loadAssignment =
+                ClusterLoadAssignment.newBuilder()
+                                     .setClusterName("cluster")
+                                     .addEndpoints(localityLbEndpoints(
+                                             Locality.getDefaultInstance(), lbEndpoints))
+                                     .build();
+        final Cluster cluster = createStaticCluster("cluster", loadAssignment).toBuilder()
+                .setLbPolicy(LbPolicy.LEAST_REQUEST)
+                .build();
+        final Bootstrap bootstrap = staticBootstrap(staticResourceListener(), cluster);
+        try (XdsBootstrap xdsBootstrap = XdsBootstrap.of(bootstrap);
+             XdsEndpointGroup group = XdsEndpointGroup.of("listener", xdsBootstrap)) {
+            final List<Endpoint> endpoints = group.whenReady().get(10, TimeUnit.SECONDS);
+            assertThat(endpoints).hasSize(2);
+            final WebClient client = WebClient.builder(SessionProtocol.HTTP, group)
+                                              .responseTimeoutMillis(0)
+                                              .build();
+            final CompletableFuture<AggregatedHttpResponse> pendingResponse = client.get("/hold").aggregate();
+            final int port = busyPort.get(10, TimeUnit.SECONDS);
+            final Endpoint idle = endpoints.get(0).port() == port ? endpoints.get(1) : endpoints.get(0);
+            for (int attempt = 0; attempt < 32; attempt++) {
+                await().until(() -> group.selectionStats().numActiveSelections(idle) == 0);
+                assertThat(client.get("/").aggregate().get(10, TimeUnit.SECONDS).contentUtf8())
+                        .isEqualTo(Integer.toString(idle.port()));
+            }
+            heldResponse.complete(HttpResponse.of("done"));
+            assertThat(pendingResponse.get(10, TimeUnit.SECONDS).contentUtf8()).isEqualTo("done");
+        } finally {
+            heldResponse.complete(HttpResponse.of("done"));
+        }
+    }
 
     @Test
     void basicCase() {

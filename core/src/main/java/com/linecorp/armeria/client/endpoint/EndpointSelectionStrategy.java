@@ -53,6 +53,18 @@ public interface EndpointSelectionStrategy {
     }
 
     /**
+     * Returns a power-of-two-choices least-request strategy. It samples two distinct endpoints
+     * uniformly at random and selects the one with fewer active requests.
+     *
+     * <p>Creating a selector throws {@link IllegalStateException} if the group returns
+     * {@link EndpointSelectionStats#noop()} from {@link EndpointGroup#selectionStats()}.
+     */
+    @UnstableApi
+    static EndpointSelectionStrategy p2cLeastRequest() {
+        return P2CLeastRequestStrategy.INSTANCE;
+    }
+
+    /**
      * Returns a weight ramping up {@link EndpointSelectionStrategy} which ramps the weight of newly added
      * {@link Endpoint}s using {@link WeightTransition#linear()}. The {@link Endpoint} is selected
      * using weighted random distribution.
