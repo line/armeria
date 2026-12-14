@@ -890,6 +890,26 @@ public final class ClientFactoryBuilder implements TlsSetters {
     }
 
     /**
+     * Sets whether to start opening a replacement as soon as a connection reaches its max connection age
+     * or its max number of requests. The replacement uses the retiring connection's resolved endpoint and
+     * proxy configuration. Retirement is deferred until the replacement acquisition completes.
+     * This option applies to pooled HTTP connections used for at least one application request.
+     * It is disabled by default.
+     *
+     * <pre>{@code
+     * ClientFactory.builder()
+     *              .maxConnectionAge(Duration.ofHours(1))
+     *              .replaceRetiringConnections(true)
+     *              .build();
+     * }</pre>
+     */
+    @UnstableApi
+    public ClientFactoryBuilder replaceRetiringConnections(boolean replaceRetiringConnections) {
+        option(ClientFactoryOptions.REPLACE_RETIRING_CONNECTIONS, replaceRetiringConnections);
+        return this;
+    }
+
+    /**
      * Sets the maximum allowed number of requests that can be sent through one connection.
      * This option is disabled by default, which means unlimited.
      *

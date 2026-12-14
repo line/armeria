@@ -18,6 +18,8 @@ package com.linecorp.armeria.client;
 
 import static java.util.Objects.requireNonNull;
 
+import java.util.concurrent.CompletableFuture;
+
 import com.linecorp.armeria.common.HttpHeaderNames;
 import com.linecorp.armeria.common.HttpMethod;
 import com.linecorp.armeria.common.RequestHeaders;
@@ -39,6 +41,7 @@ final class Http1ClientKeepAliveHandler extends Http1KeepAliveHandler {
                           .set(HttpHeaderNames.USER_AGENT, UserAgentUtil.USER_AGENT.toString())
                           .build();
 
+    private final Channel channel;
     private final HttpSession httpSession;
     private final Http1ResponseDecoder decoder;
     @Nullable
@@ -47,10 +50,13 @@ final class Http1ClientKeepAliveHandler extends Http1KeepAliveHandler {
     Http1ClientKeepAliveHandler(Channel channel, Http1ResponseDecoder decoder,
                                 Timer keepAliveTimer, long idleTimeoutMillis, long pingIntervalMillis,
                                 long maxConnectionAgeMillis, double maxConnectionAgeJitterRate,
-                                int maxNumRequestsPerConnection, boolean keepAliveOnPing) {
+                                boolean replacementEnabled, int maxNumRequestsPerConnection,
+                                boolean keepAliveOnPing) {
         super(channel, "client", keepAliveTimer, idleTimeoutMillis,
               pingIntervalMillis, maxConnectionAgeMillis, maxConnectionAgeJitterRate,
-              maxNumRequestsPerConnection, keepAliveOnPing, ConnectionEventListener.get(channel));
+              replacementEnabled, maxNumRequestsPerConnection, keepAliveOnPing,
+              ConnectionEventListener.get(channel));
+        this.channel = channel;
         httpSession = HttpSession.get(requireNonNull(channel, "channel"));
         this.decoder = requireNonNull(decoder, "decoder");
     }
@@ -79,6 +85,16 @@ final class Http1ClientKeepAliveHandler extends Http1KeepAliveHandler {
     @Override
     protected boolean hasRequestsInProgress(ChannelHandlerContext ctx) {
         return httpSession.hasUnfinishedResponses();
+    }
+
+    @Override
+    protected boolean canBeReplaced() {
+        return HttpSessionHandler.canBeReplaced(channel);
+    }
+
+    @Override
+    protected CompletableFuture<Void> connectReplacement() {
+        return HttpSessionHandler.connectReplacement(channel);
     }
 
     boolean isPing(int id) {
