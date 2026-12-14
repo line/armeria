@@ -163,6 +163,30 @@ class FlagsTest {
     }
 
     @Test
+    @ClearSystemProperty(key = "com.linecorp.armeria.defaultMaxServerConnectionAgeJitterRate")
+    @ClearSystemProperty(key = "com.linecorp.armeria.defaultMaxClientConnectionAgeJitterRate")
+    void defaultMaxConnectionAgeJitterRate() throws Throwable {
+        assertFlags("defaultMaxServerConnectionAgeJitterRate").isEqualTo(0.1);
+        assertFlags("defaultMaxClientConnectionAgeJitterRate").isEqualTo(0.1);
+    }
+
+    @Test
+    @SetSystemProperty(key = "com.linecorp.armeria.defaultMaxServerConnectionAgeJitterRate", value = "0.25")
+    @SetSystemProperty(key = "com.linecorp.armeria.defaultMaxClientConnectionAgeJitterRate", value = "0")
+    void systemPropertyMaxConnectionAgeJitterRate() throws Throwable {
+        assertFlags("defaultMaxServerConnectionAgeJitterRate").isEqualTo(0.25);
+        assertFlags("defaultMaxClientConnectionAgeJitterRate").isEqualTo(0.0);
+    }
+
+    @Test
+    @SetSystemProperty(key = "com.linecorp.armeria.defaultMaxServerConnectionAgeJitterRate", value = "1.5")
+    @SetSystemProperty(key = "com.linecorp.armeria.defaultMaxClientConnectionAgeJitterRate", value = "NaN")
+    void systemPropertyMaxConnectionAgeJitterRateFailValidation() throws Throwable {
+        assertFlags("defaultMaxServerConnectionAgeJitterRate").isEqualTo(0.1);
+        assertFlags("defaultMaxClientConnectionAgeJitterRate").isEqualTo(0.1);
+    }
+
+    @Test
     @ClearSystemProperty(key = "com.linecorp.armeria.defaultUseHttp2Preface")
     void defaultValueOfDefaultUseHttp2Preface() throws Throwable {
         assertFlags("defaultUseHttp2Preface").isEqualTo(true);

@@ -640,6 +640,48 @@ public interface FlagsProvider {
     }
 
     /**
+     * Returns the default jitter rate applied to the server-side max connection age.
+     * Each connection's max age is chosen at random from the configured max age shortened by up to this rate,
+     * so that connections established at the same time do not reach their max age at the same time.
+     * Note that this flag has no effect if a user specified the value explicitly via
+     * {@link ServerBuilder#maxConnectionAgeJitterRate(double)}.
+     *
+     * <p>The default value of this flag is
+     * {@value DefaultFlagsProvider#DEFAULT_MAX_SERVER_CONNECTION_AGE_JITTER_RATE}.
+     * Specify the {@code -Dcom.linecorp.armeria.defaultMaxServerConnectionAgeJitterRate=<double>} JVM option
+     * to override the default value. The value must be between {@code 0.0} and {@code 1.0}, inclusive.
+     * {@code 0.0} disables jitter.
+     *
+     * @see ServerBuilder#maxConnectionAgeJitterRate(double)
+     */
+    @Nullable
+    @UnstableApi
+    default Double defaultMaxServerConnectionAgeJitterRate() {
+        return null;
+    }
+
+    /**
+     * Returns the default jitter rate applied to the client-side max connection age.
+     * Each connection's max age is chosen at random from the configured max age shortened by up to this rate,
+     * so that connections established at the same time do not reach their max age at the same time.
+     * Note that this flag has no effect if a user specified the value explicitly via
+     * {@link ClientFactoryBuilder#maxConnectionAgeJitterRate(double)}.
+     *
+     * <p>The default value of this flag is
+     * {@value DefaultFlagsProvider#DEFAULT_MAX_CLIENT_CONNECTION_AGE_JITTER_RATE}.
+     * Specify the {@code -Dcom.linecorp.armeria.defaultMaxClientConnectionAgeJitterRate=<double>} JVM option
+     * to override the default value. The value must be between {@code 0.0} and {@code 1.0}, inclusive.
+     * {@code 0.0} disables jitter.
+     *
+     * @see ClientFactoryBuilder#maxConnectionAgeJitterRate(double)
+     */
+    @Nullable
+    @UnstableApi
+    default Double defaultMaxClientConnectionAgeJitterRate() {
+        return null;
+    }
+
+    /**
      * Returns the default server-side graceful connection shutdown drain duration in microseconds.
      * If the value of this flag is greater than {@code 0}, a connection shutdown will have a drain period
      * when client will be notified about the shutdown, but in flight requests will still be accepted.

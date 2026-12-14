@@ -38,6 +38,7 @@ import java.util.function.Consumer;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
+import com.google.common.annotations.VisibleForTesting;
 import com.google.common.collect.ImmutableSet;
 
 import com.linecorp.armeria.client.proxy.ConnectProxyConfig;
@@ -420,6 +421,7 @@ final class HttpChannelPool implements AsyncCloseable {
                 clientFactory.channelPipelineCustomizer().accept(channel.pipeline());
 
                 final ChannelPromise connectionPromise = channel.newPromise();
+                connectionPromise.addListener(ChannelFutureListener.CLOSE_ON_FAILURE);
                 // Add a listener in advance so that the HTTP/1 pipeline can deliver the SessionProtocol event
                 // to HttpSessionHandler.
                 connectionPromise.addListener((ChannelFuture connectFuture) -> {
@@ -454,6 +456,21 @@ final class HttpChannelPool implements AsyncCloseable {
      */
     int numConnections() {
         return allChannels.size();
+    }
+
+    /**
+     * Returns the number of {@link PoolKey}s that have a queue in this pool, across all protocols.
+     */
+    @VisibleForTesting
+    int numPoolKeys() {
+        assert eventLoop.inEventLoop() : Thread.currentThread().getName();
+        int numPoolKeys = 0;
+        for (Map<PoolKey, Deque<PooledChannel>> queues : pool) {
+            if (queues != null) {
+                numPoolKeys += queues.size();
+            }
+        }
+        return numPoolKeys;
     }
 
     void maybeHandleProxyFailure(SessionProtocol protocol, PoolKey poolKey, Throwable cause) {
@@ -538,6 +555,11 @@ final class HttpChannelPool implements AsyncCloseable {
                                 break;
                             }
                             queue.removeFirst();
+                        }
+                        if (queue.isEmpty()) {
+                            // Nothing else removes a key, so a client whose endpoints keep changing, e.g. one
+                            // using a dynamic EndpointGroup, would keep an empty queue for every old endpoint.
+                            pool[protocol.ordinal()].remove(key);
                         }
                     }
 

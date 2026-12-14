@@ -27,8 +27,8 @@ class ArmeriaHttpWebSocketSendReceiveTest extends AbstractWebSocketSendReceiveTe
         return new ArmeriaHttpClientFactory() {
             @Override
             protected void additionalWebSocketConfig(WebSocketClientBuilder builder) {
-                // multiframeReceive() test needs a larger max frame payload length.
-                builder.maxFramePayloadLength(66000);
+                // The upstream tests send messages larger than the default WebSocket frame limit.
+                builder.maxFramePayloadLength(1024 * 1024);
             }
         };
     }

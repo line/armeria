@@ -108,6 +108,7 @@ import io.netty.handler.codec.http2.Http2OutboundFrameLogger;
 import io.netty.handler.codec.http2.Http2Settings;
 import io.netty.handler.flush.FlushConsolidationHandler;
 import io.netty.handler.logging.LogLevel;
+import io.netty.handler.proxy.ProxyConnectException;
 import io.netty.handler.ssl.ApplicationProtocolNames;
 import io.netty.handler.ssl.SslContext;
 import io.netty.handler.ssl.SslHandler;
@@ -281,6 +282,10 @@ final class HttpClientPipelineConfigurator extends ChannelDuplexHandler {
 
             @Override
             public void exceptionCaught(ChannelHandlerContext ctx, Throwable cause) throws Exception {
+                if (cause instanceof ProxyConnectException) {
+                    ctx.fireExceptionCaught(cause);
+                    return;
+                }
                 if (handshakeFailed == null) {
                     // An exception was raised before the handshake event was completed.
                     // A legacy HTTPS server such as Microsoft-IIS/8.5 may reset the connection

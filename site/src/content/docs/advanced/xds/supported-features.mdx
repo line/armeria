@@ -340,6 +340,12 @@ policy:
 # UpstreamTlsContext (client)
 common_tls_context: CommonTlsContext
 sni:
+auto_host_sni:
+auto_sni_san_validation:
+
+# HttpProtocolOptions (cluster typed_extension_protocol_options)
+upstream_http_protocol_options:
+  auto_sni:
 
 # DownstreamTlsContext (server)
 common_tls_context: CommonTlsContext

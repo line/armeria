@@ -16,6 +16,8 @@
 
 package com.linecorp.armeria.xds;
 
+import static com.linecorp.armeria.internal.client.ClientUtil.normalizeSniHostname;
+
 import java.util.Set;
 
 import com.google.common.base.MoreObjects;
@@ -59,24 +61,20 @@ import io.envoyproxy.envoy.extensions.upstreams.http.v3.HttpProtocolOptions.Expl
  */
 final class ClusterFilterFactory {
 
-    static final ClientDecoration DECORATION =
-            ClientDecoration.builder()
-                            .add(ClusterFilterFactory::applyHttpClusterSettings)
-                            .build();
-
-    private static final HttpClient CLUSTER_ONLY_HTTP_CLIENT =
-            DECORATION.decorate(DelegatingHttpClient.of());
-
     private final XdsEndpointGroup endpointGroup;
     private final SessionProtocol sessionProtocol;
     @Nullable
     private final HttpProtocolOptions httpProtocolOptions;
+    private final ClientDecoration decoration;
+    private final HttpClient clusterOnlyHttpClient;
 
     ClusterFilterFactory(XdsLoadBalancer loadBalancer,
                          @Nullable HttpProtocolOptions httpProtocolOptions) {
         endpointGroup = XdsEndpointGroup.of(loadBalancer);
         this.httpProtocolOptions = httpProtocolOptions;
         sessionProtocol = sessionProtocol(httpProtocolOptions);
+        decoration = ClientDecoration.builder().add(this::applyHttpClusterSettings).build();
+        clusterOnlyHttpClient = decoration.decorate(DelegatingHttpClient.of());
     }
 
     @Nullable
@@ -92,6 +90,16 @@ final class ClusterFilterFactory {
         return this::execute;
     }
 
+    HttpClient buildHttpClient(@Nullable ClientDecoration retryDecoration,
+                               ClientDecoration downstreamDecoration,
+                               ClientDecoration upstreamDecoration) {
+        HttpClient client = decoration.decorate(upstreamDecoration.decorate(DelegatingHttpClient.of()));
+        if (retryDecoration != null) {
+            client = retryDecoration.decorate(client);
+        }
+        return downstreamDecoration.decorate(client);
+    }
+
     private <I extends Request, O extends Response> O execute(
             PreClient<I, O> delegate, PreClientRequestContext ctx, I req) throws Exception {
         ctx.setEndpointGroup(endpointGroup);
@@ -101,7 +109,7 @@ final class ClusterFilterFactory {
         final ClientRequestContextExtension ctxExt = ctx.as(ClientRequestContextExtension.class);
         if (ctxExt != null) {
             final HttpClient httpClient = routeCluster != null ?
-                                          routeCluster.httpClient() : CLUSTER_ONLY_HTTP_CLIENT;
+                                          routeCluster.httpClient() : clusterOnlyHttpClient;
             ctxExt.httpClientCustomizer(actualClient -> {
                 DelegatingHttpClient.setDelegate(ctx, actualClient);
                 return httpClient;
@@ -112,13 +120,13 @@ final class ClusterFilterFactory {
 
     // Decorator logic — applies per-endpoint cluster settings (TLS)
 
-    private static HttpResponse applyHttpClusterSettings(
+    private HttpResponse applyHttpClusterSettings(
             HttpClient delegate, ClientRequestContext ctx, HttpRequest req) throws Exception {
         applyClusterSettings(ctx);
         return delegate.execute(ctx, req);
     }
 
-    private static void applyClusterSettings(ClientRequestContext ctx) {
+    private void applyClusterSettings(ClientRequestContext ctx) {
         final Endpoint endpoint = ctx.endpoint();
         if (endpoint == null) {
             return;
@@ -142,6 +150,17 @@ final class ClusterFilterFactory {
             clientTlsSpec = clientTlsSpec.toBuilder().alpnProtocols(alpnOverride).build();
         }
         ctx.setClientTlsSpec(clientTlsSpec);
+
+        String sniHostname = null;
+        if (httpProtocolOptions != null && httpProtocolOptions.getUpstreamHttpProtocolOptions().getAutoSni()) {
+            sniHostname = normalizeSniHostname(ctx.host());
+        }
+        if (sniHostname == null) {
+            sniHostname = normalizeSniHostname(transportSocket.sniHostname(endpoint));
+        }
+        if (sniHostname != null) {
+            ctx.setSniHostname(sniHostname);
+        }
     }
 
     @Override

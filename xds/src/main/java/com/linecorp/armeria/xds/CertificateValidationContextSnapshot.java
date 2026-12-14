@@ -98,13 +98,16 @@ public final class CertificateValidationContextSnapshot implements Snapshot<Cert
      * Returns the {@link TlsPeerVerifierFactory}s used to validate peer certificates.
      */
     public List<TlsPeerVerifierFactory> peerVerifierFactories() {
+        return peerVerifierFactories(false);
+    }
+
+    List<TlsPeerVerifierFactory> peerVerifierFactories(boolean autoSniSanValidation) {
         final ImmutableList.Builder<TlsPeerVerifierFactory> builder = ImmutableList.builder();
         if (!verifyCertificateSpkiPins.isEmpty() || !verifyCertificateHashPins.isEmpty()) {
             builder.add(new PinnedPeerVerifierFactory(verifyCertificateSpkiPins,
-                                                      verifyCertificateHashPins
-            ));
+                                                      verifyCertificateHashPins));
         }
-        if (!typedSanMatchers.isEmpty()) {
+        if (!autoSniSanValidation && !typedSanMatchers.isEmpty()) {
             builder.add(new SanPeerVerifierFactory(typedSanMatchers));
         }
         return builder.build();

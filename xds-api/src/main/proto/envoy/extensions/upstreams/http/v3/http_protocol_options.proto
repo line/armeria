@@ -152,6 +152,10 @@ message HttpProtocolOptions {
   config.core.v3.HttpProtocolOptions common_http_protocol_options = 1;
 
   // This contains common protocol options which are only applied upstream.
+  option (armeria.xds.supported.field) = {
+      number: 2,
+      since: "1.44.0"
+  };
   config.core.v3.UpstreamHttpProtocolOptions upstream_http_protocol_options = 2;
 
   // This controls the actual protocol to be used upstream.

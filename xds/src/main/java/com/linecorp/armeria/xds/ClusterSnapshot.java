@@ -21,8 +21,10 @@ import java.util.List;
 import com.google.common.base.MoreObjects;
 import com.google.common.base.Objects;
 
+import com.linecorp.armeria.client.ClientDecoration;
 import com.linecorp.armeria.client.ClientRequestContext;
 import com.linecorp.armeria.client.Endpoint;
+import com.linecorp.armeria.client.HttpClient;
 import com.linecorp.armeria.client.HttpPreprocessor;
 import com.linecorp.armeria.client.RpcPreprocessor;
 import com.linecorp.armeria.common.annotation.Nullable;
@@ -115,6 +117,12 @@ public final class ClusterSnapshot implements Snapshot<ClusterXdsResource> {
     @UnstableApi
     public RpcPreprocessor rpcPreprocessor() {
         return clusterFilterFactory.rpcPreprocessor();
+    }
+
+    HttpClient buildHttpClient(@Nullable ClientDecoration retryDecoration,
+                              ClientDecoration downstreamDecoration,
+                              ClientDecoration upstreamDecoration) {
+        return clusterFilterFactory.buildHttpClient(retryDecoration, downstreamDecoration, upstreamDecoration);
     }
 
     /**
