@@ -20,13 +20,20 @@ import static net.javacrumbs.jsonunit.fluent.JsonFluentAssert.assertThatJson;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.awaitility.Awaitility.await;
+import static org.mockito.Mockito.doAnswer;
+import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.times;
+import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.verifyNoMoreInteractions;
 
 import java.io.File;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CompletionException;
 import java.util.concurrent.atomic.AtomicReference;
 
+import org.dataloader.DataLoaderRegistry;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.RegisterExtension;
@@ -40,19 +47,26 @@ import com.linecorp.armeria.client.WebClient;
 import com.linecorp.armeria.client.websocket.WebSocketClient;
 import com.linecorp.armeria.client.websocket.WebSocketSession;
 import com.linecorp.armeria.common.AggregatedHttpResponse;
+import com.linecorp.armeria.common.HttpMethod;
 import com.linecorp.armeria.common.HttpRequest;
 import com.linecorp.armeria.common.HttpStatus;
 import com.linecorp.armeria.common.MediaType;
 import com.linecorp.armeria.common.SerializationFormat;
 import com.linecorp.armeria.common.SessionProtocol;
+import com.linecorp.armeria.common.stream.AbortedStreamException;
 import com.linecorp.armeria.common.stream.CancelledSubscriptionException;
 import com.linecorp.armeria.common.stream.StreamMessage;
+import com.linecorp.armeria.common.stream.StreamWriter;
+import com.linecorp.armeria.common.util.UnmodifiableFuture;
+import com.linecorp.armeria.common.websocket.WebSocket;
 import com.linecorp.armeria.common.websocket.WebSocketFrame;
 import com.linecorp.armeria.common.websocket.WebSocketFrameType;
 import com.linecorp.armeria.common.websocket.WebSocketWriter;
 import com.linecorp.armeria.server.ServerBuilder;
+import com.linecorp.armeria.server.ServiceRequestContext;
 import com.linecorp.armeria.testing.junit5.server.ServerExtension;
 
+import graphql.ExecutionResult;
 import graphql.schema.DataFetcher;
 import graphql.schema.StaticDataFetcher;
 
@@ -94,6 +108,123 @@ class GraphqlServiceSubscriptionTest {
     @BeforeEach
     void beforeEach() {
         streamRef = new AtomicReference<>(StreamMessage.streaming());
+    }
+
+    @Test
+    void failedWriteCancelsAllSubscriptions() throws Exception {
+        final ServiceRequestContext ctx = ServiceRequestContext.of(HttpRequest.of(HttpMethod.GET, "/graphql"));
+        final WebSocketWriter out = WebSocket.streaming();
+        final StreamWriter<ExecutionResult> first = StreamMessage.streaming();
+        final StreamWriter<ExecutionResult> second = StreamMessage.streaming();
+        subscribeBoth(ctx, out, first, second);
+
+        ctx.eventLoop().submit(() -> {
+            out.close();
+            first.write(ExecutionResult.newExecutionResult().data("hello").build());
+        }).get();
+
+        for (StreamWriter<ExecutionResult> stream : List.of(first, second)) {
+            assertThat(stream.whenComplete()).isCompletedExceptionally();
+            assertThatThrownBy(() -> stream.whenComplete().join())
+                    .hasCauseInstanceOf(CancelledSubscriptionException.class);
+        }
+    }
+
+    @Test
+    void cancellationCanCompleteAnotherSubscription() throws Exception {
+        final ServiceRequestContext ctx = ServiceRequestContext.of(HttpRequest.of(HttpMethod.GET, "/graphql"));
+        final WebSocketWriter out = WebSocket.streaming();
+        final StreamWriter<ExecutionResult> first = StreamMessage.streaming();
+        final StreamWriter<ExecutionResult> second = StreamMessage.streaming();
+        final GraphqlWSSubProtocol protocol = subscribeBoth(ctx, out, first, second);
+
+        final List<Throwable> causes = new ArrayList<>();
+        ctx.eventLoop().submit(() -> {
+            first.whenComplete().whenComplete((unused, cause) -> {
+                causes.add(cause);
+                second.close();
+            });
+            second.whenComplete().whenComplete((unused, cause) -> {
+                causes.add(cause);
+                first.close();
+            });
+            out.close();
+            protocol.cancel();
+        }).get();
+
+        assertThat(causes).hasSize(2);
+        assertThat(causes.get(0)).isInstanceOf(CancelledSubscriptionException.class);
+        assertThat(causes.get(1)).isNull();
+    }
+
+    private static GraphqlWSSubProtocol subscribeBoth(
+            ServiceRequestContext ctx, WebSocketWriter out, StreamWriter<ExecutionResult> first,
+            StreamWriter<ExecutionResult> second) throws Exception {
+        final GraphqlExecutor executor = (context, input) -> {
+            final StreamWriter<ExecutionResult> stream = "first".equals(input.getOperationName()) ?
+                                                         first : second;
+            return UnmodifiableFuture.completedFuture(
+                    ExecutionResult.newExecutionResult().data(stream).build());
+        };
+        final GraphqlWSSubProtocol protocol =
+                new GraphqlWSSubProtocol(ctx, executor, unused -> new DataLoaderRegistry());
+        ctx.eventLoop().submit(() -> {
+            protocol.handleText("{\"type\":\"connection_init\"}", out);
+            for (String id : List.of("first", "second")) {
+                protocol.handleText("{\"type\":\"subscribe\",\"id\":\"" + id + "\",\"payload\":" +
+                                    "{\"operationName\":\"" + id + "\",\"query\":\"subscription {hello}\"}}",
+                                    out);
+            }
+        }).get();
+        ctx.eventLoop().submit(() -> {
+            assertThat(first.demand()).isPositive();
+            assertThat(second.demand()).isPositive();
+        }).get();
+        return protocol;
+    }
+
+    @Test
+    void cancellationDuringSendStopsFurtherRequests() throws Exception {
+        final GraphqlSubProtocol protocol = mock(GraphqlSubProtocol.class);
+        final ExecutionResultSubscriber subscriber = new ExecutionResultSubscriber("1", protocol);
+        final Subscription subscription = mock(Subscription.class);
+        subscriber.onSubscribe(subscription);
+        verify(subscription).request(1);
+
+        subscriber.onNext(ExecutionResult.newExecutionResult().data("first").build());
+        verify(subscription, times(2)).request(1);
+
+        final ExecutionResult second = ExecutionResult.newExecutionResult().data("second").build();
+        doAnswer(invocation -> {
+            subscriber.setCompleted();
+            return null;
+        }).when(protocol).sendResult("1", second);
+        subscriber.onNext(second);
+
+        verify(subscription).cancel();
+        verifyNoMoreInteractions(subscription);
+    }
+
+    @Test
+    void abortSubscriptionResolvedAfterWriterClosed() throws Exception {
+        final ServiceRequestContext ctx = ServiceRequestContext.of(HttpRequest.of(HttpMethod.GET, "/graphql"));
+        final CompletableFuture<ExecutionResult> result = new CompletableFuture<>();
+        final GraphqlWSSubProtocol protocol =
+                new GraphqlWSSubProtocol(ctx, (context, input) -> result, unused -> new DataLoaderRegistry());
+        final WebSocketWriter out = WebSocket.streaming();
+        ctx.eventLoop().submit(() -> {
+            protocol.handleText("{\"type\":\"connection_init\"}", out);
+            protocol.handleText("{\"type\":\"subscribe\",\"id\":\"1\"," +
+                                "\"payload\":{\"query\":\"subscription {hello}\"}}", out);
+            out.close();
+        }).get();
+
+        final StreamWriter<ExecutionResult> stream = StreamMessage.streaming();
+        result.complete(ExecutionResult.newExecutionResult().data(stream).build());
+        assertThat(ctx.eventLoop().submit(stream::demand).get()).isZero();
+        assertThat(stream.whenComplete()).isCompletedExceptionally();
+        assertThatThrownBy(() -> stream.whenComplete().join())
+                .hasCauseInstanceOf(AbortedStreamException.class);
     }
 
     @Test
