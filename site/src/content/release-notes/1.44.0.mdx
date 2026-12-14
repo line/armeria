@@ -6,17 +6,17 @@ date: 2026-12-11
 
 ## 🌟 New features
 
-- **JSON Client Methods**: You can now send Java objects as JSON with
-  [WebClient#postJson(String,Object)](type) and the corresponding PUT, PATCH and
-  [BlockingWebClient](type) methods. Overloads accept a custom Jackson `ObjectMapper`.
-  You can also create requests with [HttpRequest#ofJson(HttpMethod,String,Object)](type).
-  #3707 #6984
+- **Sensitive Header Redaction**: [DocService](type) now redacts `Authorization` values
+  from debug-page URLs, keeping them out of browser history. Customize the header names with
+  [DocServiceBuilder#sensitiveHeaders(Iterable)](type). Redacted values must be re-entered
+  after reloading the page. #7074
   ```java
-  WebClient client = WebClient.of("https://api.example.com");
-  Map<String, String> payload =
-      Collections.singletonMap("name", "Armeria");
-  HttpResponse response =
-      client.postJson("/items", payload); // 👈👈👈
+  DocService docs = DocService.builder()
+      .sensitiveHeaders(Arrays.asList( // 👈👈👈
+          HttpHeaderNames.AUTHORIZATION,
+          HttpHeaderNames.COOKIE,
+          "x-api-key"))
+      .build();
   ```
 - **Least-Request Load Balancing**: [EndpointSelectionStrategy#p2cLeastRequest()](type)
   samples two endpoints and selects the one with fewer active requests. xDS clients also
@@ -54,17 +54,17 @@ date: 2026-12-11
                                 .name("CatalogService", "listItems") // 👈👈👈
                                 .execute();
   ```
-- **Sensitive Header Redaction**: [DocService](type) now redacts `Authorization` values
-  from debug-page URLs, keeping them out of browser history. Customize the header names with
-  [DocServiceBuilder#sensitiveHeaders(Iterable)](type). Redacted values must be re-entered
-  after reloading the page. #7074
+- **JSON Client Methods**: You can now send Java objects as JSON with
+  [WebClient#postJson(String,Object)](type) and the corresponding PUT, PATCH and
+  [BlockingWebClient](type) methods. Overloads accept a custom Jackson `ObjectMapper`.
+  You can also create requests with [HttpRequest#ofJson(HttpMethod,String,Object)](type).
+  #3707 #6984
   ```java
-  DocService docs = DocService.builder()
-      .sensitiveHeaders(Arrays.asList( // 👈👈👈
-          HttpHeaderNames.AUTHORIZATION,
-          HttpHeaderNames.COOKIE,
-          "x-api-key"))
-      .build();
+  WebClient client = WebClient.of("https://api.example.com");
+  Map<String, String> payload =
+      Collections.singletonMap("name", "Armeria");
+  HttpResponse response =
+      client.postJson("/items", payload); // 👈👈👈
   ```
 - **Deadlock Health Checks**: [HealthChecker#ofDeadlock(Duration)](type) periodically checks
   for deadlocked JVM threads on a dedicated daemon thread and reports the server as unhealthy
