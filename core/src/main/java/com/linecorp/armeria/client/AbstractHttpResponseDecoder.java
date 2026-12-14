@@ -64,7 +64,10 @@ abstract class AbstractHttpResponseDecoder implements HttpResponseDecoder {
         final HttpResponseWrapper newRes =
                 new HttpResponseWrapper(requestHandler, res, eventLoop, ctx, ctx.maxResponseLength());
         final HttpResponseWrapper oldRes = responses.put(id, newRes);
-        keepAliveHandler().increaseNumRequests();
+        // Exclude the HTTP/2 upgrade request from the per-connection request limit.
+        if (requestHandler != null) {
+            keepAliveHandler().increaseNumRequests();
+        }
 
         assert oldRes == null : "addResponse(" + id + ", " + res + ", " + ctx + "): " + oldRes;
         onResponseAdded(id, eventLoop, newRes);

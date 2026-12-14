@@ -16,6 +16,8 @@
 
 package com.linecorp.armeria.client;
 
+import java.util.concurrent.CompletableFuture;
+
 import com.linecorp.armeria.internal.client.HttpSession;
 import com.linecorp.armeria.internal.common.ConnectionEventListener;
 import com.linecorp.armeria.internal.common.Http2KeepAliveHandler;
@@ -26,18 +28,34 @@ import io.netty.channel.ChannelHandlerContext;
 import io.netty.handler.codec.http2.Http2FrameWriter;
 
 final class Http2ClientKeepAliveHandler extends Http2KeepAliveHandler {
+
+    private final Channel channel;
+
     Http2ClientKeepAliveHandler(Channel channel, Http2FrameWriter frameWriter, Timer keepAliveTimer,
                                 long idleTimeoutMillis, long pingIntervalMillis,
                                 long maxConnectionAgeMillis, double maxConnectionAgeJitterRate,
-                                int maxNumRequestsPerConnection, boolean keepAliveOnPing) {
+                                boolean replacementEnabled, int maxNumRequestsPerConnection,
+                                boolean keepAliveOnPing) {
 
         super(channel, frameWriter, "client", keepAliveTimer,
               idleTimeoutMillis, pingIntervalMillis, maxConnectionAgeMillis, maxConnectionAgeJitterRate,
-              maxNumRequestsPerConnection, keepAliveOnPing, ConnectionEventListener.get(channel));
+              replacementEnabled, maxNumRequestsPerConnection, keepAliveOnPing,
+              ConnectionEventListener.get(channel));
+        this.channel = channel;
     }
 
     @Override
     protected boolean hasRequestsInProgress(ChannelHandlerContext ctx) {
         return HttpSession.get(ctx.channel()).hasUnfinishedResponses();
+    }
+
+    @Override
+    protected boolean canBeReplaced() {
+        return HttpSessionHandler.canBeReplaced(channel);
+    }
+
+    @Override
+    protected CompletableFuture<Void> connectReplacement() {
+        return HttpSessionHandler.connectReplacement(channel);
     }
 }

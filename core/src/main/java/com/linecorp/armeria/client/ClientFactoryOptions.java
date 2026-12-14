@@ -259,6 +259,19 @@ public final class ClientFactoryOptions
                                        (oldValue, newValue) -> newValue);
 
     /**
+     * Whether to start opening a replacement as soon as a connection reaches its max connection age or
+     * its max number of requests. The replacement uses the retiring connection's resolved endpoint and
+     * proxy configuration. Retirement is deferred until the replacement acquisition completes.
+     * This option applies to pooled HTTP connections used for at least one application request.
+     * It is disabled by default.
+     *
+     * @see ClientFactoryBuilder#replaceRetiringConnections(boolean)
+     */
+    @UnstableApi
+    public static final ClientFactoryOption<Boolean> REPLACE_RETIRING_CONNECTIONS =
+            ClientFactoryOption.define("REPLACE_RETIRING_CONNECTIONS", false);
+
+    /**
      * The {@link OutlierDetection} which is used to detect unhealthy connections.
      * If an unhealthy connection is detected, it is disabled and a new connection will be created.
      * This option is disabled by default.
@@ -629,6 +642,17 @@ public final class ClientFactoryOptions
     @UnstableApi
     public double maxConnectionAgeJitterRate() {
         return get(MAX_CONNECTION_AGE_JITTER_RATE);
+    }
+
+    /**
+     * Returns whether a connection that reaches its max connection age or its max number of requests stays
+     * open until an attempt to open a replacement connection to the same endpoint completes.
+     *
+     * @see #REPLACE_RETIRING_CONNECTIONS
+     */
+    @UnstableApi
+    public boolean replaceRetiringConnections() {
+        return get(REPLACE_RETIRING_CONNECTIONS);
     }
 
     /**

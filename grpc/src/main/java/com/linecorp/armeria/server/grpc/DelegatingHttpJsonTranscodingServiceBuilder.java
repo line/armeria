@@ -137,13 +137,15 @@ public final class DelegatingHttpJsonTranscodingServiceBuilder {
     public DelegatingHttpJsonTranscodingService build() {
         final Set<ServiceDescriptor> serviceDescriptors = serviceDescriptorsBuilder.build();
         checkState(!serviceDescriptors.isEmpty(), "serviceDescriptors must be set.");
+        checkState(jsonMarshallerFactory == null || protoSerialization,
+                   "A custom 'jsonMarshallerFactory' requires 'protoSerialization' to be enabled.");
         final HttpJsonTranscoderBuilder transcoderBuilder =
                 new HttpJsonTranscoderBuilder()
                         .options(options)
-                        .protoSerialization(protoSerialization)
                         .serviceDescriptors(serviceDescriptors);
-        if (jsonMarshallerFactory != null) {
-            transcoderBuilder.jsonMarshallerFactory(jsonMarshallerFactory);
+        if (protoSerialization) {
+            transcoderBuilder.enableProtoSerialization(jsonMarshallerFactory != null ? jsonMarshallerFactory
+                                                                                     : GrpcJsonMarshaller::of);
         }
         final HttpJsonTranscoder transcoder = transcoderBuilder.build();
         if (transcoder == null) {

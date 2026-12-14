@@ -140,7 +140,7 @@ class HealthCheckedEndpointGroupConcurrencyTest {
         try (HealthCheckedEndpointGroup group = builder.executor(executor).build()) {
             assertThat(group.whenReady().get(10, TimeUnit.SECONDS)).containsExactly(A, B, C);
             final List<List<Endpoint>> updates = new CopyOnWriteArrayList<>();
-            group.addListener(updates::add);
+            executor.submit(() -> group.addListener(updates::add)).get(10, TimeUnit.SECONDS);
             final Future<?> blocked = executor.submit(() -> {
                 entered.countDown();
                 assertThat(release.await(10, TimeUnit.SECONDS)).isTrue();
@@ -177,7 +177,7 @@ class HealthCheckedEndpointGroupConcurrencyTest {
         try (HealthCheckedEndpointGroup group = builder.executor(executor).build()) {
             group.whenReady().get(10, TimeUnit.SECONDS);
             final List<List<Endpoint>> updates = new CopyOnWriteArrayList<>();
-            group.addListener(endpoints -> {
+            executor.submit(() -> group.addListener(endpoints -> {
                 updates.add(endpoints);
                 if (endpoints.equals(ImmutableList.of(B, C))) {
                     listenerEntered.countDown();
@@ -188,7 +188,7 @@ class HealthCheckedEndpointGroupConcurrencyTest {
                         throw new IllegalStateException(e);
                     }
                 }
-            });
+            })).get(10, TimeUnit.SECONDS);
 
             unhealthy(builder.contexts.get(A));
             assertThat(listenerEntered.await(10, TimeUnit.SECONDS)).isTrue();
