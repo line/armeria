@@ -381,12 +381,14 @@ armeria:
 ```
 
 The actuator endpoints are served as [TransientService](type)s, so the requests to them are not logged, traced or
-collected into metrics by default. You can change this with [`armeria.transient-services`](#transient-services).
+collected into metrics by default, although [LoggingService](type) still logs failed requests (see below).
+You can change this with [`armeria.transient-services`](#transient-services).
 
 ## Transient services
 
 A [TransientService](type) such as [HealthCheckService](type) or an actuator endpoint is not logged, traced or
 collected into metrics unless the corresponding [TransientServiceOption](type) is enabled.
+However, [LoggingService](type) still logs a request that fails or ends with a `5xx` response.
 Use `armeria.transient-services` to serve the services whose path matches `path-pattern` as
 [TransientService](type)s with the specified `transient-service-options`.
 
@@ -409,6 +411,7 @@ An entry also applies to a service which is already a [TransientService](type), 
 the actuator endpoints under `/actuator/` are collected into metrics and written to the access log.
 If more than one entry matches a request, the last one in the list is used. A transient decorator added in an
 [ArmeriaServerConfigurator](type) is added after these entries, so it is used over them.
+This order is reversed if `-Dcom.linecorp.armeria.useLegacyRouteDecoratorOrdering=true` is set.
 
 ## Other bean configurations
 
