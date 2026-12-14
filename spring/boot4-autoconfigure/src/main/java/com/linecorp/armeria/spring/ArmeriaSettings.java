@@ -28,10 +28,11 @@ import com.codahale.metrics.json.MetricsModule;
 import com.google.common.base.MoreObjects;
 import com.google.common.collect.ImmutableList;
 
-import com.linecorp.armeria.common.Flags;
 import com.linecorp.armeria.common.SessionProtocol;
 import com.linecorp.armeria.common.annotation.Nullable;
 import com.linecorp.armeria.server.HttpService;
+import com.linecorp.armeria.server.Route;
+import com.linecorp.armeria.server.RouteBuilder;
 import com.linecorp.armeria.server.Server;
 import com.linecorp.armeria.server.ServerBuilder;
 import com.linecorp.armeria.server.TransientService;
@@ -333,12 +334,6 @@ public class ArmeriaSettings {
         private List<InternalServiceId> exclude = ImmutableList.of();
 
         /**
-         * The {@link TransientServiceOption}s to enable for the actuator endpoints.
-         */
-        @Nullable
-        private List<TransientServiceOption> actuatorTransientServiceOptions;
-
-        /**
          * Returns the {@code include} property to secure the HTTP endpoints from normal
          * {@linkplain #getPorts() ports}.
          */
@@ -403,24 +398,64 @@ public class ArmeriaSettings {
         public void setExclude(List<InternalServiceId> exclude) {
             this.exclude = exclude;
         }
+    }
+
+    /**
+     * Properties for serving the services whose {@link Route} matches a path pattern as
+     * {@link TransientService}s.
+     */
+    public static class TransientServiceProperties {
 
         /**
-         * Returns the {@link TransientServiceOption}s to enable for the actuator endpoints.
+         * The path pattern of the services to serve as {@link TransientService}s.
          */
         @Nullable
-        public List<TransientServiceOption> getActuatorTransientServiceOptions() {
-            return actuatorTransientServiceOptions;
+        private String pathPattern;
+
+        /**
+         * The {@link TransientServiceOption}s to enable for the matched services.
+         * If not set, no {@link TransientServiceOption} is enabled.
+         */
+        private List<TransientServiceOption> transientServiceOptions = ImmutableList.of();
+
+        /**
+         * Returns the path pattern of the services to serve as {@link TransientService}s.
+         */
+        @Nullable
+        public String getPathPattern() {
+            return pathPattern;
         }
 
         /**
-         * Sets the {@link TransientServiceOption}s to enable for the actuator endpoints. The actuator
-         * endpoints are served as {@link TransientService}s, so they are not logged, traced or collected
-         * into metrics unless the corresponding options are specified. If not set,
-         * {@link Flags#transientServiceOptions()} is used.
+         * Sets the path pattern of the services to serve as {@link TransientService}s.
+         * See {@link RouteBuilder#path(String)} for the supported path patterns, e.g.
+         * {@code /foo}, {@code prefix:/foo}, {@code glob:/foo/**} and {@code regex:^/foo/.*$}.
          */
-        public void setActuatorTransientServiceOptions(
-                List<TransientServiceOption> actuatorTransientServiceOptions) {
-            this.actuatorTransientServiceOptions = actuatorTransientServiceOptions;
+        public void setPathPattern(String pathPattern) {
+            this.pathPattern = pathPattern;
+        }
+
+        /**
+         * Returns the {@link TransientServiceOption}s to enable for the matched services.
+         */
+        public List<TransientServiceOption> getTransientServiceOptions() {
+            return transientServiceOptions;
+        }
+
+        /**
+         * Sets the {@link TransientServiceOption}s to enable for the matched services.
+         * If not set, no {@link TransientServiceOption} is enabled.
+         */
+        public void setTransientServiceOptions(List<TransientServiceOption> transientServiceOptions) {
+            this.transientServiceOptions = transientServiceOptions;
+        }
+
+        @Override
+        public String toString() {
+            return MoreObjects.toStringHelper(this).omitNullValues()
+                              .add("pathPattern", pathPattern)
+                              .add("transientServiceOptions", transientServiceOptions)
+                              .toString();
         }
     }
 
@@ -524,6 +559,12 @@ public class ArmeriaSettings {
      */
     @Nullable
     private InternalServiceProperties internalServices;
+
+    /**
+     * The services to serve as {@link TransientService}s. A matching entry takes precedence over the
+     * {@link TransientServiceOption}s of a service which is already a {@link TransientService}.
+     */
+    private List<TransientServiceProperties> transientServices = new ArrayList<>();
 
     /**
      * The number of milliseconds to wait after the last processed request to
@@ -785,6 +826,22 @@ public class ArmeriaSettings {
     @Nullable
     public InternalServiceProperties getInternalServices() {
         return internalServices;
+    }
+
+    /**
+     * Returns the {@link TransientServiceProperties} of the services to serve as {@link TransientService}s.
+     */
+    public List<TransientServiceProperties> getTransientServices() {
+        return transientServices;
+    }
+
+    /**
+     * Sets the {@link TransientServiceProperties} of the services to serve as {@link TransientService}s.
+     * A matching entry takes precedence over the {@link TransientServiceOption}s of a service which is
+     * already a {@link TransientService}.
+     */
+    public void setTransientServices(List<TransientServiceProperties> transientServices) {
+        this.transientServices = transientServices;
     }
 
     /**

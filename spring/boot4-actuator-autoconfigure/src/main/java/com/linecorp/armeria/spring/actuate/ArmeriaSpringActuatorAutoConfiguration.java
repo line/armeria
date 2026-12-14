@@ -72,13 +72,10 @@ import com.linecorp.armeria.common.HttpMethod;
 import com.linecorp.armeria.common.HttpResponse;
 import com.linecorp.armeria.common.MediaType;
 import com.linecorp.armeria.common.annotation.Nullable;
-import com.linecorp.armeria.internal.server.TransientServiceOptionsBuilder;
 import com.linecorp.armeria.internal.spring.InternalServiceIdUtil;
-import com.linecorp.armeria.server.HttpService;
 import com.linecorp.armeria.server.Route;
 import com.linecorp.armeria.server.ServerBuilder;
 import com.linecorp.armeria.server.TransientHttpService;
-import com.linecorp.armeria.server.TransientServiceOption;
 import com.linecorp.armeria.server.cors.CorsService;
 import com.linecorp.armeria.server.cors.CorsServiceBuilder;
 import com.linecorp.armeria.spring.ArmeriaServerConfigurator;
@@ -193,8 +190,6 @@ public class ArmeriaSpringActuatorAutoConfiguration {
             final Integer internalServicePort = getExposedInternalServicePort(beanFactory, armeriaSettings);
             final CorsServiceBuilder cors = corsServiceBuilder(corsProperties);
             final Collection<ExposableWebEndpoint> endpoints = endpointsSupplier.getEndpoints();
-            final Set<TransientServiceOption> transientServiceOptions =
-                    actuatorTransientServiceOptions(armeriaSettings);
             final ImmutableList.Builder<ExposableEndpoint<?>> linkableEndpointsBuilder =
                     ImmutableList.<ExposableEndpoint<?>>builder().addAll(endpoints);
             // Spring Boot serves controller endpoints only when the management port is the same.
@@ -232,8 +227,7 @@ public class ArmeriaSpringActuatorAutoConfiguration {
                                                                                   endpoints, linkableEndpoints,
                                                                                   statusMapper,
                                                                                   mediaTypes, entry.getKey(),
-                                                                                  cors, properties,
-                                                                                  transientServiceOptions));
+                                                                                  cors, properties));
 
             if (cors != null) {
                 sb.routeDecorator().pathPrefix("/").build(cors.newDecorator());
@@ -248,8 +242,7 @@ public class ArmeriaSpringActuatorAutoConfiguration {
                                                       EndpointMediaTypes mediaTypes,
                                                       EndpointMapping endpointMapping,
                                                       @Nullable CorsServiceBuilder cors,
-                                                      WebEndpointProperties properties,
-                                                      Set<TransientServiceOption> transientServiceOptions) {
+                                                      WebEndpointProperties properties) {
         final List<Integer> ports = targetPort == null ? ImmutableList.of() : ImmutableList.of(targetPort);
         endpoints.stream()
                  .flatMap(endpoint -> endpoint.getOperations().stream())
@@ -257,7 +250,7 @@ public class ArmeriaSpringActuatorAutoConfiguration {
                      final WebOperationRequestPredicate predicate = operation.getRequestPredicate();
                      final String path = endpointMapping.createSubPath(predicate.getPath());
                      addOperationService(sb, ports, operation, statusMapper,
-                                         predicate, path, ImmutableMap.of(), cors, transientServiceOptions);
+                                         predicate, path, ImmutableMap.of(), cors);
                  });
 
         if (StringUtils.hasText(endpointMapping.getPath()) && properties.getDiscovery().isEnabled()) {
@@ -267,20 +260,18 @@ public class ArmeriaSpringActuatorAutoConfiguration {
                     ImmutableList.of(),
                     mediaTypes.getProduced()
             );
-            final HttpService linksService = (ctx, req) -> {
+            final TransientHttpService linksService = (ctx, req) -> {
                 final Map<String, Link> links =
                         new EndpointLinksResolver(linkableEndpoints).resolveLinks(req.path());
                 final MediaType contentType = firstNonNull(ctx.negotiatedResponseMediaType(), MediaType.JSON);
                 return HttpResponse.ofJson(contentType, ImmutableMap.of("_links", links));
             };
-            final HttpService transientLinksService =
-                    linksService.decorate(TransientHttpService.newDecorator(transientServiceOptions));
             if (targetPort == null) {
-                sb.route().addRoute(route).defaultServiceName("LinksService").build(transientLinksService);
+                sb.route().addRoute(route).defaultServiceName("LinksService").build(linksService);
             } else {
                 sb.virtualHost(targetPort).route().addRoute(route)
                   .defaultServiceName("LinksService")
-                  .build(transientLinksService);
+                  .build(linksService);
             }
             if (cors != null) {
                 cors.route(endpointMapping.getPath());
@@ -333,19 +324,6 @@ public class ArmeriaSpringActuatorAutoConfiguration {
             return null;
         }
         return internalServiceProperties.getPort();
-    }
-
-    static Set<TransientServiceOption> actuatorTransientServiceOptions(ArmeriaSettings armeriaSettings) {
-        final TransientServiceOptionsBuilder builder = new TransientServiceOptionsBuilder();
-        final InternalServiceProperties internalServiceProperties = armeriaSettings.getInternalServices();
-        if (internalServiceProperties != null) {
-            final List<TransientServiceOption> transientServiceOptions =
-                    internalServiceProperties.getActuatorTransientServiceOptions();
-            if (transientServiceOptions != null) {
-                builder.transientServiceOptions(transientServiceOptions);
-            }
-        }
-        return builder.build();
     }
 
     @Nullable
@@ -408,22 +386,19 @@ public class ArmeriaSpringActuatorAutoConfiguration {
     static void addOperationService(ServerBuilder sb, List<Integer> exposedPorts,
                                     WebOperation operation, StatusMapperWrapper statusMapper,
                                     WebOperationRequestPredicate predicate, String path,
-                                    Map<String, Object> arguments, @Nullable CorsServiceBuilder cors,
-                                    Set<TransientServiceOption> transientServiceOptions) {
+                                    Map<String, Object> arguments, @Nullable CorsServiceBuilder cors) {
         if (cors != null) {
             cors.route(path);
         }
         final Route route = route(predicate.getHttpMethod().name(), path,
                                   predicate.getConsumes(), predicate.getProduces());
         if (exposedPorts.isEmpty()) {
-            sb.service(route, new WebOperationService(operation, statusMapper, true, arguments,
-                                                      transientServiceOptions));
+            sb.service(route, new WebOperationService(operation, statusMapper, true, arguments));
             return;
         }
         exposedPorts.forEach(port -> sb.virtualHost(port)
                                        .service(route, new WebOperationService(
-                                               operation, statusMapper, false, arguments,
-                                               transientServiceOptions)));
+                                               operation, statusMapper, false, arguments)));
     }
 
     private static Route route(

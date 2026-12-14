@@ -381,15 +381,34 @@ armeria:
 ```
 
 The actuator endpoints are served as [TransientService](type)s, so the requests to them are not logged, traced or
-collected into metrics by default. Use `armeria.internal-services.actuator-transient-service-options` to enable
-the [TransientServiceOption](type)s you need.
+collected into metrics by default. You can change this with [`armeria.transient-services`](#transient-services).
+
+## Transient services
+
+A [TransientService](type) such as [HealthCheckService](type) or an actuator endpoint is not logged, traced or
+collected into metrics unless the corresponding [TransientServiceOption](type) is enabled.
+Use `armeria.transient-services` to serve the services whose path matches `path-pattern` as
+[TransientService](type)s with the specified `transient-service-options`.
 
 ```yaml title="application.yml"
 armeria:
-  internal-services:
-    include: actuator
-    actuator-transient-service-options: with-metric-collection, with-access-logging
+  transient-services:
+    - path-pattern: prefix:/actuator
+      transient-service-options: with-metric-collection, with-access-logging
+    - path-pattern: /custom-health
+      transient-service-options: with-access-logging
 ```
+
+- `path-pattern` is required. It accepts the same [path patterns](/docs/server/basics#path-patterns) as
+  services and decorators. Note that `prefix:/actuator` matches `/actuator/health`, but not `/actuator`.
+- `transient-service-options` is a list of `with-metric-collection`, `with-service-logging`,
+  `with-access-logging` and `with-tracing`. If omitted, none of them is enabled.
+
+An entry also applies to a service which is already a [TransientService](type), and its
+`transient-service-options` take precedence over the ones of the service. In the example above, the requests to
+the actuator endpoints under `/actuator/` are collected into metrics and written to the access log.
+If more than one entry matches a request, the last one in the list is used. A transient decorator added in an
+[ArmeriaServerConfigurator](type) is added after these entries, so it is used over them.
 
 ## Other bean configurations
 

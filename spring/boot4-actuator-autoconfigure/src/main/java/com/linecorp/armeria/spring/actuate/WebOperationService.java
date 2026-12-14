@@ -31,7 +31,6 @@ import java.nio.channels.ScatteringByteChannel;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
-import java.util.Set;
 import java.util.function.Function;
 import java.util.regex.Pattern;
 
@@ -67,7 +66,6 @@ import com.linecorp.armeria.common.util.Exceptions;
 import com.linecorp.armeria.server.HttpService;
 import com.linecorp.armeria.server.ServiceRequestContext;
 import com.linecorp.armeria.server.TransientHttpService;
-import com.linecorp.armeria.server.TransientServiceOption;
 
 import io.netty.buffer.ByteBuf;
 
@@ -122,22 +120,14 @@ final class WebOperationService implements TransientHttpService {
     private final StatusMapperWrapper statusMapper;
     private final boolean isServerNamespace;
     private final Map<String, Object> additionalArguments;
-    private final Set<TransientServiceOption> transientServiceOptions;
 
     WebOperationService(WebOperation operation, StatusMapperWrapper statusMapper,
                         boolean isServerNamespace, // management if it's false.
-                        Map<String, Object> additionalArguments,
-                        Set<TransientServiceOption> transientServiceOptions) {
+                        Map<String, Object> additionalArguments) {
         this.operation = operation;
         this.statusMapper = statusMapper;
         this.isServerNamespace = isServerNamespace;
         this.additionalArguments = additionalArguments;
-        this.transientServiceOptions = transientServiceOptions;
-    }
-
-    @Override
-    public Set<TransientServiceOption> transientServiceOptions() {
-        return transientServiceOptions;
     }
 
     @Override
