@@ -24,6 +24,7 @@ import static com.linecorp.armeria.common.SessionProtocol.H2C;
 import static com.linecorp.armeria.internal.client.ClosedStreamExceptionUtil.newClosedSessionException;
 import static com.linecorp.armeria.internal.common.HttpHeadersUtil.CLOSE_STRING;
 import static com.linecorp.armeria.internal.common.RequestContextUtil.NOOP_CONTEXT_HOOK;
+import static com.linecorp.armeria.internal.logging.ContentPreviewingUtil.setUpRequestContentPreviewer;
 import static com.linecorp.armeria.server.AccessLogWriterUtil.maybeWriteAccessLog;
 import static com.linecorp.armeria.server.ServerPortMetric.SERVER_PORT_METRIC;
 import static io.netty.handler.codec.http2.Http2CodecUtil.DEFAULT_WINDOW_SIZE;
@@ -59,6 +60,7 @@ import com.linecorp.armeria.common.ResponseHeadersBuilder;
 import com.linecorp.armeria.common.SessionProtocol;
 import com.linecorp.armeria.common.ShuttingDownException;
 import com.linecorp.armeria.common.annotation.Nullable;
+import com.linecorp.armeria.common.logging.ContentPreviewerFactory;
 import com.linecorp.armeria.common.logging.RequestLogBuilder;
 import com.linecorp.armeria.common.metric.NoopMeterRegistry;
 import com.linecorp.armeria.common.stream.ClosedStreamException;
@@ -72,6 +74,7 @@ import com.linecorp.armeria.internal.common.InitiateConnectionShutdown;
 import com.linecorp.armeria.internal.common.RequestContextUtil;
 import com.linecorp.armeria.internal.common.RequestTargetCache;
 import com.linecorp.armeria.internal.server.DefaultServiceRequestContext;
+import com.linecorp.armeria.server.logging.ContentPreview;
 
 import io.netty.buffer.Unpooled;
 import io.netty.channel.Channel;
@@ -580,6 +583,7 @@ final class HttpServerHandler extends ChannelInboundHandlerAdapter implements Ht
             try {
                 decreasePendingRequests();
                 increaseActiveRequests(isHttp1WebSocket);
+                req = maybePreviewRequest(reqCtx, req, isHttp1WebSocket);
                 return service.serve(reqCtx, req);
             } catch (Throwable cause) {
                 // No need to consume further since the response is ready.
@@ -591,6 +595,21 @@ final class HttpServerHandler extends ChannelInboundHandlerAdapter implements Ht
                 return HttpResponse.ofFailure(cause);
             }
         }
+    }
+
+    private static HttpRequest maybePreviewRequest(ServiceRequestContext ctx, HttpRequest req,
+                                                   boolean isHttp1WebSocket) {
+        final ContentPreview preview = ctx.config().options().get(ServerOptions.CONTENT_PREVIEW);
+        final ContentPreviewerFactory factory = preview.factory();
+        if (factory == null || isHttp1WebSocket || req.headers().contains(HttpHeaderNames.CONTENT_ENCODING)) {
+            return req;
+        }
+        final HttpRequest previewingReq = setUpRequestContentPreviewer(ctx, req, factory,
+                                                                       preview.requestPreviewSanitizer());
+        if (previewingReq != req) {
+            ctx.updateRequest(previewingReq);
+        }
+        return previewingReq;
     }
 
     private HttpResponse serveInServiceEventLoop(DecodedHttpRequest req,

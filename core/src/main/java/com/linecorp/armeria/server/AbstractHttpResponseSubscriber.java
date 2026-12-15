@@ -178,7 +178,7 @@ abstract class AbstractHttpResponseSubscriber extends AbstractHttpResponseHandle
                     final HttpData data = (HttpData) o;
                     data.touch(reqCtx);
                     final boolean wroteEmptyData = data.isEmpty();
-                    logBuilder().increaseResponseLength(data);
+                    logResponseData(data);
                     if (endOfStream) {
                         setDone(false);
                     }
@@ -208,7 +208,7 @@ abstract class AbstractHttpResponseSubscriber extends AbstractHttpResponseHandle
                 final HttpData data = (HttpData) o;
                 data.touch(reqCtx);
                 final boolean wroteEmptyData = data.isEmpty();
-                logBuilder().increaseResponseLength(data);
+                logResponseData(data);
                 if (endOfStream) {
                     setDone(false);
                 }

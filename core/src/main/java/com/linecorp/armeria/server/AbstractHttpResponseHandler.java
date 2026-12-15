@@ -32,12 +32,15 @@ import com.linecorp.armeria.common.HttpMethod;
 import com.linecorp.armeria.common.HttpStatus;
 import com.linecorp.armeria.common.ResponseHeaders;
 import com.linecorp.armeria.common.annotation.Nullable;
+import com.linecorp.armeria.common.logging.ContentPreviewerFactory;
 import com.linecorp.armeria.common.logging.RequestLog;
 import com.linecorp.armeria.common.logging.RequestLogBuilder;
 import com.linecorp.armeria.common.logging.RequestLogProperty;
 import com.linecorp.armeria.common.stream.ClosedStreamException;
 import com.linecorp.armeria.internal.common.CancellationScheduler.CancellationTask;
+import com.linecorp.armeria.internal.logging.HttpContentPreviewer;
 import com.linecorp.armeria.internal.server.DefaultServiceRequestContext;
+import com.linecorp.armeria.server.logging.ContentPreview;
 
 import io.netty.channel.Channel;
 import io.netty.channel.ChannelFuture;
@@ -54,6 +57,8 @@ abstract class AbstractHttpResponseHandler {
     final DecodedHttpRequest req;
 
     private final CompletableFuture<Void> completionFuture;
+    @Nullable
+    private HttpContentPreviewer previewer;
     private boolean isComplete;
 
     AbstractHttpResponseHandler(ChannelHandlerContext ctx,
@@ -117,6 +122,11 @@ abstract class AbstractHttpResponseHandler {
             return false;
         }
         isComplete = true;
+        if (previewer != null) {
+            previewer.onComplete();
+        } else if (previewConfig().factory() != null) {
+            logBuilder().responseContentPreview(null);
+        }
         if (cause == null) {
             completionFuture.complete(null);
         } else {
@@ -222,12 +232,12 @@ abstract class AbstractHttpResponseHandler {
                                              false, trailersEmpty, method);
             }
         }
-        logBuilder().responseHeaders(headers);
+        logResponseHeaders(headers);
         ChannelFuture future =
                 responseEncoder.writeHeaders(id, streamId, headers, contentEmpty && trailersEmpty,
                                              trailersEmpty, method);
         if (!contentEmpty) {
-            logBuilder().increaseResponseLength(content);
+            logResponseData(content);
             future = responseEncoder.writeData(id, streamId, content, trailersEmpty);
         }
         if (!trailersEmpty) {
@@ -235,6 +245,28 @@ abstract class AbstractHttpResponseHandler {
             future = responseEncoder.writeTrailers(id, streamId, trailers);
         }
         return future;
+    }
+
+    final void logResponseHeaders(ResponseHeaders headers) {
+        final ContentPreview previewConfig = previewConfig();
+        final ContentPreviewerFactory factory = previewConfig.factory();
+        if (factory != null && !headers.contains(HttpHeaderNames.CONTENT_ENCODING)) {
+            previewer = HttpContentPreviewer.setUp(reqCtx, factory, headers, false,
+                                                   previewConfig.responsePreviewSanitizer());
+        }
+        logBuilder().responseHeaders(headers);
+    }
+
+    private ContentPreview previewConfig() {
+        return req.isHttp1WebSocket() ? ContentPreview.disabled()
+                                      : reqCtx.config().options().get(ServerOptions.CONTENT_PREVIEW);
+    }
+
+    final void logResponseData(HttpData data) {
+        if (previewer != null) {
+            previewer.onData(data);
+        }
+        logBuilder().increaseResponseLength(data);
     }
 
     final CompletableFuture<AggregatedHttpResponse> toAggregatedHttpResponse(HttpResponseException cause) {
