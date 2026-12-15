@@ -48,6 +48,12 @@ import com.linecorp.armeria.common.AggregatedHttpRequest;
  * >     }
  * > }
  * }</pre>
+ *
+ * <p>For {@code multipart/form-data}, the converter receives the entire request body in memory,
+ * including part headers and boundaries. In this mode, {@link Param} can resolve path and query
+ * parameters, but not multipart fields. Combining a converter with {@link Part}, a multipart file
+ * parameter or a streaming multipart parameter results in a {@code 400 Bad Request} for multipart requests.
+ *
  * @see RequestConverterFunction
  * @see RequestObject
  */
