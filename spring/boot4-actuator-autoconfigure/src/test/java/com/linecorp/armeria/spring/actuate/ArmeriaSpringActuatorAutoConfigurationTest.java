@@ -16,16 +16,11 @@
 
 package com.linecorp.armeria.spring.actuate;
 
-import static com.google.common.collect.ImmutableList.toImmutableList;
 import static com.linecorp.armeria.spring.actuate.WebOperationService.toMediaType;
 import static org.assertj.core.api.Assertions.assertThat;
-import static org.awaitility.Awaitility.await;
 
-import java.util.List;
 import java.util.Map;
-import java.util.Set;
 import java.util.concurrent.BlockingQueue;
-import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.LinkedBlockingQueue;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicLong;
@@ -61,7 +56,6 @@ import com.linecorp.armeria.common.MediaType;
 import com.linecorp.armeria.common.RequestHeaders;
 import com.linecorp.armeria.common.ResponseHeaders;
 import com.linecorp.armeria.server.Server;
-import com.linecorp.armeria.server.ServiceConfig;
 import com.linecorp.armeria.server.ServiceRequestContext;
 import com.linecorp.armeria.server.TransientServiceOption;
 import com.linecorp.armeria.spring.ArmeriaServerConfigurator;
@@ -323,18 +317,6 @@ class ArmeriaSpringActuatorAutoConfigurationTest {
         assertThat(res.status()).isEqualTo(HttpStatus.OK);
     }
 
-    @Test
-    void testTransientService() {
-        final List<ServiceConfig> serviceConfigs =
-                server.serviceConfigs().stream()
-                      .filter(config -> config.route().patternString().startsWith("/internal/actuator"))
-                      .collect(toImmutableList());
-        assertThat(serviceConfigs).isNotEmpty();
-        for (ServiceConfig serviceConfig : serviceConfigs) {
-            assertThat(serviceConfig.transientServiceOptions()).isEmpty();
-        }
-    }
-
     @Nested
     @SpringBootTest(classes = ArmeriaSpringActuatorAutoConfigurationCorsTest.TestConfiguration.class)
     @ActiveProfiles({ "local", "autoConfTest", "autoConfTestCors" })
@@ -444,22 +426,17 @@ class ArmeriaSpringActuatorAutoConfigurationTest {
     static class ArmeriaSpringActuatorAutoConfigurationTransientServicesTest {
 
         private static final BlockingQueue<ServiceRequestContext> contexts = new LinkedBlockingQueue<>();
-        private static final Set<String> accessLoggedPaths = ConcurrentHashMap.newKeySet();
 
         @SpringBootApplication
         static class TestConfiguration {
             @Bean
             public ArmeriaServerConfigurator serverConfigurator() {
-                return sb -> sb.accessLogWriter(log -> accessLoggedPaths.add(log.context().path()), false)
-                               .decorator((delegate, ctx, req) -> {
-                                   contexts.add(ctx);
-                                   return delegate.serve(ctx, req);
-                               });
+                return sb -> sb.decorator((delegate, ctx, req) -> {
+                    contexts.add(ctx);
+                    return delegate.serve(ctx, req);
+                });
             }
         }
-
-        @Inject
-        private Server server;
 
         @Inject
         private InternalServices internalServices;
@@ -467,28 +444,17 @@ class ArmeriaSpringActuatorAutoConfigurationTest {
         @BeforeEach
         void setUp() {
             contexts.clear();
-            accessLoggedPaths.clear();
         }
 
         @Test
-        void transientServicesOverridesActuatorOnInternalServicePort() throws Exception {
+        void transientServicesAppliesToActuatorOnInternalServicePort() throws Exception {
             final Port internalServicePort = internalServices.internalServicePort();
             assertThat(internalServicePort).isNotNull();
             final ServiceRequestContext ctx = request(internalServicePort.getPort(),
                                                       "/internal/actuator/health");
             assertThat(ctx.findService(WebOperationService.class)).isNotNull();
             assertThat(ctx.transientServiceOptions())
-                    .containsExactlyInAnyOrder(TransientServiceOption.WITH_ACCESS_LOGGING,
-                                               TransientServiceOption.WITH_METRIC_COLLECTION);
-            await().atMost(5, TimeUnit.SECONDS)
-                   .untilAsserted(() -> assertThat(accessLoggedPaths).contains("/internal/actuator/health"));
-        }
-
-        @Test
-        void healthGroupAdditionalPathIsTransientByDefault() throws Exception {
-            final ServiceRequestContext ctx = request(server.activeLocalPort(), "/custom-health");
-            assertThat(ctx.findService(WebOperationService.class)).isNotNull();
-            assertThat(ctx.transientServiceOptions()).isEmpty();
+                    .containsExactly(TransientServiceOption.WITH_METRIC_COLLECTION);
         }
 
         private static ServiceRequestContext request(int port, String path) throws InterruptedException {

@@ -73,9 +73,9 @@ import com.linecorp.armeria.common.HttpResponse;
 import com.linecorp.armeria.common.MediaType;
 import com.linecorp.armeria.common.annotation.Nullable;
 import com.linecorp.armeria.internal.spring.InternalServiceIdUtil;
+import com.linecorp.armeria.server.HttpService;
 import com.linecorp.armeria.server.Route;
 import com.linecorp.armeria.server.ServerBuilder;
-import com.linecorp.armeria.server.TransientHttpService;
 import com.linecorp.armeria.server.cors.CorsService;
 import com.linecorp.armeria.server.cors.CorsServiceBuilder;
 import com.linecorp.armeria.spring.ArmeriaServerConfigurator;
@@ -260,7 +260,7 @@ public class ArmeriaSpringActuatorAutoConfiguration {
                     ImmutableList.of(),
                     mediaTypes.getProduced()
             );
-            final TransientHttpService linksService = (ctx, req) -> {
+            final HttpService linksService = (ctx, req) -> {
                 final Map<String, Link> links =
                         new EndpointLinksResolver(linkableEndpoints).resolveLinks(req.path());
                 final MediaType contentType = firstNonNull(ctx.negotiatedResponseMediaType(), MediaType.JSON);

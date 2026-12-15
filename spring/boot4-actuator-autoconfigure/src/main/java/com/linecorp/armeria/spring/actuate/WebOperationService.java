@@ -65,7 +65,6 @@ import com.linecorp.armeria.common.annotation.Nullable;
 import com.linecorp.armeria.common.util.Exceptions;
 import com.linecorp.armeria.server.HttpService;
 import com.linecorp.armeria.server.ServiceRequestContext;
-import com.linecorp.armeria.server.TransientHttpService;
 
 import io.netty.buffer.ByteBuf;
 
@@ -73,7 +72,7 @@ import io.netty.buffer.ByteBuf;
  * {@link HttpService} to handle a {@link WebOperation}. Mostly inspired by reactive implementation in
  * {@code AbstractWebFluxEndpointHandlerMapping}.
  */
-final class WebOperationService implements TransientHttpService {
+final class WebOperationService implements HttpService {
 
     private static final Pattern FILENAME_BAD_CHARS = Pattern.compile("['/\\\\?%*:|\"<> ]");
 

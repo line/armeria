@@ -4,7 +4,4 @@ armeria:
     port: 0
   transient-services:
     - path-pattern: prefix:/internal/actuator
-      transient-service-options: with-access-logging, with-metric-collection
-management.endpoint.health.group.custom:
-  include: ping
-  additional-path: "server:/custom-health"
+      transient-service-options: with-metric-collection
