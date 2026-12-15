@@ -16,6 +16,7 @@
 package com.linecorp.armeria.client.retrofit2;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.assertj.core.api.Assertions.fail;
 
 import java.io.IOException;
@@ -412,6 +413,24 @@ class ArmeriaCallFactoryTest {
             }
         });
         assertThat(countDownLatch.await(3, TimeUnit.SECONDS)).isTrue();
+    }
+
+    @Test
+    void rawCallCancelledBeforeExecuteRemainsSingleUse() {
+        final AtomicInteger executions = new AtomicInteger();
+        final okhttp3.Call call = ArmeriaRetrofit.builder(server.httpUri())
+                .decorator((delegate, ctx, req) -> {
+                    executions.incrementAndGet();
+                    return delegate.execute(ctx, req);
+                }).build().callFactory().newCall(new okhttp3.Request.Builder()
+                        .url(server.httpUri().resolve("/pojo").toString()).build());
+        call.cancel();
+        assertThat(call.isExecuted()).isFalse();
+        assertThatThrownBy(call::execute).isInstanceOf(IOException.class);
+        assertThat(call.isExecuted()).isTrue();
+        assertThatThrownBy(call::execute).isInstanceOf(IllegalStateException.class)
+                                       .hasMessage("executed already");
+        assertThat(executions).hasValue(0);
     }
 
     @ParameterizedTest

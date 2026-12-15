@@ -22,6 +22,8 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import java.net.InetSocketAddress;
 import java.util.List;
 import java.util.Optional;
+import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.stream.Stream;
 
@@ -46,12 +48,14 @@ import com.linecorp.armeria.common.HttpHeaderNames;
 import com.linecorp.armeria.common.HttpMethod;
 import com.linecorp.armeria.common.HttpRequest;
 import com.linecorp.armeria.common.HttpResponse;
+import com.linecorp.armeria.common.HttpResponseWriter;
 import com.linecorp.armeria.common.HttpStatus;
 import com.linecorp.armeria.common.RequestTarget;
 import com.linecorp.armeria.common.ResponseHeaders;
 import com.linecorp.armeria.common.SessionProtocol;
 import com.linecorp.armeria.common.annotation.Nullable;
 import com.linecorp.armeria.common.logging.RequestLog;
+import com.linecorp.armeria.internal.client.ClientRequestContextExtension;
 import com.linecorp.armeria.internal.testing.MockAddressResolverGroup;
 import com.linecorp.armeria.server.ServerBuilder;
 import com.linecorp.armeria.server.ServerPort;
@@ -383,6 +387,53 @@ class RedirectingClientTest {
             assertThat(client.post("/differentHttpMethod", HttpData.empty()).aggregate().join().status())
                     .isSameAs(HttpStatus.OK);
             assertThat(captor.get().log().whenComplete().join().children().size()).isEqualTo(2);
+        }
+    }
+
+    @Test
+    void abortWhileRedirectDelegateIsReturningResponse() throws Exception {
+        final CompletableFuture<Void> redirectStarted = new CompletableFuture<>();
+        final CompletableFuture<Throwable> contextCancelled = new CompletableFuture<>();
+        final CompletableFuture<Void> returnResponse = new CompletableFuture<>();
+        final HttpResponseWriter redirectedResponse = HttpResponse.streaming();
+        final WebClient client = WebClient.builder(server.httpUri())
+                                          .decorator((delegate, ctx, req) -> {
+                                              if ("/fooRedirect1".equals(ctx.path())) {
+                                                  final ClientRequestContextExtension extension =
+                                                          ctx.as(ClientRequestContextExtension.class);
+                                                  assert extension != null;
+                                                  // Keep the log open until the response is aborted.
+                                                  extension.responseCancellationScheduler()
+                                                           .updateTask(contextCancelled::complete);
+                                                  redirectedResponse.whenComplete().exceptionally(cause -> {
+                                                      req.abort(cause);
+                                                      ctx.logBuilder().endRequest(cause);
+                                                      ctx.logBuilder().endResponse(cause);
+                                                      return null;
+                                                  });
+                                                  redirectStarted.complete(null);
+                                                  returnResponse.get(10, TimeUnit.SECONDS);
+                                                  return redirectedResponse;
+                                              }
+                                              return delegate.execute(ctx, req);
+                                          })
+                                          .followRedirects()
+                                          .build();
+        final HttpResponse response = client.get("/foo");
+        try {
+            redirectStarted.get(5, TimeUnit.SECONDS);
+            final IllegalStateException cause = new IllegalStateException("Cancelled by the caller");
+            response.abort(cause);
+            assertThat(contextCancelled.get(5, TimeUnit.SECONDS)).isSameAs(cause);
+            assertThat(redirectedResponse.whenComplete()).isNotDone();
+
+            returnResponse.complete(null);
+            assertThatThrownBy(() -> redirectedResponse.whenComplete().get(5, TimeUnit.SECONDS))
+                    .hasCauseReference(cause);
+        } finally {
+            returnResponse.complete(null);
+            response.abort();
+            redirectedResponse.abort();
         }
     }
 
