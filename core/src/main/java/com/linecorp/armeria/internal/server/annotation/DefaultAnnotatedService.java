@@ -346,6 +346,12 @@ final class DefaultAnnotatedService implements AnnotatedService {
         final AggregationType aggregationType =
                 AnnotatedValueResolver.aggregationType(aggregationStrategy, req.headers());
 
+        if (aggregationType == AggregationType.MULTIPART &&
+            aggregationStrategy == AggregationStrategy.INCOMPATIBLE_MULTIPART) {
+            return HttpResponse.ofFailure(new IllegalArgumentException(
+                    "Cannot use a request converter with multipart parameters."));
+        }
+
         if (aggregationType == AggregationType.NONE && !useBlockingTaskExecutor) {
             // Fast-path: No aggregation required and blocking task executor is not used.
             switch (responseType) {

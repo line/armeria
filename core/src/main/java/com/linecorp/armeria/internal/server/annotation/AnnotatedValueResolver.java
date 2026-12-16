@@ -859,10 +859,13 @@ final class AnnotatedValueResolver {
         // be passed into the AnnotatedBeanFactoryRegistry#register.
         final BeanFactoryId beanFactoryId = AnnotatedBeanFactoryRegistry.register(
                 type, pathParams, objectResolvers, dependencyInjector);
+        // Custom converters precede the default bean resolver and need the original request body.
+        final boolean hasCustomConverter = objectResolvers.size() > defaultRequestObjectResolvers.size();
         return new Builder(annotatedElement, type, name)
                 .annotationType(RequestObject.class)
                 .description(description)
-                .aggregation(AggregationStrategy.ALWAYS)
+                .aggregation(hasCustomConverter ? AggregationStrategy.FOR_REQUEST_CONVERTER
+                                                : AggregationStrategy.ALWAYS)
                 .resolver(resolver(objectResolvers, beanFactoryId))
                 .beanFactoryId(beanFactoryId)
                 .build();
@@ -1805,6 +1808,9 @@ final class AnnotatedValueResolver {
 
     static AggregationType aggregationType(AggregationStrategy strategy, RequestHeaders headers) {
         requireNonNull(strategy, "strategy");
+        if (strategy == AggregationStrategy.FOR_REQUEST_CONVERTER) {
+            return AggregationType.ALL;
+        }
         final MediaType mediaType = headers.contentType();
         if (isMultipartFormData(mediaType)) {
             if (strategy == AggregationStrategy.NONE) {
@@ -1815,6 +1821,7 @@ final class AnnotatedValueResolver {
 
         switch (strategy) {
             case ALWAYS:
+            case INCOMPATIBLE_MULTIPART:
                 return AggregationType.ALL;
             case FOR_FORM_DATA:
                 return isFormData(mediaType) ? AggregationType.ALL : AggregationType.NONE;
@@ -1835,24 +1842,61 @@ final class AnnotatedValueResolver {
      * Each argument use this enum to decide its strategy.
      */
     enum AggregationStrategy {
-        NONE, ALWAYS, FOR_FORM_DATA;
+        NONE, ALWAYS, FOR_FORM_DATA, FOR_REQUEST_CONVERTER, INCOMPATIBLE_MULTIPART;
 
         /**
          * Returns {@link AggregationStrategy} which specifies how to aggregate the request
          * for injecting its parameters.
          */
         static AggregationStrategy from(List<AnnotatedValueResolver> resolvers) {
-            AggregationStrategy strategy = NONE;
-            for (final AnnotatedValueResolver r : resolvers) {
-                switch (r.aggregationStrategy()) {
+            final Requirements requirements = new Requirements();
+            resolvers.forEach(requirements::add);
+            if (requirements.hasRequestConverter) {
+                return requirements.needsMultipart ? INCOMPATIBLE_MULTIPART : FOR_REQUEST_CONVERTER;
+            }
+            return requirements.strategy;
+        }
+
+        private static final class Requirements {
+            private AggregationStrategy strategy = NONE;
+            private boolean hasRequestConverter;
+            private boolean needsMultipart;
+
+            void add(AnnotatedValueResolver resolver) {
+                final BeanFactoryId beanFactoryId = resolver.beanFactoryId();
+                if (beanFactoryId != null) {
+                    strategy = ALWAYS;
+                    hasRequestConverter |= resolver.aggregationStrategy() == FOR_REQUEST_CONVERTER;
+                    addBeanParameters(beanFactoryId);
+                    return;
+                }
+
+                switch (resolver.aggregationStrategy()) {
                     case ALWAYS:
-                        return ALWAYS;
+                        strategy = ALWAYS;
+                        needsMultipart |= resolver.elementType() != AggregatedHttpRequest.class;
+                        break;
                     case FOR_FORM_DATA:
-                        strategy = FOR_FORM_DATA;
+                        if (strategy == NONE) {
+                            strategy = FOR_FORM_DATA;
+                        }
+                        // With a raw body converter, queryParamsOf() still resolves the URI query string.
+                        break;
+                    case NONE:
+                        needsMultipart |= resolver.elementType() == Multipart.class;
                         break;
                 }
             }
-            return strategy;
+
+            private void addBeanParameters(BeanFactoryId beanFactoryId) {
+                // A converter can fall through to a bean that binds individual parts.
+                final AnnotatedBeanFactory<?> factory = AnnotatedBeanFactoryRegistry.find(beanFactoryId);
+                if (factory != null) {
+                    factory.constructor().getValue().forEach(this::add);
+                    factory.fields().values().forEach(this::add);
+                    factory.methods().values().forEach(parameters -> parameters.forEach(this::add));
+                }
+            }
         }
     }
 
