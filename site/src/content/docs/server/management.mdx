@@ -1,0 +1,73 @@
+# JVM monitoring and management
+
+Armeria provides an `ManagementService` that exposes JVM diagnostics over HTTP. It currently supports
+a thread dump and a heap dump.
+
+:::warning
+
+`ManagementService` dumps internal JVM state, including stack traces and the entire heap. Do not expose it
+to untrusted clients. Bind it under a path that is only reachable from your internal network or protect it
+with a [DecoratingService](type) that performs authentication, and consider using a separate server port
+for management endpoints.
+
+:::
+
+## Registering the service
+
+`ManagementService` is a singleton `HttpService`. Use `serviceUnder()` to mount it under a path prefix,
+so that its endpoints are available relative to that prefix:
+
+```java
+import com.linecorp.armeria.server.Server;
+import com.linecorp.armeria.server.management.ManagementService;
+
+Server.builder()
+      .serviceUnder("/internal/management/", ManagementService.of());
+```
+
+Any other path under the prefix returns `404 Not Found`.
+
+## Thread dump
+
+`GET /jvm/threaddump` dumps the stack trace of every live thread. The response format follows the
+request's `Accept` header:
+
+- `application/json` returns the thread information as a JSON array of `ThreadInfo` objects.
+- Any other value returns a plain-text dump.
+
+```bash
+# Thread dump as a JSON array
+curl -L -H 'Accept: application/json' \
+  http://my-service.com/internal/management/jvm/threaddump
+
+# Thread dump as plain text
+curl -L -H 'Accept: text/plain' \
+  http://my-service.com/internal/management/jvm/threaddump
+```
+
+## Heap dump
+
+`GET /jvm/heapdump` produces an HPROF heap dump as a file download. The dump runs on a dedicated
+single-thread executor, so it does not block the server's event loop. It uses the
+`com.sun.management.HotSpotDiagnosticMXBean` and therefore requires a HotSpot-compatible JVM.
+
+```bash
+curl -L http://my-service.com/internal/management/jvm/heapdump -o heapdump.hprof
+```
+
+Add `?live=true` to include only objects that are reachable from other objects, which usually makes the
+dump significantly smaller:
+
+```bash
+curl -L 'http://my-service.com/internal/management/jvm/heapdump?live=true' -o heapdump.hprof
+```
+
+The response sets a `Content-Disposition` header with a filename of the form
+`heapdump_pid<PID>_<timestamp>.hprof` (with a `_live` suffix when `live=true`).
+
+:::note
+
+`ManagementService` is annotated with `@UnstableApi`. Its endpoints and options may change in a future
+release.
+
+:::
