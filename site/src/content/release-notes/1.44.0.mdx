@@ -6,18 +6,6 @@ date: 2026-12-11
 
 ## 🌟 New features
 
-- **Sensitive Header Redaction**: [DocService](type) now redacts `Authorization` values
-  from debug-page URLs, keeping them out of browser history. Customize the header names with
-  [DocServiceBuilder#sensitiveHeaders(Iterable)](type). Redacted values must be re-entered
-  after reloading the page. #7074
-  ```java
-  DocService docs = DocService.builder()
-      .sensitiveHeaders(Arrays.asList( // 👈👈👈
-          HttpHeaderNames.AUTHORIZATION,
-          HttpHeaderNames.COOKIE,
-          "x-api-key"))
-      .build();
-  ```
 - **Least-Request Load Balancing**: [EndpointSelectionStrategy#p2cLeastRequest()](type)
   samples two endpoints and selects the one with fewer active requests. xDS clients also
   support `LEAST_REQUEST`. [EndpointSelectionStats](type) exposes active and total request
@@ -44,15 +32,17 @@ date: 2026-12-11
                    .replaceRetiringConnections(true) // 👈👈👈
                    .build();
   ```
-- **Per-Request Log Names**: You can now set request log names using
-  [RequestOptionsBuilder#name(String,String)](type) or fluent request preparations.
-  Names are available to decorators and carried into retry and redirect attempts. #7143
+- **Sensitive Header Redaction**: [DocService](type) now redacts `Authorization` values
+  from debug-page URLs, keeping them out of browser history. Customize the header names with
+  [DocServiceBuilder#sensitiveHeaders(Iterable)](type). Redacted values must be re-entered
+  after reloading the page. #7074
   ```java
-  WebClient client = WebClient.of("https://api.example.com");
-  HttpResponse response = client.prepare()
-                                .get("/items")
-                                .name("CatalogService", "listItems") // 👈👈👈
-                                .execute();
+  DocService docs = DocService.builder()
+      .sensitiveHeaders(Arrays.asList( // 👈👈👈
+          HttpHeaderNames.AUTHORIZATION,
+          HttpHeaderNames.COOKIE,
+          "x-api-key"))
+      .build();
   ```
 - **JSON Client Methods**: You can now send Java objects as JSON with
   [WebClient#postJson(String,Object)](type) and the corresponding PUT, PATCH and
@@ -112,6 +102,16 @@ date: 2026-12-11
   dependencies {
       implementation 'com.linecorp.armeria:armeria-saml5:1.44.0' // 👈👈👈
   }
+  ```
+- **Per-Request Log Names**: You can now set request log names using
+  [RequestOptionsBuilder#name(String,String)](type) or fluent request preparations.
+  Names are available to decorators and carried into retry and redirect attempts. #7143
+  ```java
+  WebClient client = WebClient.of("https://api.example.com");
+  HttpResponse response = client.prepare()
+                                .get("/items")
+                                .name("CatalogService", "listItems") // 👈👈👈
+                                .execute();
   ```
 - **Shared Athenz Authorizers**: [AthenzService#builder(AthenzAuthorizer)](type) lets decorators
   share keys, policies and token caches while configuring their own actions, resources and
