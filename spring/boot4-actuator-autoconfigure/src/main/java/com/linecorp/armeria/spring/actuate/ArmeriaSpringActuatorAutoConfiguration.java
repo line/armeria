@@ -65,7 +65,6 @@ import org.springframework.util.StringUtils;
 import com.google.common.collect.ImmutableList;
 import com.google.common.collect.ImmutableMap;
 import com.google.common.collect.ImmutableSet;
-import com.google.common.collect.Maps;
 import com.google.common.collect.Streams;
 
 import com.linecorp.armeria.common.HttpMethod;
@@ -199,38 +198,33 @@ public class ArmeriaSpringActuatorAutoConfiguration {
             final boolean differentManagementPort =
                     ManagementPortType.get(environment) == ManagementPortType.DIFFERENT;
 
-            final ImmutableList.Builder<Map.Entry<EndpointMapping, Integer>> endpointMappingBuilder =
-                    ImmutableList.builder();
+            final List<ExposableEndpoint<?>> endpointsWithoutControllers = ImmutableList.copyOf(endpoints);
 
             if (internalServicePort == null && managementPort == null) {
-                endpointMappingBuilder.add(
-                        Maps.immutableEntry(new EndpointMapping(properties.getBasePath()), null));
+                configureExposableWebEndpoint(sb, null, endpoints, endpointsWithControllers, statusMapper,
+                                              mediaTypes, new EndpointMapping(properties.getBasePath()),
+                                              cors, properties);
             } else {
                 if (managementPort != null) {
-                    endpointMappingBuilder.add(
-                            Maps.immutableEntry(new EndpointMapping(serverProperties.getBasePath() +
-                                                                    properties.getBasePath()),
-                                                managementPort));
+                    configureExposableWebEndpoint(sb, managementPort, endpoints, endpointsWithControllers,
+                                                  statusMapper, mediaTypes,
+                                                  new EndpointMapping(serverProperties.getBasePath() +
+                                                                      properties.getBasePath()),
+                                                  cors, properties);
                 }
                 // If internal-services.port != management.server.port or management.server has its own address
                 // We need to add actuator to internal-services port without base-path,
                 if (internalServicePort != null &&
                     (!internalServicePort.equals(managementPort) ||
                      serverProperties.getAddress() != null)) {
-                    endpointMappingBuilder.add(
-                            Maps.immutableEntry(new EndpointMapping(properties.getBasePath()),
-                                                internalServicePort));
+                    configureExposableWebEndpoint(sb, internalServicePort, endpoints,
+                                                  differentManagementPort ? endpointsWithoutControllers
+                                                                          : endpointsWithControllers,
+                                                  statusMapper, mediaTypes,
+                                                  new EndpointMapping(properties.getBasePath()),
+                                                  cors, properties);
                 }
             }
-            endpointMappingBuilder.build().forEach(entry -> {
-                final Integer targetPort = entry.getValue();
-                final boolean servesControllerEndpoints =
-                        !differentManagementPort || (targetPort != null && targetPort.equals(managementPort));
-                final List<ExposableEndpoint<?>> linkableEndpoints =
-                        servesControllerEndpoints ? endpointsWithControllers : ImmutableList.copyOf(endpoints);
-                configureExposableWebEndpoint(sb, targetPort, endpoints, linkableEndpoints, statusMapper,
-                                              mediaTypes, entry.getKey(), cors, properties);
-            });
 
             if (cors != null) {
                 sb.routeDecorator().pathPrefix("/").build(cors.newDecorator());

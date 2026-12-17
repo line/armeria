@@ -281,8 +281,8 @@ public class ArmeriaReactiveWebServerFactory extends VersionSpecificReactiveWebS
             // child context, which is created after this server is built.
             // Route only the Actuator base path so that other paths still reach the main WebFlux handler.
             final String basePath =
-                    environment.getProperty("management.server.base-path", "") +
-                    environment.getProperty("management.endpoints.web.base-path", "/actuator");
+                    cleanBasePath(environment.getProperty("management.server.base-path", "")) +
+                    cleanBasePath(environment.getProperty("management.endpoints.web.base-path", "/actuator"));
             managementService = new ManagementService();
             sb.virtualHost(managementPort.getPort())
               .route()
@@ -312,6 +312,21 @@ public class ArmeriaReactiveWebServerFactory extends VersionSpecificReactiveWebS
         }
 
         return armeriaWebServer;
+    }
+
+    /**
+     * Normalizes a base path in the same way as Spring Boot's {@code ManagementServerProperties} and
+     * {@code WebEndpointProperties}, which this module cannot depend on.
+     */
+    private static String cleanBasePath(String basePath) {
+        String path = basePath.trim();
+        if (path.endsWith("/")) {
+            path = path.substring(0, path.length() - 1);
+        }
+        if (!path.isEmpty() && path.charAt(0) != '/') {
+            path = '/' + path;
+        }
+        return path;
     }
 
     private static List<ServerPort> armeriaPorts(ServerBuilder sb) {
