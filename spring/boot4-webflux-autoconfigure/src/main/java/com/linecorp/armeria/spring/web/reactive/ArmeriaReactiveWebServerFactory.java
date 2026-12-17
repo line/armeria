@@ -326,6 +326,12 @@ public class ArmeriaReactiveWebServerFactory extends VersionSpecificReactiveWebS
 
     @Nullable
     private Integer managementPort() {
+        // The management port is only bound when the actuator configurator is present
+        // (see ArmeriaConfigurationUtil.configureServerWithArmeriaSettings); otherwise
+        // reporting it would point local.management.port at an unbound port.
+        if (findBean("actuatorServerConfigurator", ArmeriaServerConfigurator.class) == null) {
+            return null;
+        }
         final InternalServices internalServices = findBean(InternalServices.class);
         if (internalServices != null && internalServices.managementServerPort() != null) {
             // InternalServices resolves a configured port of 0 to a concrete unused port.
@@ -371,6 +377,17 @@ public class ArmeriaReactiveWebServerFactory extends VersionSpecificReactiveWebS
                      });
                      return response;
                  });
+    }
+
+    @Nullable
+    private <T> T findBean(String name, Class<T> clazz) {
+        try {
+            return beanFactory.getBean(name, clazz);
+        } catch (NoUniqueBeanDefinitionException e) {
+            throw new IllegalStateException("Too many " + clazz.getSimpleName() + " beans: (expected: 1)", e);
+        } catch (NoSuchBeanDefinitionException e) {
+            return null;
+        }
     }
 
     @Nullable

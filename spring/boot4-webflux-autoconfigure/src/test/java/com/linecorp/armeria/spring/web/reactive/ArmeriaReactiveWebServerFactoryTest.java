@@ -614,6 +614,10 @@ class ArmeriaReactiveWebServerFactoryTest {
             classes = ArmeriaReactiveWebServerFactoryWithManagementServerPortTestConfiguration.class,
             properties = {
                     "management.server.port=0",
+                    // A separate main listener, so @LocalServerPort does not resolve to
+                    // the management port (the only port otherwise).
+                    "armeria.ports[0].port=0",
+                    "armeria.ports[0].protocols[0]=HTTP",
                     "armeria.graceful-shutdown-quiet-period-millis=0"
             })
     @EnableAutoConfiguration
