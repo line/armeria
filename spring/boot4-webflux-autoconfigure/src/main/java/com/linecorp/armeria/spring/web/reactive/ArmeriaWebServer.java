@@ -119,4 +119,33 @@ final class ArmeriaWebServer implements WebServer {
     public int getPort() {
         return port;
     }
+
+    /**
+     * Returns a {@link WebServer} view of this server for the management child context.
+     * The management endpoints are served by this server on a separate port, so the view
+     * delegates the lifecycle to this server but reports the management port from
+     * {@link WebServer#getPort()}. Spring Boot derives {@code local.management.port}
+     * (and {@code @LocalManagementPort}) from the management context's
+     * {@link WebServer#getPort()}, which would otherwise be the main server port.
+     */
+    WebServer forManagementPort(int managementPort) {
+        checkArgument(managementPort >= 0 && managementPort <= 65535,
+                      "managementPort: %s (expected: 0...65535)", managementPort);
+        return new WebServer() {
+            @Override
+            public void start() {
+                ArmeriaWebServer.this.start();
+            }
+
+            @Override
+            public void stop() {
+                ArmeriaWebServer.this.stop();
+            }
+
+            @Override
+            public int getPort() {
+                return managementPort;
+            }
+        };
+    }
 }
