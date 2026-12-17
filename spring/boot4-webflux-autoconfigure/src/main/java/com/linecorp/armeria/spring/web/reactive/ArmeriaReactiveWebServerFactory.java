@@ -333,9 +333,12 @@ public class ArmeriaReactiveWebServerFactory extends VersionSpecificReactiveWebS
             return null;
         }
         final InternalServices internalServices = findBean(InternalServices.class);
-        if (internalServices != null && internalServices.managementServerPort() != null) {
-            // InternalServices resolves a configured port of 0 to a concrete unused port.
-            return internalServices.managementServerPort().getPort();
+        if (internalServices != null) {
+            // InternalServices is the source of truth when present: it resolves a
+            // configured port of 0 to a concrete unused port, and a null port means
+            // no management listener is bound even if management.server.port is set.
+            return internalServices.managementServerPort() != null
+                   ? internalServices.managementServerPort().getPort() : null;
         }
         final Integer managementPort = environment.getProperty("management.server.port", Integer.class);
         return managementPort != null && managementPort > 0 ? managementPort : null;
