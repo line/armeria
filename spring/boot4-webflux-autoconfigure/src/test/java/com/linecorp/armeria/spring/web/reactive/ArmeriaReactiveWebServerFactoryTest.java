@@ -647,9 +647,15 @@ class ArmeriaReactiveWebServerFactoryTest {
 
         @Test
         void testManagementPort() throws JsonProcessingException {
+            // @LocalManagementPort must be the management port, not the main server port.
+            assertThat(managementPort).isNotEqualTo(serverPort);
             final WebClient client = WebClient.builder("http://127.0.0.1:" + managementPort)
                                               .factory(clientFactory)
                                               .build();
+            final AggregatedHttpResponse actuatorRes = client.get("/actuator/health")
+                                                             .aggregate()
+                                                             .join();
+            assertThat(actuatorRes.status()).isEqualTo(com.linecorp.armeria.common.HttpStatus.OK);
             final AggregatedHttpResponse res = client.get("/internal/docs/specification.json")
                                                      .aggregate()
                                                      .join();

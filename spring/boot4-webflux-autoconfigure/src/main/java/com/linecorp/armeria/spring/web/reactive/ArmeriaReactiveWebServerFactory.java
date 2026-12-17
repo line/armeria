@@ -148,7 +148,13 @@ public class ArmeriaReactiveWebServerFactory extends VersionSpecificReactiveWebS
     public WebServer getWebServer(HttpHandler httpHandler) {
         final ArmeriaWebServer armeriaWebServerBean = findBean(ArmeriaWebServer.class);
         if (armeriaWebServerBean != null) {
-            return armeriaWebServerBean;
+            // The server has already been created for the main context and this call
+            // is for the management child context, which serves its endpoints on the
+            // management port of the same server. Report that port so that Spring Boot
+            // sets local.management.port to the management port, not the main port.
+            final Integer managementPort = managementPort();
+            return managementPort != null ? armeriaWebServerBean.forManagementPort(managementPort)
+                                          : armeriaWebServerBean;
         }
 
         final Http2 http2 = getHttp2();
@@ -316,6 +322,17 @@ public class ArmeriaReactiveWebServerFactory extends VersionSpecificReactiveWebS
     private MeterIdPrefixFunction meterIdPrefixFunctionOrDefault() {
         final MeterIdPrefixFunction f = findBean(MeterIdPrefixFunction.class);
         return f != null ? f : MeterIdPrefixFunction.ofDefault("armeria.server");
+    }
+
+    @Nullable
+    private Integer managementPort() {
+        final InternalServices internalServices = findBean(InternalServices.class);
+        if (internalServices != null && internalServices.managementServerPort() != null) {
+            // InternalServices resolves a configured port of 0 to a concrete unused port.
+            return internalServices.managementServerPort().getPort();
+        }
+        final Integer managementPort = environment.getProperty("management.server.port", Integer.class);
+        return managementPort != null && managementPort > 0 ? managementPort : null;
     }
 
     @VisibleForTesting
