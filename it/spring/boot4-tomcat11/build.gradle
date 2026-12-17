@@ -1,0 +1,42 @@
+dependencies {
+    implementation project(':spring:boot4-starter')
+    implementation project(':spring:boot4-actuator-starter')
+    implementation project(':tomcat11')
+    implementation libs.spring.boot4.micrometer.metrics.test
+    implementation(libs.spring.boot4.starter.webmvc) {
+        exclude group: 'org.springframework.boot', module: 'spring-boot-starter-tomcat'
+    }
+    implementation libs.spring.boot4.web.server
+    implementation libs.spring.boot4.tomcat
+    implementation libs.spring7.web
+    testImplementation libs.spring.boot4.starter.test
+}
+
+def boot4Tomcat10ProjectDir = "${rootProject.projectDir}/it/spring/boot4-tomcat10"
+
+// Copy the sources from ':it:spring:boot4-tomcat10'.
+task generateSources(type: Copy) {
+    from("${boot4Tomcat10ProjectDir}/src/main")
+    into("${project.ext.genSrcDir}/main")
+}
+
+task generateTestSources(type: Copy) {
+    from("${boot4Tomcat10ProjectDir}/src/test")
+    into("${project.ext.genSrcDir}/test")
+}
+
+tasks.compileJava.dependsOn(generateSources)
+tasks.processResources.dependsOn(generateSources)
+tasks.compileTestJava.dependsOn(generateTestSources)
+tasks.processTestResources.dependsOn(generateTestSources)
+
+tasks.test {
+    // Used by SpringTomcatApplicationItTest.verifyTomcatVersion()
+    systemProperty 'armeria-tomcat.version.major', '11'
+    systemProperty 'armeria-tomcat.version.minor', '0'
+}
+
+// Disable checkstyle because it's checked by ':it:spring:boot4-tomcat10'.
+tasks.withType(Checkstyle) {
+    onlyIf { false }
+}
