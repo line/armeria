@@ -30,7 +30,7 @@ tasks.processResources.dependsOn(generateSources)
 tasks.compileTestJava.dependsOn(generateTestSources)
 tasks.processTestResources.dependsOn(generateTestSources)
 
-tasks.test {
+tasks.withType(Test).configureEach {
     // Used by SpringTomcatApplicationItTest.verifyTomcatVersion()
     systemProperty 'armeria-tomcat.version.major', '11'
     systemProperty 'armeria-tomcat.version.minor', '0'
