@@ -35,7 +35,7 @@ public final class AthenzServiceDecoratorFactoryBuilder
      * Returns a new {@link AthenzServiceDecoratorFactory} instance.
      */
     public AthenzServiceDecoratorFactory build() {
-        final AthenzAuthorizer authorizer = new AthenzAuthorizer(buildAuthZpeClient());
+        final AthenzAuthorizer authorizer = buildAuthorizer();
         return new AthenzServiceDecoratorFactory(authorizer, meterIdPrefix(), meterRegistry());
     }
 }

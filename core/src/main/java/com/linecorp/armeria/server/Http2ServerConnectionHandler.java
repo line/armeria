@@ -67,6 +67,7 @@ final class Http2ServerConnectionHandler extends AbstractHttp2ConnectionHandler 
         final boolean keepAliveOnPing = cfg.keepAliveOnPing();
         final long pingIntervalMillis = cfg.pingIntervalMillis();
         final long maxConnectionAgeMillis = cfg.maxConnectionAgeMillis();
+        final double maxConnectionAgeJitterRate = cfg.maxConnectionAgeJitterRate();
         final int maxNumRequestsPerConnection = cfg.maxNumRequestsPerConnection();
         final boolean needsKeepAliveHandler = needsKeepAliveHandler(
                 idleTimeoutMillis, pingIntervalMillis, maxConnectionAgeMillis, maxNumRequestsPerConnection);
@@ -77,7 +78,8 @@ final class Http2ServerConnectionHandler extends AbstractHttp2ConnectionHandler 
 
         return new Http2ServerKeepAliveHandler(
                 channel, encoder.frameWriter(), keepAliveTimer, idleTimeoutMillis,
-                pingIntervalMillis, maxConnectionAgeMillis, maxNumRequestsPerConnection, keepAliveOnPing);
+                pingIntervalMillis, maxConnectionAgeMillis, maxConnectionAgeJitterRate,
+                maxNumRequestsPerConnection, keepAliveOnPing);
     }
 
     ServerHttp2ObjectEncoder getOrCreateResponseEncoder(ChannelHandlerContext connectionHandlerCtx) {
@@ -91,7 +93,7 @@ final class Http2ServerConnectionHandler extends AbstractHttp2ConnectionHandler 
 
     @Override
     protected boolean needsImmediateDisconnection() {
-        return gracefulShutdownSupport.isShuttingDown() ||
+        return gracefulShutdownSupport.isTerminating() ||
                requestDecoder.goAwayHandler().receivedErrorGoAway() || keepAliveHandler().isClosing();
     }
 
@@ -153,6 +155,10 @@ final class Http2ServerConnectionHandler extends AbstractHttp2ConnectionHandler 
 
     @Override
     public void close(ChannelHandlerContext ctx, ChannelPromise promise) throws Exception {
+        if (gracefulConnectionShutdownHandler.isDrainEnded()) {
+            super.close(ctx, promise);
+            return;
+        }
         if (keepAliveHandler().needsDisconnection()) {
             // Connection timed out or exceeded maximum number of requests.
             setGoAwayDebugMessage("max-age");
@@ -181,9 +187,7 @@ final class Http2ServerConnectionHandler extends AbstractHttp2ConnectionHandler 
         @Override
         public void onDrainEnd(ChannelHandlerContext ctx) throws Exception {
             Http2ServerConnectionHandler.super.close(ctx, ctx.newPromise());
-            // Cancel scheduled tasks after the call to the super class above to avoid triggering
-            // needsImmediateDisconnection.
-            cancelScheduledTasks();
+            gracefulConnectionShutdownHandler.cancel();
         }
     }
 }

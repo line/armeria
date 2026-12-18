@@ -17,12 +17,24 @@
 package com.linecorp.armeria.client.endpoint;
 
 import java.util.List;
+import java.util.function.Supplier;
+
+import com.google.common.base.Suppliers;
 
 import com.linecorp.armeria.client.Endpoint;
 import com.linecorp.armeria.common.annotation.Nullable;
 import com.linecorp.armeria.common.util.AbstractListenable;
 
 abstract class AbstractEndpointGroup extends AbstractListenable<List<Endpoint>> implements EndpointGroup {
+
+    // The stats constructor reads endpoints initialized by subclasses.
+    private final Supplier<EndpointSelectionStats> selectionStats =
+            Suppliers.memoize(() -> EndpointSelectionStats.of(this));
+
+    @Override
+    public EndpointSelectionStats selectionStats() {
+        return selectionStats.get();
+    }
 
     @Nullable
     @Override

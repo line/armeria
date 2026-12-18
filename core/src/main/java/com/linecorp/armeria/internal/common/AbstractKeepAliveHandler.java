@@ -16,6 +16,7 @@
 
 package com.linecorp.armeria.internal.common;
 
+import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.Future;
 import java.util.concurrent.ScheduledExecutorService;
 import java.util.concurrent.ScheduledFuture;
@@ -27,8 +28,10 @@ import org.slf4j.LoggerFactory;
 import com.google.common.annotations.VisibleForTesting;
 import com.google.common.base.Stopwatch;
 
+import com.linecorp.armeria.common.ShuttingDownException;
 import com.linecorp.armeria.common.annotation.Nullable;
 import com.linecorp.armeria.common.util.Exceptions;
+import com.linecorp.armeria.common.util.UnmodifiableFuture;
 import com.linecorp.armeria.internal.common.ConnectionEventListener.CloseHint;
 
 import io.micrometer.core.instrument.Timer;
@@ -57,7 +60,7 @@ public abstract class AbstractKeepAliveHandler implements KeepAliveHandler {
     private final boolean isServer;
     private final Timer keepAliveTimer;
 
-    private final long maxNumRequestsPerConnection;
+    private long maxNumRequestsPerConnection;
     private long currentNumRequests;
 
     @Nullable
@@ -76,7 +79,11 @@ public abstract class AbstractKeepAliveHandler implements KeepAliveHandler {
     @Nullable
     private ScheduledFuture<?> maxConnectionAgeFuture;
     private final long maxConnectionAgeNanos;
-    private boolean isMaxConnectionAgeExceeded;
+
+    private final boolean replacementEnabled;
+    private boolean replacementInProgress;
+    @Nullable
+    private ChannelHandlerContext ctx;
 
     private boolean isInitialized;
     private boolean closed;
@@ -90,7 +97,8 @@ public abstract class AbstractKeepAliveHandler implements KeepAliveHandler {
 
     protected AbstractKeepAliveHandler(Channel channel, String name, Timer keepAliveTimer,
                                        long idleTimeoutMillis, long pingIntervalMillis,
-                                       long maxConnectionAgeMillis, long maxNumRequestsPerConnection,
+                                       long maxConnectionAgeMillis, double maxConnectionAgeJitterRate,
+                                       boolean replacementEnabled, long maxNumRequestsPerConnection,
                                        boolean keepAliveOnPing, ConnectionEventListener listener) {
         this.channel = channel;
         this.name = name;
@@ -98,6 +106,7 @@ public abstract class AbstractKeepAliveHandler implements KeepAliveHandler {
         this.keepAliveTimer = keepAliveTimer;
         this.maxNumRequestsPerConnection = maxNumRequestsPerConnection;
         this.keepAliveOnPing = keepAliveOnPing;
+        this.replacementEnabled = replacementEnabled;
         this.listener = listener;
 
         if (idleTimeoutMillis <= 0) {
@@ -115,7 +124,8 @@ public abstract class AbstractKeepAliveHandler implements KeepAliveHandler {
         if (maxConnectionAgeMillis <= 0) {
             maxConnectionAgeNanos = 0;
         } else {
-            maxConnectionAgeNanos = TimeUnit.MILLISECONDS.toNanos(maxConnectionAgeMillis);
+            maxConnectionAgeNanos = KeepAliveHandlerUtil.jitteredMaxConnectionAgeNanos(
+                    TimeUnit.MILLISECONDS.toNanos(maxConnectionAgeMillis), maxConnectionAgeJitterRate);
         }
     }
 
@@ -127,6 +137,7 @@ public abstract class AbstractKeepAliveHandler implements KeepAliveHandler {
             return;
         }
         isInitialized = true;
+        this.ctx = ctx;
 
         final long connectionStartTimeNanos = System.nanoTime();
         ctx.channel().closeFuture().addListener(unused -> {
@@ -157,21 +168,28 @@ public abstract class AbstractKeepAliveHandler implements KeepAliveHandler {
 
         closed = true;
         isInitialized = true;
-        if (connectionIdleTimeout != null) {
-            connectionIdleTimeout.cancel(false);
-            connectionIdleTimeout = null;
-        }
+        pingState = PingState.SHUTDOWN;
+        cancelKeepAliveTimers();
+    }
+
+    private void cancelKeepAliveTimers() {
+        cancelRetirementTimers();
         if (pingIdleTimeout != null) {
             pingIdleTimeout.cancel(false);
             pingIdleTimeout = null;
+        }
+        cancelFutures();
+    }
+
+    private void cancelRetirementTimers() {
+        if (connectionIdleTimeout != null) {
+            connectionIdleTimeout.cancel(false);
+            connectionIdleTimeout = null;
         }
         if (maxConnectionAgeFuture != null) {
             maxConnectionAgeFuture.cancel(false);
             maxConnectionAgeFuture = null;
         }
-        pingState = PingState.SHUTDOWN;
-        isMaxConnectionAgeExceeded = true;
-        cancelFutures();
     }
 
     @Override
@@ -224,16 +242,31 @@ public abstract class AbstractKeepAliveHandler implements KeepAliveHandler {
 
     @Override
     public final boolean needsDisconnection() {
-        return disconnectWhenFinished || pingState == PingState.SHUTDOWN || isMaxConnectionAgeExceeded ||
-               (currentNumRequests > 0 && currentNumRequests >= maxNumRequestsPerConnection);
+        return disconnectWhenFinished || pingState == PingState.SHUTDOWN;
     }
 
     @Override
     public final void increaseNumRequests() {
-        if (maxNumRequestsPerConnection == 0) {
+        ++currentNumRequests;
+        if (maxNumRequestsPerConnection <= 0 || disconnectWhenFinished) {
             return;
         }
-        currentNumRequests++;
+        if (currentNumRequests == maxNumRequestsPerConnection) {
+            final ChannelHandlerContext ctx = this.ctx;
+            assert ctx != null;
+            new MaxNumRequestsExceededTask(ctx, maxNumRequestsPerConnection).run();
+        }
+    }
+
+    private CompletableFuture<Void> startReplacement() {
+        replacementInProgress = true;
+        maxNumRequestsPerConnection = 0;
+        cancelRetirementTimers();
+        try {
+            return connectReplacement();
+        } catch (Exception cause) {
+            return UnmodifiableFuture.exceptionallyCompletedFuture(cause);
+        }
     }
 
     protected abstract ChannelFuture writePing(ChannelHandlerContext ctx);
@@ -241,6 +274,21 @@ public abstract class AbstractKeepAliveHandler implements KeepAliveHandler {
     protected abstract boolean pingResetsPreviousPing();
 
     protected abstract boolean hasRequestsInProgress(ChannelHandlerContext ctx);
+
+    /**
+     * Returns whether this connection can stay open until its replacement is established when it retires.
+     */
+    protected boolean canBeReplaced() {
+        return false;
+    }
+
+    /**
+     * Opens a replacement for this connection. The returned future completes successfully when the
+     * replacement is established, or exceptionally if it cannot be established.
+     */
+    protected CompletableFuture<Void> connectReplacement() {
+        return UnmodifiableFuture.exceptionallyCompletedFuture(new UnsupportedOperationException());
+    }
 
     @Nullable
     protected final Future<?> shutdownFuture() {
@@ -314,6 +362,9 @@ public abstract class AbstractKeepAliveHandler implements KeepAliveHandler {
 
         @Override
         public void operationComplete(ChannelFuture future) throws Exception {
+            if (pingIdleTimeout == null) {
+                return;
+            }
             if (future.isSuccess()) {
                 logger.debug("{} PING write successful", channel);
                 final EventLoop el = channel.eventLoop();
@@ -339,7 +390,7 @@ public abstract class AbstractKeepAliveHandler implements KeepAliveHandler {
         }
     }
 
-    private abstract static class AbstractKeepAliveTask implements Runnable {
+    private abstract class AbstractKeepAliveTask implements Runnable {
 
         private final ChannelHandlerContext ctx;
 
@@ -348,15 +399,45 @@ public abstract class AbstractKeepAliveHandler implements KeepAliveHandler {
         }
 
         @Override
-        public void run() {
-            if (!ctx.channel().isOpen()) {
+        public final void run() {
+            if (closed || !ctx.channel().isOpen()) {
                 return;
             }
 
-            run(ctx);
+            // Keep PING checks running while a replacement is in progress.
+            if (!replacementEnabled || !isReplaceableTask()) {
+                run(ctx);
+                return;
+            }
+
+            if (replacementInProgress) {
+                return;
+            }
+
+            // Skip unused connections to avoid repeated replacements without application traffic.
+            if (currentNumRequests == 0 || disconnectWhenFinished || !canBeReplaced()) {
+                run(ctx);
+                return;
+            }
+
+            startReplacement().handle((unused, cause) -> {
+                replacementInProgress = false;
+                if (cause != null) {
+                    final Throwable peeledCause = Exceptions.peel(cause);
+                    if (!(peeledCause instanceof ShuttingDownException)) {
+                        logger.warn("{} Failed to open a replacement connection", channel, peeledCause);
+                    }
+                }
+                if (!closed && ctx.channel().isOpen()) {
+                    run(ctx);
+                }
+                return null;
+            });
         }
 
         protected abstract void run(ChannelHandlerContext ctx);
+
+        protected abstract boolean isReplaceableTask();
     }
 
     private final class ConnectionIdleTimeoutTask extends AbstractKeepAliveTask {
@@ -365,6 +446,11 @@ public abstract class AbstractKeepAliveHandler implements KeepAliveHandler {
 
         ConnectionIdleTimeoutTask(ChannelHandlerContext ctx) {
             super(ctx);
+        }
+
+        @Override
+        protected boolean isReplaceableTask() {
+            return false;
         }
 
         @Override
@@ -411,6 +497,11 @@ public abstract class AbstractKeepAliveHandler implements KeepAliveHandler {
         }
 
         @Override
+        protected boolean isReplaceableTask() {
+            return false;
+        }
+
+        @Override
         protected void run(ChannelHandlerContext ctx) {
 
             final long lastPingIdleTime = AbstractKeepAliveHandler.this.lastPingIdleTime;
@@ -448,10 +539,14 @@ public abstract class AbstractKeepAliveHandler implements KeepAliveHandler {
         }
 
         @Override
-        protected void run(ChannelHandlerContext ctx) {
-            try {
-                isMaxConnectionAgeExceeded = true;
+        protected boolean isReplaceableTask() {
+            return true;
+        }
 
+        @Override
+        protected void run(ChannelHandlerContext ctx) {
+            disconnectWhenFinished();
+            try {
                 // A connection exceeding the max age will be closed with:
                 // - HTTP/2 server: Sending GOAWAY frame after writing headers
                 // - HTTP/1 server: Sending 'Connection: close' header when writing headers
@@ -470,6 +565,32 @@ public abstract class AbstractKeepAliveHandler implements KeepAliveHandler {
                 }
             } catch (Exception e) {
                 logger.warn("Unexpected error occurred while closing a connection exceeding the max age", e);
+            }
+        }
+    }
+
+    private final class MaxNumRequestsExceededTask extends AbstractKeepAliveTask {
+
+        private final long maxNumRequests;
+
+        MaxNumRequestsExceededTask(ChannelHandlerContext ctx, long maxNumRequests) {
+            super(ctx);
+            this.maxNumRequests = maxNumRequests;
+        }
+
+        @Override
+        protected boolean isReplaceableTask() {
+            return true;
+        }
+
+        @Override
+        protected void run(ChannelHandlerContext ctx) {
+            disconnectWhenFinished();
+            // An idle client has no response to close the connection.
+            if (!isServer && !hasRequestsInProgress(ctx)) {
+                logger.debug("{} Closing a {} connection that reached the max number of requests: {}",
+                             ctx.channel(), name, maxNumRequests);
+                ctx.channel().close();
             }
         }
     }

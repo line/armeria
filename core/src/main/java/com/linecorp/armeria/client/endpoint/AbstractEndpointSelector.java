@@ -22,6 +22,7 @@ import java.util.Set;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.ScheduledExecutorService;
 import java.util.concurrent.atomic.AtomicIntegerFieldUpdater;
+import java.util.concurrent.locks.Lock;
 
 import com.google.common.annotations.VisibleForTesting;
 
@@ -31,6 +32,8 @@ import com.linecorp.armeria.common.annotation.Nullable;
 import com.linecorp.armeria.common.annotation.UnstableApi;
 import com.linecorp.armeria.internal.client.AbstractAsyncSelector;
 import com.linecorp.armeria.internal.client.ClientPendingThrowableUtil;
+import com.linecorp.armeria.internal.client.endpoint.AbstractEndpointSelectionStats;
+import com.linecorp.armeria.internal.common.util.ReentrantShortLock;
 
 /**
  * A skeletal {@link EndpointSelector} implementation. This abstract class implements the
@@ -44,6 +47,7 @@ public abstract class AbstractEndpointSelector implements EndpointSelector {
 
     private final EndpointGroup endpointGroup;
     private final EndpointAsyncSelector asyncSelector;
+    private final ReentrantShortLock lock = new ReentrantShortLock();
     // 0 - not initialized, 1 - initialized
     private volatile int initialized;
 
@@ -107,9 +111,21 @@ public abstract class AbstractEndpointSelector implements EndpointSelector {
     @Nullable
     protected abstract Endpoint doSelectNow(ClientRequestContext ctx);
 
+    final Lock endpointUpdateLock() {
+        return lock;
+    }
+
     private void refreshEndpoints(List<Endpoint> endpoints) {
-        // Allow subclasses to update the endpoints first.
-        updateNewEndpoints(endpoints);
+        final EndpointSelectionStats stats = endpointGroup.selectionStats();
+        lock.lock();
+        try {
+            if (stats instanceof AbstractEndpointSelectionStats) {
+                ((AbstractEndpointSelectionStats) stats).updateCandidates();
+            }
+            updateNewEndpoints(endpoints);
+        } finally {
+            lock.unlock();
+        }
         asyncSelector.refresh();
     }
 
@@ -119,7 +135,7 @@ public abstract class AbstractEndpointSelector implements EndpointSelector {
     }
 
     /**
-     * Invoked when the {@link EndpointGroup} has been updated.
+     * Invoked under the selector's update lock when the {@link EndpointGroup} has been updated.
      */
     @UnstableApi
     protected void updateNewEndpoints(List<Endpoint> endpoints) {}

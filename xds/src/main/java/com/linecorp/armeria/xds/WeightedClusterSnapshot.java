@@ -53,7 +53,7 @@ public final class WeightedClusterSnapshot implements RouteCluster, Weighted {
         this.weight = weight;
         this.metadataMatch = requireNonNull(metadataMatch, "metadataMatch");
         this.requestHeadersMutator = requireNonNull(requestHeadersMutator, "requestHeadersMutator");
-        httpClient = FilterUtil.buildHttpClient(retryDecoration, downstreamDecoration, upstreamDecoration);
+        httpClient = clusterSnapshot.buildHttpClient(retryDecoration, downstreamDecoration, upstreamDecoration);
     }
 
     /**

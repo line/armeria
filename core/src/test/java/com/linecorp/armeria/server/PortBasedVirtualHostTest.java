@@ -26,6 +26,8 @@ import javax.net.ssl.KeyManagerFactory;
 
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.RegisterExtension;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 
 import com.linecorp.armeria.client.ClientFactory;
 import com.linecorp.armeria.client.WebClient;
@@ -33,6 +35,7 @@ import com.linecorp.armeria.common.AggregatedHttpResponse;
 import com.linecorp.armeria.common.HttpResponse;
 import com.linecorp.armeria.common.HttpStatus;
 import com.linecorp.armeria.common.SessionProtocol;
+import com.linecorp.armeria.common.util.DomainSocketAddress;
 import com.linecorp.armeria.internal.testing.MockAddressResolverGroup;
 import com.linecorp.armeria.testing.junit5.server.ServerExtension;
 
@@ -251,6 +254,26 @@ class PortBasedVirtualHostTest {
         assertThat(virtualHost2).isNotSameAs(virtualHost3);
     }
 
+    @ParameterizedTest
+    @ValueSource(booleans = { true, false })
+    void mixedFixedPortOverloadsReuseVirtualHost(boolean intFirst) {
+        final int port = 18080;
+        final ServerPort serverPort = new ServerPort(port, SessionProtocol.HTTP);
+        final ServerBuilder sb = Server.builder().port(serverPort);
+        final VirtualHostBuilder first = intFirst ? sb.virtualHost(port) : sb.virtualHost(serverPort);
+        first.service("/first", (ctx, req) -> HttpResponse.of("first"));
+        final VirtualHostBuilder second = intFirst ? sb.virtualHost(serverPort) : sb.virtualHost(port);
+        second.service("/second", (ctx, req) -> HttpResponse.of("second"));
+
+        final Server server = sb.build();
+        assertThat(first).isSameAs(second);
+        assertThat(server.config().virtualHosts()).extracting(VirtualHost::port).containsOnlyOnce(port);
+
+        final VirtualHost virtualHost = server.config().findVirtualHost("example.com", port);
+        assertThat(virtualHost.serviceConfigs()).extracting(cfg -> cfg.route().patternString())
+                                                .containsExactlyInAnyOrder("/first", "/second");
+    }
+
     @Test
     void portBasedVirtualHostWithTls() {
         // Make sure that the server builds successfully.
@@ -376,6 +399,36 @@ class PortBasedVirtualHostTest {
     }
 
     @Test
+    void domainSocketVirtualHostRequiresRegisteredServerPort() {
+        final ServerBuilder sb = Server.builder().http(DomainSocketAddress.of("/tmp/registered.sock"));
+        final ServerPort other = new ServerPort(DomainSocketAddress.of("/tmp/other.sock"),
+                                                SessionProtocol.HTTP);
+        sb.virtualHost(other)
+          .service("/", (ctx, req) -> HttpResponse.of("OK"))
+          .and();
+
+        assertThatThrownBy(sb::build)
+                .isInstanceOf(IllegalStateException.class)
+                .hasMessageContaining("ServerPort for a virtual host is not in the server's port list");
+    }
+
+    @Test
+    void domainSocketCannotStandInForFixedTcpPort() {
+        final ServerPort socket = new ServerPort(DomainSocketAddress.of("/tmp/server.sock"),
+                                                 SessionProtocol.HTTP);
+        final ServerBuilder sb = Server.builder().port(socket);
+        final VirtualHostBuilder unixHost = sb.virtualHost(socket);
+        unixHost.service("/unix", (ctx, req) -> HttpResponse.of("unix"));
+
+        final int port = socket.localAddress().getPort();
+        final VirtualHostBuilder tcpHost = sb.virtualHost(new ServerPort(port, SessionProtocol.HTTP));
+        tcpHost.service("/tcp", (ctx, req) -> HttpResponse.of("tcp"));
+        assertThat(tcpHost).isNotSameAs(unixHost);
+        assertThatThrownBy(sb::build).isInstanceOf(IllegalStateException.class)
+                                     .hasMessageContaining("virtual host port: " + port);
+    }
+
+    @Test
     void virtualHostBuilderServerPortAccessor() {
         final ServerPort serverPort = new ServerPort(0, SessionProtocol.HTTP);
         final ServerBuilder serverBuilder = Server.builder();
@@ -497,6 +550,40 @@ class PortBasedVirtualHostTest {
             assertThat(client.get("/test").aggregate().join().contentUtf8()).isEqualTo("OK");
         } finally {
             server.stop().join();
+        }
+    }
+
+    @Test
+    void actualPortAndVirtualHostResetAfterServerStop() {
+        final ServerPort port = new ServerPort(0, SessionProtocol.HTTP);
+        final Server server = Server.builder()
+                                    .port(port)
+                                    .virtualHost(port)
+                                    .service("/test", (ctx, req) -> HttpResponse.of("OK"))
+                                    .and()
+                                    .build();
+        final VirtualHost virtualHost = server.config().virtualHosts().stream()
+                                              .filter(v -> v.serverPort() == port)
+                                              .findFirst().orElseThrow(AssertionError::new);
+        final String hostnamePattern = virtualHost.hostnamePattern();
+        final String defaultHostname = virtualHost.defaultHostname();
+
+        try {
+            for (int i = 0; i < 2; i++) {
+                server.start().join();
+                assertThat(port.actualPort()).isPositive();
+                assertThat(virtualHost.hostnamePattern()).endsWith(":" + port.actualPort());
+                assertThat(virtualHost.defaultHostname()).endsWith(":" + port.actualPort());
+                assertThat(server.config().findVirtualHost("example.com", port.actualPort()))
+                        .isSameAs(virtualHost);
+
+                server.stop().join();
+                assertThat(port.actualPort()).isZero();
+                assertThat(virtualHost.hostnamePattern()).isEqualTo(hostnamePattern);
+                assertThat(virtualHost.defaultHostname()).isEqualTo(defaultHostname);
+            }
+        } finally {
+            server.close();
         }
     }
 

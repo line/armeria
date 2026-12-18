@@ -17,6 +17,7 @@ package com.linecorp.armeria.internal.client;
 
 import static com.google.common.base.Preconditions.checkArgument;
 import static com.google.common.base.Preconditions.checkState;
+import static com.linecorp.armeria.internal.client.ClientUtil.normalizeSniHostname;
 import static com.linecorp.armeria.internal.common.HttpHeadersUtil.getScheme;
 import static java.util.Objects.requireNonNull;
 
@@ -97,7 +98,6 @@ import io.netty.channel.Channel;
 import io.netty.channel.EventLoop;
 import io.netty.handler.codec.http.HttpHeaderValues;
 import io.netty.util.AttributeKey;
-import io.netty.util.NetUtil;
 
 /**
  * Default {@link ClientRequestContext} implementation.
@@ -554,39 +554,7 @@ public final class DefaultClientRequestContext
         if (endpoint == null) {
             return null;
         }
-        String hostname;
-        if (endpoint.isIpAddrOnly()) {
-            hostname = authorityToServerName(authority());
-            if (hostname == null) {
-                return null;
-            }
-        } else {
-            hostname = endpoint.host();
-        }
-        // Strip trailing dot — not allowed in SNI.
-        if (hostname.endsWith(".")) {
-            hostname = hostname.substring(0, hostname.length() - 1);
-        }
-        if (hostname.isEmpty()) {
-            return null;
-        }
-        return hostname;
-    }
-
-    @Nullable
-    private static String authorityToServerName(@Nullable String authority) {
-        if (authority == null) {
-            return null;
-        }
-        String serverName = SchemeAndAuthority.of(null, authority).host();
-        if (NetUtil.isValidIpV4Address(serverName) || NetUtil.isValidIpV6Address(serverName)) {
-            return null;
-        }
-        serverName = serverName.trim();
-        if (serverName.isEmpty()) {
-            return null;
-        }
-        return serverName;
+        return normalizeSniHostname(endpoint.isIpAddrOnly() ? host() : endpoint.host());
     }
 
     private void updateInternalHeaders() {

@@ -43,7 +43,7 @@ final class DefaultRouteCluster implements RouteCluster {
         this.clusterSnapshot = requireNonNull(clusterSnapshot, "clusterSnapshot");
         this.metadataMatch = requireNonNull(metadataMatch, "metadataMatch");
         this.requestHeadersMutator = requireNonNull(requestHeadersMutator, "requestHeadersMutator");
-        httpClient = FilterUtil.buildHttpClient(retryDecoration, downstreamDecoration, upstreamDecoration);
+        httpClient = clusterSnapshot.buildHttpClient(retryDecoration, downstreamDecoration, upstreamDecoration);
     }
 
     @Override
