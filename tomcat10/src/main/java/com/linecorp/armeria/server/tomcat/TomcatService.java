@@ -102,9 +102,11 @@ public abstract class TomcatService implements HttpService {
     static final Class<?> PROTOCOL_HANDLER_CLASS;
 
     private static final MethodHandle PROCESSOR_CONSTRUCTOR;
-    // Request.setStartTime() is deprecated and performs nothing in Tomcat 10.
+    // Request.setStartTime() is deprecated and performs nothing in Tomcat 10 and removed in Tomcat 11.
     @Nullable
     private static final MethodHandle SET_START_TIME_NANOS_MH;
+    @Nullable
+    private static final MethodHandle SET_START_TIME_MH;
 
     static {
         final String prefix = TomcatVersion.class.getPackage().getName() + '.';
@@ -174,6 +176,19 @@ public abstract class TomcatService implements HttpService {
             }
         }
         SET_START_TIME_NANOS_MH = setStartTimeNanosMH;
+
+        MethodHandle setStartTimeMH = null;
+        if (setStartTimeNanosMH == null) {
+            try {
+                setStartTimeMH = MethodHandles.lookup()
+                                              .findVirtual(Request.class, "setStartTime",
+                                                           MethodType.methodType(void.class, long.class));
+            } catch (NoSuchMethodException | IllegalAccessException e) {
+                logger.debug("Failed to find Request.setStartTime(long) in Tomcat {}",
+                             TomcatVersion.major(), e);
+            }
+        }
+        SET_START_TIME_MH = setStartTimeMH;
     }
 
     private static final ResponseHeaders INVALID_AUTHORITY_HEADERS =
@@ -507,9 +522,10 @@ public abstract class TomcatService implements HttpService {
             SET_START_TIME_NANOS_MH.invoke(coyoteReq,
                                            ctx.log().ensureAvailable(RequestLogProperty.REQUEST_START_TIME)
                                               .requestStartTimeNanos());
-        } else {
-            coyoteReq.setStartTime(ctx.log().ensureAvailable(RequestLogProperty.REQUEST_START_TIME)
-                                      .requestStartTimeMillis());
+        } else if (SET_START_TIME_MH != null) {
+            SET_START_TIME_MH.invoke(coyoteReq,
+                                     ctx.log().ensureAvailable(RequestLogProperty.REQUEST_START_TIME)
+                                        .requestStartTimeMillis());
         }
 
         // Set the remote host/address.
