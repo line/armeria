@@ -16,12 +16,12 @@
 
 package com.linecorp.armeria.client;
 
+import static com.google.common.base.MoreObjects.firstNonNull;
 import static java.util.Objects.requireNonNull;
 
 import java.net.InetAddress;
 import java.net.InetSocketAddress;
 import java.net.SocketAddress;
-import java.net.UnknownHostException;
 import java.util.Map;
 import java.util.Map.Entry;
 import java.util.Set;
@@ -34,14 +34,11 @@ import com.google.common.annotations.VisibleForTesting;
 import com.google.common.collect.ImmutableSet;
 
 import com.linecorp.armeria.common.SessionProtocol;
-import com.linecorp.armeria.common.annotation.Nullable;
 import com.linecorp.armeria.common.annotation.UnstableApi;
 import com.linecorp.armeria.common.util.DomainSocketAddress;
 import com.linecorp.armeria.common.util.LruMap;
 import com.linecorp.armeria.internal.common.util.DomainSocketUtil;
 import com.linecorp.armeria.internal.common.util.IpAddrUtil;
-
-import io.netty.util.NetUtil;
 
 /**
  * Keeps the recent {@link SessionProtocol} negotiation failures. It is an LRU cache which keeps at most
@@ -235,7 +232,8 @@ public final class SessionProtocolNegotiationCache {
         if (endpoint.isDomainSocket()) {
             return endpoint.host();
         }
-        return key(endpoint.toSocketAddress(protocol.defaultPort()));
+        final String ipAddr = firstNonNull(endpoint.ipAddr(), "");
+        return endpoint.host() + '|' + ipAddr + '|' + endpoint.port(protocol.defaultPort());
     }
 
     @VisibleForTesting
@@ -246,12 +244,15 @@ public final class SessionProtocolNegotiationCache {
 
         if (remoteAddress instanceof InetSocketAddress) {
             final InetSocketAddress raddr = (InetSocketAddress) remoteAddress;
-            final String hostOrIpAddr = raddr.getHostString();
-            final String normalizedHost = normalizeIp(hostOrIpAddr);
-            final String host = normalizedHost != null ? normalizedHost : hostOrIpAddr;
+            String host = raddr.getHostString();
+            final String normalizedHost = IpAddrUtil.normalize(host);
+            if (normalizedHost != null) {
+                host = normalizedHost;
+            }
             final InetAddress addr = raddr.getAddress();
-            final String ipAddr = addr != null ? IpAddrUtil.normalize(addr.getHostAddress()) : normalizedHost;
-            return host + '|' + (ipAddr != null ? ipAddr : "") + '|' + raddr.getPort();
+            String ipAddr = addr != null ? IpAddrUtil.normalize(addr.getHostAddress()) : "";
+            ipAddr = firstNonNull(ipAddr, "");
+            return host + '|' + ipAddr + '|' + raddr.getPort();
         }
 
         if (remoteAddress instanceof io.netty.channel.unix.DomainSocketAddress) {
@@ -262,20 +263,6 @@ public final class SessionProtocolNegotiationCache {
         throw new IllegalArgumentException(
                 "unsupported address type: " + remoteAddress.getClass().getName() +
                 " (expected: InetSocketAddress or DomainSocketAddress)");
-    }
-
-    @Nullable
-    private static String normalizeIp(String hostOrIpAddr) {
-        final byte[] bytes = NetUtil.createByteArrayFromIpAddressString(hostOrIpAddr);
-        if (bytes == null) {
-            return null;
-        }
-        try {
-            return IpAddrUtil.normalize(InetAddress.getByAddress(bytes).getHostAddress());
-        } catch (UnknownHostException e) {
-            // Should never reach here.
-            throw new Error(e);
-        }
     }
 
     private static long convertToWriteLock(long stamp) {
