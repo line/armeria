@@ -21,7 +21,9 @@ import static com.linecorp.armeria.server.athenz.AthenzDocker.TEST_DOMAIN_NAME;
 import static com.linecorp.armeria.server.athenz.AthenzDocker.TEST_SERVICE;
 import static com.linecorp.armeria.server.athenz.AthenzDocker.USER_ROLE;
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatIllegalStateException;
 
+import java.time.Duration;
 import java.util.Arrays;
 
 import org.junit.jupiter.api.Order;
@@ -40,10 +42,13 @@ import com.linecorp.armeria.common.HttpStatus;
 import com.linecorp.armeria.common.RequestHeaders;
 import com.linecorp.armeria.common.athenz.AthenzTokenHeader;
 import com.linecorp.armeria.common.athenz.TokenType;
+import com.linecorp.armeria.common.metric.MeterIdPrefix;
 import com.linecorp.armeria.server.ServerBuilder;
 import com.linecorp.armeria.server.ServerListener;
 import com.linecorp.armeria.testing.junit5.server.ServerExtension;
 
+import io.micrometer.core.instrument.MeterRegistry;
+import io.micrometer.core.instrument.simple.SimpleMeterRegistry;
 import io.netty.util.AsciiString;
 
 @EnabledIfDockerAvailable
@@ -52,6 +57,8 @@ class AthenzServiceTest {
     @Order(1)
     @RegisterExtension
     static final AthenzExtension athenzExtension = new AthenzExtension();
+
+    private static final MeterRegistry serviceMetrics = new SimpleMeterRegistry();
 
     @Order(2)
     @RegisterExtension
@@ -62,13 +69,15 @@ class AthenzServiceTest {
             sb.serverListener(ServerListener.builder()
                                             .whenStopped(s -> ztsBaseClient.close())
                                             .build());
+            authorizer = AthenzAuthorizer.builder(ztsBaseClient)
+                                         .policyConfig(new AthenzPolicyConfig(TEST_DOMAIN_NAME))
+                                         .build();
 
             // Test service with multiple custom headers
             sb.service("/api/custom", (ctx, req) -> HttpResponse.of("OK"));
-            sb.decorator("/api/custom", AthenzService.builder(ztsBaseClient)
+            sb.decorator("/api/custom", AthenzService.builder(authorizer)
                                                      .action("obtain")
                                                      .resource("files")
-                                                     .policyConfig(new AthenzPolicyConfig(TEST_DOMAIN_NAME))
                                                      .tokenHeader(new CustomHeader("X-Company-Token"),
                                                                   new CustomHeader("X-Alt-Token"),
                                                                   TokenType.ACCESS_TOKEN)
@@ -76,10 +85,11 @@ class AthenzServiceTest {
 
             // Test service with header Iterable
             sb.service("/api/iterable", (ctx, req) -> HttpResponse.of("OK"));
-            sb.decorator("/api/iterable", AthenzService.builder(ztsBaseClient)
-                                                       .action("obtain")
-                                                       .resource("files")
-                                                       .policyConfig(new AthenzPolicyConfig(TEST_DOMAIN_NAME))
+            sb.decorator("/api/iterable", AthenzService.builder(authorizer)
+                                                       .action("read")
+                                                       .resource("custom")
+                                                       .meterRegistry(serviceMetrics)
+                                                       .meterIdPrefix(new MeterIdPrefix("iterable"))
                                                        .tokenHeader(Arrays.asList(
                                                                new CustomHeader("X-List-Token-1"),
                                                                new CustomHeader("X-List-Token-2"),
@@ -87,6 +97,8 @@ class AthenzServiceTest {
                                                        .newDecorator());
         }
     };
+
+    private static AthenzAuthorizer authorizer;
 
     @Test
     void customHeaderIsAcceptedByServer() {
@@ -111,6 +123,48 @@ class AthenzServiceTest {
                 get("/api/iterable", new CustomHeader("X-List-Token-2"), FOO_SERVICE);
         assertThat(response.status()).isEqualTo(HttpStatus.OK);
         assertThat(response.contentUtf8()).isEqualTo("OK");
+        assertThat(serviceMetrics.get("iterable.token.authorization")
+                                 .tags("result", "allowed", "resource", "custom", "action", "read")
+                                 .timer()
+                                 .count())
+                .isOne();
+    }
+
+    @Test
+    void rejectsHeaderConfiguredOnlyOnOtherRoute() {
+        assertThat(get("/api/iterable", TokenType.ACCESS_TOKEN, FOO_SERVICE).status())
+                .isEqualTo(HttpStatus.UNAUTHORIZED);
+        assertThat(get("/api/custom", TokenType.YAHOO_ROLE_TOKEN, FOO_SERVICE).status())
+                .isEqualTo(HttpStatus.UNAUTHORIZED);
+    }
+
+    @Test
+    void rejectsAuthorizerSettingsOnServiceBuilder() {
+        final AthenzServiceBuilder builder = AthenzService.builder(authorizer);
+        assertThatIllegalStateException()
+                .isThrownBy(() -> builder.policyConfig(new AthenzPolicyConfig(TEST_DOMAIN_NAME)))
+                .withMessageContaining("policyConfig");
+        assertThatIllegalStateException()
+                .isThrownBy(() -> builder.oauth2KeysRefreshInterval(Duration.ofHours(1)))
+                .withMessageContaining("oauth2KeysRefreshInterval");
+        assertThatIllegalStateException()
+                .isThrownBy(() -> builder.oauth2KeysPath("/oauth2/keys?rfc=true"))
+                .withMessageContaining("oauth2KeysPath");
+        assertThatIllegalStateException()
+                .isThrownBy(() -> builder.maxTokenCacheSize(10240))
+                .withMessageContaining("maxTokenCacheSize");
+    }
+
+    @Test
+    void requiresPolicyConfigWhenBuildingFromZtsClient() {
+        try (ZtsBaseClient ztsBaseClient = athenzExtension.newZtsBaseClient(TEST_SERVICE)) {
+            assertThatIllegalStateException()
+                    .isThrownBy(() -> AthenzService.builder(ztsBaseClient)
+                                                   .resource("files")
+                                                   .action("obtain")
+                                                   .newDecorator())
+                    .withMessageContaining("policyConfig");
+        }
     }
 
     @Test

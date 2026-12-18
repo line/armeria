@@ -21,6 +21,8 @@ import java.net.InetAddress;
 import java.net.InetSocketAddress;
 import java.util.function.Consumer;
 
+import javax.net.ssl.SSLSession;
+
 import org.junit.jupiter.api.Order;
 import org.junit.jupiter.api.extension.RegisterExtension;
 
@@ -56,7 +58,7 @@ class XdsClientToServerTest {
     @Order(2)
     static IstioServerExtension server =
             new IstioServerExtension("xds-echo-server", SERVER_PORT, XdsEchoConfigurator.class,
-                                     new XdsServerDeploymentCustomizer());
+                                     new XdsServerDeploymentCustomizer()).useDnsSni();
 
     /**
      * Customizes the server deployment so the Armeria server handles xDS natively
@@ -122,6 +124,10 @@ class XdsClientToServerTest {
                 responseBody = response.contentUtf8();
                 assertThat(response.status()).isEqualTo(HttpStatus.OK);
             }
+
+            assertThat(ctx.sslSession()).isNotNull()
+                                        .extracting(SSLSession::getPeerHost)
+                                        .isEqualTo(server.serviceName() + ".default.svc.cluster.local");
 
             // Verify that the client and server see each other directly —
             // no sidecar proxy rewrote the connection endpoints.

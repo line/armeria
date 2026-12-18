@@ -29,6 +29,7 @@ import org.slf4j.LoggerFactory;
 import com.linecorp.armeria.common.annotation.Nullable;
 import com.linecorp.armeria.server.ServerConfigurator;
 
+import io.fabric8.kubernetes.api.model.GenericKubernetesResourceBuilder;
 import io.fabric8.kubernetes.api.model.IntOrString;
 import io.fabric8.kubernetes.api.model.Pod;
 import io.fabric8.kubernetes.api.model.ServiceBuilder;
@@ -68,6 +69,8 @@ public final class IstioServerExtension extends HostOnlyExtension {
     @Nullable
     private final Consumer<DeploymentBuilder> deploymentCustomizer;
 
+    private boolean useDnsSni;
+
     public IstioServerExtension(String serviceName, int port,
                                 Class<? extends ServerConfigurator> configuratorClass) {
         this(serviceName, port, configuratorClass, null);
@@ -99,6 +102,14 @@ public final class IstioServerExtension extends HostOnlyExtension {
         return port;
     }
 
+    /**
+     * Configures Istio mTLS with the service DNS hostname as SNI.
+     */
+    public IstioServerExtension useDnsSni() {
+        useDnsSni = true;
+        return this;
+    }
+
     @Override
     void setUp(ExtensionContext context) throws Exception {
         final ExtensionContext.Store store = context.getStore(IstioClusterExtension.NAMESPACE);
@@ -113,6 +124,9 @@ public final class IstioServerExtension extends HostOnlyExtension {
 
         createDeployment(client);
         createService(client);
+        if (useDnsSni) {
+            createDestinationRule(client);
+        }
         waitForReady(client);
     }
 
@@ -125,6 +139,10 @@ public final class IstioServerExtension extends HostOnlyExtension {
             return;
         }
         collectServerPodLogs(client);
+        if (useDnsSni) {
+            client.genericKubernetesResources("networking.istio.io/v1", "DestinationRule")
+                  .inNamespace(NAMESPACE).withName(serviceName).delete();
+        }
         client.apps().deployments().inNamespace(NAMESPACE).withName(serviceName).delete();
         client.services().inNamespace(NAMESPACE).withName(serviceName).delete();
         logger.info("Deleted deployment and service '{}'", serviceName);
@@ -216,6 +234,28 @@ public final class IstioServerExtension extends HostOnlyExtension {
                                 .build())
               .create();
         logger.info("Created service '{}' on port {}", serviceName, port);
+    }
+
+    private void createDestinationRule(KubernetesClient client) {
+        // Istio's default mTLS SNI contains underscores, which Endpoint and JDK SNI hostname validation
+        // reject. Override it per service while retaining Istio's certificates and SPIFFE SAN validation.
+        final String hostname = serviceName + '.' + NAMESPACE + ".svc.cluster.local";
+        client.genericKubernetesResources("networking.istio.io/v1", "DestinationRule")
+              .inNamespace(NAMESPACE)
+              .resource(new GenericKubernetesResourceBuilder()
+                                .withApiVersion("networking.istio.io/v1")
+                                .withKind("DestinationRule")
+                                .withNewMetadata()
+                                .withName(serviceName)
+                                .withNamespace(NAMESPACE)
+                                .endMetadata()
+                                .addToAdditionalProperties("spec", Map.of(
+                                        "host", hostname,
+                                        "trafficPolicy", Map.of(
+                                                "tls", Map.of("mode", "ISTIO_MUTUAL", "sni", hostname))))
+                                .build())
+              .create();
+        logger.info("Created DestinationRule '{}' with SNI '{}'", serviceName, hostname);
     }
 
     private void waitForReady(KubernetesClient client) {

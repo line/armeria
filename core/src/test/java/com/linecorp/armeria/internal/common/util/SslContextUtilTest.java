@@ -174,9 +174,10 @@ class SslContextUtilTest {
     void validateHttp2Ciphers() {
         assertThatCode(() -> {
             SslContextUtil.validateHttp2Ciphers(
-                    ImmutableSet.of("TLS_AES_256_GCM_SHA384"), false, ImmutableSet.of("TLSv1.3"));
+                    ImmutableSet.of("TLS_AES_256_GCM_SHA384", "TLS_RSA_WITH_AES_128_CBC_SHA"), false,
+                    ImmutableSet.of("TLSv1.3"));
             SslContextUtil.validateHttp2Ciphers(
-                    ImmutableSet.of("TLS_AES_256_GCM_SHA384"), false,
+                    ImmutableSet.of("TLS_AES_256_GCM_SHA384", "TLS_RSA_WITH_AES_128_CBC_SHA"), false,
                     ImmutableSet.of("SSLv2Hello", "TLSv1.3"));
         }).doesNotThrowAnyException();
 

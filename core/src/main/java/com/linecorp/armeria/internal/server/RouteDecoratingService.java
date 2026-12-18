@@ -203,8 +203,7 @@ public final class RouteDecoratingService implements HttpService {
         }
 
         @Nullable
-        public <T extends HttpService> T findService(ServiceRequestContext ctx,
-                                                     Class<? extends T> serviceClass) {
+        public <T> T findService(ServiceRequestContext ctx, Class<? extends T> serviceClass) {
             for (Routed<RouteDecoratingService> routed : router.findAll(ctx.routingContext())) {
                 if (routed.isPresent()) {
                     final T service = routed.value().decorator().as(serviceClass);

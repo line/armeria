@@ -21,6 +21,7 @@ import static com.linecorp.armeria.internal.client.ClosedStreamExceptionUtil.new
 import static io.netty.handler.codec.http2.Http2Error.INTERNAL_ERROR;
 import static io.netty.handler.codec.http2.Http2Error.PROTOCOL_ERROR;
 import static io.netty.handler.codec.http2.Http2Exception.connectionError;
+import static io.netty.handler.codec.http2.Http2Exception.streamError;
 
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -148,13 +149,7 @@ final class Http2ResponseDecoder extends AbstractHttpResponseDecoder implements 
         }
 
         if (res.isOpen()) {
-            if (!goAwayHandler.receivedGoAway()) {
-                res.close(newClosedStreamException(channel()));
-                return;
-            }
-
-            final int lastStreamId = conn.local().lastStreamKnownByPeer();
-            if (stream.id() > lastStreamId) {
+            if (goAwayHandler.receivedGoAway() && stream.id() > conn.local().lastStreamKnownByPeer()) {
                 res.close(UnprocessedRequestException.of(GoAwayReceivedException.get()));
             } else {
                 res.close(newClosedStreamException(channel()));
@@ -180,6 +175,12 @@ final class Http2ResponseDecoder extends AbstractHttpResponseDecoder implements 
         // Should not reuse a connection that received a GOAWAY frame.
         session().markUnacquirable();
         goAwayHandler.onGoAwayReceived(channel(), lastStreamId, errorCode, debugData);
+
+        // The initial GOAWAY may arrive with no active streams left to drain.
+        if (lastStreamId == Integer.MAX_VALUE && errorCode == Http2Error.NO_ERROR.code() &&
+            shouldSendGoAway()) {
+            channel().close();
+        }
     }
 
     @Override
@@ -229,8 +230,8 @@ final class Http2ResponseDecoder extends AbstractHttpResponseDecoder implements 
         }
 
         if (!written) {
-            throw connectionError(INTERNAL_ERROR, newClosedStreamException(ctx),
-                                  "failed to consume a HEADERS frame");
+            throw streamError(streamId, INTERNAL_ERROR, newClosedStreamException(ctx),
+                              "failed to consume a HEADERS frame");
         }
 
         if (endOfStream) {
@@ -279,8 +280,8 @@ final class Http2ResponseDecoder extends AbstractHttpResponseDecoder implements 
         }
 
         if (!res.tryWriteData(HttpData.wrap(data.retain()).withEndOfStream(endOfStream))) {
-            throw connectionError(INTERNAL_ERROR, newClosedSessionException(ctx),
-                                  "failed to consume a DATA frame");
+            throw streamError(streamId, INTERNAL_ERROR, newClosedSessionException(ctx),
+                              "failed to consume a DATA frame");
         }
 
         if (endOfStream) {
@@ -292,11 +293,10 @@ final class Http2ResponseDecoder extends AbstractHttpResponseDecoder implements 
     }
 
     /**
-     * Returns {@code true} if a connection has reached its lifespan
-     * and the connection did not receive or send a GOAWAY frame.
+     * Returns whether to start the local graceful shutdown after the last response.
      */
     private boolean shouldSendGoAway() {
-        return needsToDisconnectNow() && !goAwayHandler.sentGoAway() && !goAwayHandler.receivedGoAway();
+        return needsToDisconnectNow() && !goAwayHandler.sentGoAway();
     }
 
     @Override

@@ -24,9 +24,14 @@ import java.util.stream.Collectors;
 
 import com.google.common.collect.ImmutableMap;
 
+import com.linecorp.armeria.client.ClientRequestContext;
 import com.linecorp.armeria.client.Endpoint;
+import com.linecorp.armeria.client.endpoint.AbstractEndpointSelector;
 import com.linecorp.armeria.client.endpoint.EndpointGroup;
+import com.linecorp.armeria.client.endpoint.EndpointSelectionStats;
 import com.linecorp.armeria.client.endpoint.EndpointSelectionStrategy;
+import com.linecorp.armeria.common.annotation.Nullable;
+import com.linecorp.armeria.common.loadbalancer.LoadBalancer;
 
 import io.envoyproxy.envoy.config.core.v3.Locality;
 
@@ -74,5 +79,36 @@ final class EndpointGroupUtil {
         return filteredLocality.build();
     }
 
+    static EndpointSelectionStrategy p2cLeastRequest() {
+        return LeastRequestSelector::new;
+    }
+
     private EndpointGroupUtil() {}
+
+    private static final class LeastRequestSelector extends AbstractEndpointSelector {
+
+        @Nullable
+        private volatile LoadBalancer<Endpoint, ClientRequestContext> loadBalancer;
+
+        LeastRequestSelector(EndpointGroup endpointGroup) {
+            super(endpointGroup);
+            initialize();
+        }
+
+        @Override
+        protected void updateNewEndpoints(List<Endpoint> endpoints) {
+            loadBalancer = LoadBalancer.ofP2CLeastRequest(endpoints, (ctx, endpoint) -> {
+                // HttpClientDelegate tracks active selections in the request context's endpoint group.
+                final EndpointSelectionStats stats = ctx.endpointGroup().selectionStats();
+                return stats == EndpointSelectionStats.noop() ? 0 : stats.numActiveSelections(endpoint);
+            });
+        }
+
+        @Nullable
+        @Override
+        protected Endpoint doSelectNow(ClientRequestContext ctx) {
+            final LoadBalancer<Endpoint, ClientRequestContext> loadBalancer = this.loadBalancer;
+            return loadBalancer != null ? loadBalancer.pick(ctx) : null;
+        }
+    }
 }

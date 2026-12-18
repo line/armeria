@@ -102,6 +102,7 @@ import com.linecorp.armeria.common.util.SystemInfo;
 import com.linecorp.armeria.common.util.ThreadFactories;
 import com.linecorp.armeria.common.util.TlsEngineType;
 import com.linecorp.armeria.internal.common.BuiltInDependencyInjector;
+import com.linecorp.armeria.internal.common.KeepAliveHandlerUtil;
 import com.linecorp.armeria.internal.common.RequestContextUtil;
 import com.linecorp.armeria.internal.common.SslContextFactory;
 import com.linecorp.armeria.internal.common.util.ChannelUtil;
@@ -188,7 +189,8 @@ public final class ServerBuilder implements ConnectionLevelSetters, TlsSetters,
 
     @VisibleForTesting
     static final long MIN_PING_INTERVAL_MILLIS = 1000L;
-    private static final long MIN_MAX_CONNECTION_AGE_MILLIS = 1_000L;
+    private static final long MIN_MAX_CONNECTION_AGE_MILLIS =
+            KeepAliveHandlerUtil.MIN_MAX_CONNECTION_AGE_MILLIS;
     private static final ExecutorService START_STOP_EXECUTOR = Executors.newSingleThreadExecutor(
             ThreadFactories.newThreadFactory("startstop-support", true));
 
@@ -215,6 +217,7 @@ public final class ServerBuilder implements ConnectionLevelSetters, TlsSetters,
     private boolean keepAliveOnPing = Flags.defaultServerKeepAliveOnPing();
     private long pingIntervalMillis = Flags.defaultPingIntervalMillis();
     private long maxConnectionAgeMillis = Flags.defaultMaxServerConnectionAgeMillis();
+    private double maxConnectionAgeJitterRate = Flags.defaultMaxServerConnectionAgeJitterRate();
     private long connectionDrainDurationMicros = Flags.defaultServerConnectionDrainDurationMicros();
     private int maxNumRequestsPerConnection = Flags.defaultMaxServerNumRequestsPerConnection();
     private int http2InitialConnectionWindowSize = Flags.defaultHttp2InitialConnectionWindowSize();
@@ -791,6 +794,29 @@ public final class ServerBuilder implements ConnectionLevelSetters, TlsSetters,
      */
     public ServerBuilder maxConnectionAge(Duration maxConnectionAge) {
         return maxConnectionAgeMillis(requireNonNull(maxConnectionAge, "maxConnectionAge").toMillis());
+    }
+
+    /**
+     * Sets the jitter rate applied to the maximum connection age, so that connections established at the
+     * same time do not reach their maximum age at the same time. If the rate is greater than {@code 0.0},
+     * the effective max connection age of each connection is chosen uniformly at random from
+     * {@code [max(1 second, maxConnectionAge * (1 - maxConnectionAgeJitterRate)), maxConnectionAge)},
+     * so it never exceeds {@code maxConnectionAge}. A {@code maxConnectionAge} of 1 second is not jittered.
+     * A connection that reaches its effective max connection age is handled in the same way as a connection
+     * that reaches {@code maxConnectionAge} without jitter.
+     * The default is {@code 0.1}, which can be overridden with
+     * {@link Flags#defaultMaxServerConnectionAgeJitterRate()}. {@code 0.0} disables jitter.
+     * This option has no effect when the max connection age is disabled.
+     *
+     * @param maxConnectionAgeJitterRate the jitter rate between {@code 0.0} and {@code 1.0}, inclusive
+     * @throws IllegalArgumentException if the specified {@code maxConnectionAgeJitterRate} is less than
+     *                                  {@code 0.0} or greater than {@code 1.0}
+     */
+    @UnstableApi
+    public ServerBuilder maxConnectionAgeJitterRate(double maxConnectionAgeJitterRate) {
+        this.maxConnectionAgeJitterRate =
+                KeepAliveHandlerUtil.validateMaxConnectionAgeJitterRate(maxConnectionAgeJitterRate);
+        return this;
     }
 
     /**
@@ -1949,7 +1975,9 @@ public final class ServerBuilder implements ConnectionLevelSetters, TlsSetters,
         // Look for a virtual host that has already been made and reuse it.
         final Optional<VirtualHostBuilder> vhost =
                 virtualHostBuilders.stream()
-                                   .filter(v -> v.port() == port && v.defaultVirtualHost())
+                                   .filter(v -> v.port() == port &&
+                                                v.defaultVirtualHost() &&
+                                                v.serverPort() == null)
                                    .findFirst();
         if (vhost.isPresent()) {
             return vhost.get();
@@ -1963,7 +1991,7 @@ public final class ServerBuilder implements ConnectionLevelSetters, TlsSetters,
     /**
      * Adds the <a href="https://en.wikipedia.org/wiki/Virtual_hosting#Port-based">port-based virtual host</a>
      * with the specified {@link ServerPort}. This method can be used to bind a virtual host to a
-     * random port (port 0).
+     * random port (port 0). For a fixed TCP port, this method is equivalent to {@link #virtualHost(int)}.
      *
      * <p>Note that you cannot configure TLS to the port-based virtual host. Configure it to the
      * {@link ServerBuilder} or a {@linkplain #virtualHost(String) name-based virtual host}.
@@ -1991,6 +2019,12 @@ public final class ServerBuilder implements ConnectionLevelSetters, TlsSetters,
     @UnstableApi
     public VirtualHostBuilder virtualHost(ServerPort serverPort) {
         requireNonNull(serverPort, "serverPort");
+
+        // Both overloads must reuse the same builder for a fixed TCP port.
+        final int port = serverPort.localAddress().getPort();
+        if (port > 0 && !serverPort.isDomainSocket()) {
+            return virtualHost(port);
+        }
 
         // Look for a virtual host that has already been made with the same ServerPort instance.
         final Optional<VirtualHostBuilder> vhost =
@@ -2596,21 +2630,12 @@ public final class ServerBuilder implements ConnectionLevelSetters, TlsSetters,
                        port.protocols(), HTTP, HTTPS);
         }
 
-        // The port numbers of port-based virtual hosts must exist in 'ServerPort's.
-        final List<VirtualHost> portBasedVirtualHosts = virtualHosts.stream()
-                                                                    .filter(v -> v.port() > 0)
-                                                                    .collect(toImmutableList());
+        // A virtual host configured by port number must have a matching TCP listener.
         final List<Integer> portNumbers = this.ports.stream()
+                                                    .filter(port -> !port.isDomainSocket())
                                                     .map(port -> port.localAddress().getPort())
                                                     .filter(port -> port > 0)
                                                     .collect(toImmutableList());
-        for (VirtualHost virtualHost : portBasedVirtualHosts) {
-            final int virtualHostPort = virtualHost.port();
-            final boolean portMatched = portNumbers.stream().anyMatch(port -> port == virtualHostPort);
-            checkState(portMatched, "virtual host port: %s (expected: one of %s)",
-                       virtualHostPort, portNumbers);
-        }
-
         for (VirtualHostBuilder vhb : virtualHostBuilders) {
             final ServerPort serverPort = vhb.serverPort();
             if (serverPort != null) {
@@ -2619,6 +2644,9 @@ public final class ServerBuilder implements ConnectionLevelSetters, TlsSetters,
                            "The ServerPort for a virtual host is not in the server's port list. " +
                            "Please add the ServerPort using port(ServerPort) before creating a virtual host." +
                            "(serverPort: %s)", serverPort);
+            } else if (vhb.port() > 0) {
+                checkState(portNumbers.contains(vhb.port()), "virtual host port: %s (expected: one of %s)",
+                           vhb.port(), portNumbers);
             }
         }
 
@@ -2677,6 +2705,7 @@ public final class ServerBuilder implements ConnectionLevelSetters, TlsSetters,
                 ports, defaultVirtualHost,
                 virtualHosts, workerGroup, shutdownWorkerGroupOnStop, startStopExecutor, maxNumConnections,
                 idleTimeoutMillis, keepAliveOnPing, pingIntervalMillis, maxConnectionAgeMillis,
+                maxConnectionAgeJitterRate,
                 maxNumRequestsPerConnection,
                 connectionDrainDurationMicros, http2InitialConnectionWindowSize,
                 http2InitialStreamWindowSize, http2StreamWindowUpdateRatio, http2MaxStreamsPerConnection,

@@ -27,10 +27,11 @@ import io.netty.handler.codec.http2.Http2FrameWriter;
 final class Http2ServerKeepAliveHandler extends Http2KeepAliveHandler {
     Http2ServerKeepAliveHandler(Channel channel, Http2FrameWriter frameWriter, Timer keepAliveTimer,
                                 long idleTimeoutMillis, long pingIntervalMillis,
-                                long maxConnectionAgeMillis, int maxNumRequestsPerConnection,
-                                boolean keepAliveOnPing) {
+                                long maxConnectionAgeMillis, double maxConnectionAgeJitterRate,
+                                int maxNumRequestsPerConnection, boolean keepAliveOnPing) {
         super(channel, frameWriter, "server", keepAliveTimer,
-              idleTimeoutMillis, pingIntervalMillis, maxConnectionAgeMillis, maxNumRequestsPerConnection,
+              idleTimeoutMillis, pingIntervalMillis, maxConnectionAgeMillis, maxConnectionAgeJitterRate,
+              /* replacementEnabled */ false, maxNumRequestsPerConnection,
               keepAliveOnPing, ConnectionEventListener.NOOP);
     }
 

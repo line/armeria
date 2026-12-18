@@ -166,6 +166,7 @@ public final class OutlierDetectingEndpointGroup implements EndpointGroup, Liste
     private final CompletableFuture<List<Endpoint>> initialCompletionFuture = new CompletableFuture<>();
 
     private final Map<Endpoint, EndpointContext> endpointContexts = new ConcurrentHashMap<>();
+    private final EndpointSelectionStats selectionStats;
     private final EndpointSelectionStrategy selectionStrategy;
     private final EndpointSelector endpointSelector;
 
@@ -203,6 +204,7 @@ public final class OutlierDetectingEndpointGroup implements EndpointGroup, Liste
 
         endpointGroupListeners = new OutlierEndpointGroupListener(this::endpoints);
         selectionStrategy = new CircuitBreakerEndpointSelectionStrategy();
+        selectionStats = EndpointSelectionStats.of(this);
         endpointSelector = selectionStrategy.newSelector(this);
 
         maxEndpointAgeNanoTime = maxEndpointAgeMillis > 0 ? MILLISECONDS.toNanos(maxEndpointAgeMillis)
@@ -636,6 +638,11 @@ public final class OutlierDetectingEndpointGroup implements EndpointGroup, Liste
     @Override
     public List<Endpoint> endpoints() {
         return endpoints;
+    }
+
+    @Override
+    public EndpointSelectionStats selectionStats() {
+        return selectionStats;
     }
 
     @Override

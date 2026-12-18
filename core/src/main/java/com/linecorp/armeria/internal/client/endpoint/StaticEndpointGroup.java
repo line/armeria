@@ -27,6 +27,7 @@ import com.google.common.collect.ImmutableList;
 import com.linecorp.armeria.client.ClientRequestContext;
 import com.linecorp.armeria.client.Endpoint;
 import com.linecorp.armeria.client.endpoint.EndpointGroup;
+import com.linecorp.armeria.client.endpoint.EndpointSelectionStats;
 import com.linecorp.armeria.client.endpoint.EndpointSelectionStrategy;
 import com.linecorp.armeria.client.endpoint.EndpointSelector;
 import com.linecorp.armeria.common.annotation.Nullable;
@@ -40,6 +41,7 @@ public final class StaticEndpointGroup implements EndpointGroup {
     public static final StaticEndpointGroup EMPTY =
             new StaticEndpointGroup(new EmptyEndpointSelectionStrategy(), ImmutableList.of());
 
+    private final EndpointSelectionStats selectionStats;
     private final List<Endpoint> endpoints;
     private final CompletableFuture<List<Endpoint>> initialEndpointsFuture;
     private final EndpointSelectionStrategy selectionStrategy;
@@ -50,6 +52,7 @@ public final class StaticEndpointGroup implements EndpointGroup {
         this.endpoints = ImmutableList.copyOf(requireNonNull(endpoints, "endpoints"));
         initialEndpointsFuture = UnmodifiableFuture.completedFuture(this.endpoints);
         this.selectionStrategy = requireNonNull(selectionStrategy, "selectionStrategy");
+        selectionStats = EndpointSelectionStats.of(this);
         selector = selectionStrategy.newSelector(this);
     }
 
@@ -64,6 +67,11 @@ public final class StaticEndpointGroup implements EndpointGroup {
             // StaticEndpointGroup will notify only once when a listener is attached.
             listener.accept(endpoints);
         }
+    }
+
+    @Override
+    public EndpointSelectionStats selectionStats() {
+        return selectionStats;
     }
 
     @Override
