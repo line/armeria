@@ -707,12 +707,7 @@ final class HttpServerPipelineConfigurator extends ChannelInitializer<Channel> {
             incrementHandshakeCounter(ch, null, false);
 
             final String rootCauseMessage = Throwables.getRootCause(cause).getMessage();
-            if (rootCauseMessage == null || rootCauseMessage.equals(cause.getMessage())) {
-                logger.warn("{} TLS handshake failed: {}", ch, cause.getMessage());
-            } else {
-                logger.warn("{} TLS handshake failed: {} (cause: {})",
-                            ch, cause.getMessage(), rootCauseMessage);
-            }
+            logger.warn("{} TLS handshake failed: {} (cause: {})", ch, cause.getMessage(), rootCauseMessage);
             if (logger.isDebugEnabled()) {
                 // Print the stack trace only at DEBUG level because it can be noisy.
                 logger.debug("{} Stack trace for the TLS handshake failure:", ch, cause);
