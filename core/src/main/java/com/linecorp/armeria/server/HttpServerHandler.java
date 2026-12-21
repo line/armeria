@@ -25,6 +25,8 @@ import static com.linecorp.armeria.internal.client.ClosedStreamExceptionUtil.new
 import static com.linecorp.armeria.internal.common.HttpHeadersUtil.CLOSE_STRING;
 import static com.linecorp.armeria.internal.common.RequestContextUtil.NOOP_CONTEXT_HOOK;
 import static com.linecorp.armeria.server.AccessLogWriterUtil.maybeWriteAccessLog;
+import static com.linecorp.armeria.server.ErrorHandlerUtil.failedResponse;
+import static com.linecorp.armeria.server.ErrorHandlerUtil.handleException;
 import static com.linecorp.armeria.server.ServerPortMetric.SERVER_PORT_METRIC;
 import static io.netty.handler.codec.http2.Http2CodecUtil.DEFAULT_WINDOW_SIZE;
 import static java.util.Objects.requireNonNull;
@@ -498,13 +500,7 @@ final class HttpServerHandler extends ChannelInboundHandlerAdapter implements Ht
                 res = serveInServiceEventLoop(req, service, reqCtx, serviceEventLoop, req.isHttp1WebSocket());
             }
         }
-        res = res.recover(cause -> {
-            reqCtx.logBuilder().responseCause(cause);
-            // Recover the failed response with the error handler.
-            try (SafeCloseable ignored = reqCtx.push()) {
-                return serviceCfg.errorHandler().onServiceException(reqCtx, cause);
-            }
-        });
+        res = res.recover(cause -> handleException(reqCtx, cause));
 
         // Keep track of the number of unfinished requests and
         // clean up the request stream when response stream ends.
@@ -582,13 +578,7 @@ final class HttpServerHandler extends ChannelInboundHandlerAdapter implements Ht
                 increaseActiveRequests(isHttp1WebSocket);
                 return service.serve(reqCtx, req);
             } catch (Throwable cause) {
-                // No need to consume further since the response is ready.
-                if (cause instanceof HttpResponseException || cause instanceof HttpStatusException) {
-                    req.abort(ResponseCompleteException.get());
-                } else {
-                    req.abort(cause);
-                }
-                return HttpResponse.ofFailure(cause);
+                return failedResponse(req, cause);
             }
         }
     }

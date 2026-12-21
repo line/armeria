@@ -18,6 +18,9 @@ package com.linecorp.armeria.server.logging;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
+import java.util.concurrent.TimeUnit;
+
+import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.RegisterExtension;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.ValueSource;
@@ -42,6 +45,11 @@ class ContentPreviewingErrorResponseTest {
         @Override
         protected void configure(ServerBuilder sb) {
             configureServer(sb, true);
+            sb.service("/discarded", (ctx, req) -> HttpResponse.of("original"));
+            sb.decorator("/discarded", (delegate, ctx, req) -> {
+                delegate.serve(ctx, req).abort();
+                throw HttpStatusException.of(HttpStatus.NOT_FOUND);
+            });
         }
     };
 
@@ -124,6 +132,17 @@ class ContentPreviewingErrorResponseTest {
 
         sb.decorator(LoggingService.newDecorator());
         sb.decorator(ContentPreviewingService.newDecorator(Integer.MAX_VALUE));
+    }
+
+    @Test
+    void completesLogWhenOuterDecoratorDiscardsResponseBeforeSubscription() throws Exception {
+        final AggregatedHttpResponse res = serverWithErrorHandler.blockingWebClient().get("/discarded");
+        assertThat(res.contentUtf8()).startsWith("errorHandler: ");
+
+        final RequestContext ctx = serverWithErrorHandler.requestContextCaptor().poll();
+        final RequestLog log = ctx.log().whenComplete().get(10, TimeUnit.SECONDS);
+        assertThat(log.responseCause()).isNull();
+        assertThat(log.responseContentPreview()).isNull();
     }
 
     @ParameterizedTest
