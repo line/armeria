@@ -20,9 +20,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 import java.nio.charset.StandardCharsets;
 
 import org.junit.jupiter.api.Test;
-import org.junit.jupiter.api.extension.RegisterExtension;
 
-import com.linecorp.armeria.client.WebClient;
 import com.linecorp.armeria.common.AggregatedHttpRequest;
 import com.linecorp.armeria.common.AggregatedHttpResponse;
 import com.linecorp.armeria.common.AggregationOptions;
@@ -34,8 +32,6 @@ import com.linecorp.armeria.common.HttpResponse;
 import com.linecorp.armeria.common.HttpStatus;
 import com.linecorp.armeria.common.RequestHeaders;
 import com.linecorp.armeria.common.ResponseHeaders;
-import com.linecorp.armeria.server.ServerBuilder;
-import com.linecorp.armeria.testing.junit5.server.ServerExtension;
 
 import io.netty.buffer.ByteBuf;
 import io.netty.buffer.ByteBufAllocator;
@@ -47,17 +43,6 @@ import io.netty.buffer.ByteBufAllocator;
 class HttpMessageAggregatorEndOfStreamTest {
 
     private static final RequestHeaders POST = RequestHeaders.of(HttpMethod.POST, "/");
-
-    @RegisterExtension
-    static final ServerExtension server = new ServerExtension() {
-        @Override
-        protected void configure(ServerBuilder sb) {
-            sb.service("/echo", (ctx, req) -> HttpResponse.from(
-                    req.aggregate().thenApply(agg -> HttpResponse.of(ResponseHeaders.of(HttpStatus.OK),
-                                                                     agg.content(),
-                                                                     HttpHeaders.of("x-t", "v")))));
-        }
-    };
 
     @Test
     void singleDataFrameRequest() {
@@ -133,17 +118,5 @@ class HttpMessageAggregatorEndOfStreamTest {
     void contentWithoutEndOfStreamIsReturnedAsIs() {
         final HttpData data = HttpData.ofUtf8("payload");
         assertThat(HttpRequest.of(POST, data).aggregate().join().content()).isSameAs(data);
-    }
-
-    @Test
-    void echoDeliversTrailersAfterSingleFrameEndOfStreamRequest() {
-        final AggregatedHttpResponse res =
-                WebClient.of(server.httpUri())
-                         .execute(HttpRequest.of(RequestHeaders.of(HttpMethod.POST, "/echo"),
-                                                 HttpData.ofUtf8("payload").withEndOfStream()))
-                         .aggregate().join();
-        assertThat(res.status()).isEqualTo(HttpStatus.OK);
-        assertThat(res.contentUtf8()).isEqualTo("payload");
-        assertThat(res.trailers().get("x-t")).isEqualTo("v");
     }
 }

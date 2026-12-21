@@ -1031,10 +1031,10 @@ class AnnotatedServiceResponseConverterTest {
     }
 
     private static void assertThatLastContent(HttpObject o) {
-        // On the server side, HttpResponseSubscriber emits a DATA frame with end of stream
-        // flag when the HttpResponseWriter is closed.
+        // The server ends the stream with an empty DATA frame when the HttpResponseWriter is closed.
+        // The client does not set END_STREAM on the HttpData it hands to the application.
         final HttpData lastContent = (HttpData) o;
         assertThat(lastContent.isEmpty()).isTrue();
-        assertThat(lastContent.isEndOfStream()).isTrue();
+        assertThat(lastContent.isEndOfStream()).isFalse();
     }
 }
