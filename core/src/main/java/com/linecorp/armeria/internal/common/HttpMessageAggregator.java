@@ -52,7 +52,7 @@ public final class HttpMessageAggregator {
             if (first instanceof HttpHeaders) {
                 return AggregatedHttpRequest.of(headers, HttpData.empty(), (HttpHeaders) first);
             } else {
-                return AggregatedHttpRequest.of(headers, (HttpData) first);
+                return AggregatedHttpRequest.of(headers, withoutEndOfStream((HttpData) first));
             }
         }
 
@@ -66,7 +66,8 @@ public final class HttpMessageAggregator {
             }
 
             if (second instanceof HttpHeaders) {
-                return AggregatedHttpRequest.of(headers, (HttpData) first, (HttpHeaders) second);
+                return AggregatedHttpRequest.of(headers, withoutEndOfStream((HttpData) first),
+                                                (HttpHeaders) second);
             }
 
             final HttpData data = aggregateData((HttpData) first, (HttpData) second, alloc);
@@ -123,7 +124,7 @@ public final class HttpMessageAggregator {
                 if (second instanceof HttpHeaders) {
                     return AggregatedHttpResponse.of(headers, HttpData.empty(), (HttpHeaders) second);
                 } else {
-                    return AggregatedHttpResponse.of(headers, (HttpData) second);
+                    return AggregatedHttpResponse.of(headers, withoutEndOfStream((HttpData) second));
                 }
             }
 
@@ -137,7 +138,8 @@ public final class HttpMessageAggregator {
                 }
 
                 if (third instanceof HttpHeaders) {
-                    return AggregatedHttpResponse.of(headers, (HttpData) second, (HttpHeaders) third);
+                    return AggregatedHttpResponse.of(headers, withoutEndOfStream((HttpData) second),
+                                                     (HttpHeaders) third);
                 }
 
                 final HttpData data = aggregateData((HttpData) second, (HttpData) third, alloc);
@@ -242,11 +244,11 @@ public final class HttpMessageAggregator {
     public static HttpData aggregateData(HttpData data1, HttpData data2, @Nullable ByteBufAllocator alloc) {
         if (data2.isEmpty()) {
             data2.close();
-            return data1;
+            return withoutEndOfStream(data1);
         }
         if (data1.isEmpty()) {
             data1.close();
-            return data2;
+            return withoutEndOfStream(data2);
         }
 
         final int data1Length = data1.length();
@@ -273,4 +275,18 @@ public final class HttpMessageAggregator {
     }
 
     private HttpMessageAggregator() {}
+
+    /**
+     * Returns the aggregated content without the transport-level end-of-stream marker. A received
+     * {@link HttpData} carries the {@code END_STREAM} flag of the frame it came in; when the aggregated
+     * content is that same object (a single-frame body), the flag would leak into the application, and
+     * writing the content into a response would end the response early: a later abort then becomes a
+     * {@code RST_STREAM} on a closed stream and is lost, and later trailers or data are dropped.
+     * {@link HttpData#withEndOfStream(boolean)} shares the buffer, so this neither copies nor changes
+     * ownership.
+     */
+    private static HttpData withoutEndOfStream(HttpData data) {
+        // Keep the guard: the test-only EmptyPooledHttpData throws from withEndOfStream(false).
+        return data.isEndOfStream() ? data.withEndOfStream(false) : data;
+    }
 }
