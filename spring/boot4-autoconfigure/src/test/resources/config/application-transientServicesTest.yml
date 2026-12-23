@@ -1,0 +1,16 @@
+armeria:
+  ports:
+    - port: 0
+  internal-services:
+    include: health
+    port: 0
+    protocols: http
+  transient-services:
+    - path-pattern: prefix:/transient
+    - path-pattern: /internal/healthcheck
+      transient-service-options: with-access-logging, with-metric-collection
+    - path-pattern: /overlap/foo
+      transient-service-options: with-access-logging
+    - path-pattern: prefix:/overlap
+  # Set graceful shutdown timeout to 0 to stop the server immediately.
+  graceful-shutdown-quiet-period-millis: 0

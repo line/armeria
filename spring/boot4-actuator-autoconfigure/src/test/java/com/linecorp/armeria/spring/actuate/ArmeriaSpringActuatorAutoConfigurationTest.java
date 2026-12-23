@@ -20,6 +20,8 @@ import static com.linecorp.armeria.spring.actuate.WebOperationService.toMediaTyp
 import static org.assertj.core.api.Assertions.assertThat;
 
 import java.util.Map;
+import java.util.concurrent.BlockingQueue;
+import java.util.concurrent.LinkedBlockingQueue;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicLong;
 
@@ -54,7 +56,11 @@ import com.linecorp.armeria.common.MediaType;
 import com.linecorp.armeria.common.RequestHeaders;
 import com.linecorp.armeria.common.ResponseHeaders;
 import com.linecorp.armeria.server.Server;
+import com.linecorp.armeria.server.ServiceRequestContext;
+import com.linecorp.armeria.server.TransientServiceOption;
 import com.linecorp.armeria.spring.ArmeriaServerConfigurator;
+import com.linecorp.armeria.spring.ArmeriaSettings.Port;
+import com.linecorp.armeria.spring.InternalServices;
 import com.linecorp.armeria.spring.actuate.ArmeriaSpringActuatorAutoConfigurationTest.TestConfiguration;
 
 import io.prometheus.client.exporter.common.TextFormat;
@@ -409,6 +415,51 @@ class ArmeriaSpringActuatorAutoConfigurationTest {
             settableHealth.setUnhealthy();
             final AggregatedHttpResponse res = client.get("/internal/actuator/health").aggregate().get();
             assertThat(res.status()).isEqualTo(HttpStatus.INTERNAL_SERVER_ERROR);
+        }
+    }
+
+    @SpringBootTest(
+            classes = ArmeriaSpringActuatorAutoConfigurationTransientServicesTest.TestConfiguration.class)
+    @ActiveProfiles({ "local", "autoConfTest", "autoConfTestTransientServices" })
+    @DirtiesContext
+    @Timeout(10)
+    static class ArmeriaSpringActuatorAutoConfigurationTransientServicesTest {
+
+        private static final BlockingQueue<ServiceRequestContext> contexts = new LinkedBlockingQueue<>();
+
+        @SpringBootApplication
+        static class TestConfiguration {
+            @Bean
+            public ArmeriaServerConfigurator serverConfigurator() {
+                return sb -> sb.decorator((delegate, ctx, req) -> {
+                    contexts.add(ctx);
+                    return delegate.serve(ctx, req);
+                });
+            }
+        }
+
+        @Inject
+        private InternalServices internalServices;
+
+        @BeforeEach
+        void setUp() {
+            contexts.clear();
+        }
+
+        @Test
+        void transientServicesAppliesToActuatorOnInternalServicePort() throws Exception {
+            final Port internalServicePort = internalServices.internalServicePort();
+            assertThat(internalServicePort).isNotNull();
+            final ServiceRequestContext ctx = request(internalServicePort.getPort(),
+                                                      "/internal/actuator/health");
+            assertThat(ctx.findService(WebOperationService.class)).isNotNull();
+            assertThat(ctx.transientServiceOptions())
+                    .containsExactly(TransientServiceOption.WITH_METRIC_COLLECTION);
+        }
+
+        private static ServiceRequestContext request(int port, String path) throws InterruptedException {
+            WebClient.of(newUrl("http", port)).blocking().get(path);
+            return contexts.take();
         }
     }
 
