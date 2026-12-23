@@ -24,9 +24,10 @@ import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
 import com.linecorp.armeria.common.annotation.Nullable;
+import com.linecorp.armeria.common.util.Unwrappable;
 import com.linecorp.armeria.internal.common.context.ArmeriaContextPropagation;
 
-abstract class AbstractContextAwareExecutor<E extends Executor> implements Executor {
+abstract class AbstractContextAwareExecutor<E extends Executor> implements Executor, Unwrappable {
     enum LogRequestContextWarningOnce implements Supplier<RequestContext> {
         INSTANCE;
 
@@ -83,5 +84,34 @@ abstract class AbstractContextAwareExecutor<E extends Executor> implements Execu
     @Override
     public final void execute(Runnable command) {
         executor.execute(makeContextAware(command));
+    }
+
+    @Nullable
+    @Override
+    public <T> T as(Class<T> type) {
+        final T result = Unwrappable.super.as(type);
+        if (result != null) {
+            return result;
+        }
+        if (executor instanceof Unwrappable) {
+            return ((Unwrappable) executor).as(type);
+        }
+        return type.isInstance(executor) ? type.cast(executor) : null;
+    }
+
+    @Override
+    public Unwrappable unwrap() {
+        if (executor instanceof Unwrappable) {
+            return (Unwrappable) executor;
+        }
+        return this;
+    }
+
+    @Override
+    public Object unwrapAll() {
+        if (executor instanceof Unwrappable) {
+            return ((Unwrappable) executor).unwrapAll();
+        }
+        return executor;
     }
 }
