@@ -36,7 +36,22 @@ public final class IpAddrUtil {
             return null;
         }
 
+        if (isIpv4Mapped(array)) {
+            return NetUtil.bytesToIpAddress(array, 12, 4);
+        }
         return NetUtil.bytesToIpAddress(array);
+    }
+
+    private static boolean isIpv4Mapped(byte[] array) {
+        if (array.length != 16) {
+            return false;
+        }
+        for (int i = 0; i < 10; i++) {
+            if (array[i] != 0) {
+                return false;
+            }
+        }
+        return array[10] == (byte) 0xFF && array[11] == (byte) 0xFF;
     }
 
     public static boolean isCreatedWithIpAddressOnly(InetSocketAddress socketAddress) {
