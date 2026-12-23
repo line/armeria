@@ -24,23 +24,30 @@ import static org.mockito.ArgumentMatchers.anyBoolean;
 import static org.mockito.Mockito.doAnswer;
 import static org.mockito.Mockito.doReturn;
 import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
 
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.RegisterExtension;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.CsvSource;
+import org.junit.jupiter.params.provider.EnumSource;
 import org.junit.jupiter.params.provider.ValueSource;
 
 import com.google.common.collect.ImmutableSet;
 
 import com.linecorp.armeria.client.BlockingWebClient;
 import com.linecorp.armeria.common.AggregatedHttpResponse;
+import com.linecorp.armeria.common.HttpHeaderNames;
 import com.linecorp.armeria.common.HttpMethod;
 import com.linecorp.armeria.common.HttpRequest;
 import com.linecorp.armeria.common.HttpResponse;
 import com.linecorp.armeria.common.HttpStatus;
+import com.linecorp.armeria.common.MediaType;
 import com.linecorp.armeria.common.RequestHeaders;
+import com.linecorp.armeria.common.RequestTarget;
+import com.linecorp.armeria.common.SessionProtocol;
+import com.linecorp.armeria.server.cors.CorsService;
 import com.linecorp.armeria.testing.junit5.server.ServerExtension;
 
 class RouteCacheTest {
@@ -95,6 +102,24 @@ class RouteCacheTest {
               .matchesHeaders("x-item-ids")
               .build((ctx, req) -> HttpResponse.of("items"));
             sb.serviceUnder("/header-prefix/", (ctx, req) -> HttpResponse.of(HttpStatus.NOT_FOUND));
+
+            sb.route()
+              .get("/cors/no-decorator")
+              .build((ctx, req) -> HttpResponse.of("ok"));
+            sb.route()
+              .get("/cors/with-decorator")
+              .decorator(CorsService.builderForAnyOrigin()
+                                    .allowRequestMethods(HttpMethod.GET)
+                                    .newDecorator())
+              .build((ctx, req) -> HttpResponse.of("ok"));
+            sb.route()
+              .options("/cors/consumes-json")
+              .consumes(MediaType.JSON)
+              .build((ctx, req) -> HttpResponse.of("ok"));
+            sb.route()
+              .options("/cors/produces-json")
+              .produces(MediaType.JSON)
+              .build((ctx, req) -> HttpResponse.of("ok"));
         }
     };
 
@@ -217,5 +242,98 @@ class RouteCacheTest {
         final RoutingContext matched = RoutingContextTest.create(virtualHost, "/items", "itemIds=123");
         assertThat(virtualHost.findServiceConfig(matched).value().service())
                 .isSameAs(FallbackService.INSTANCE);
+    }
+
+    @ParameterizedTest
+    @EnumSource(value = SessionProtocol.class, names = { "H1C", "H2C" })
+    void plainOptionsAfterCorsPreflight(SessionProtocol protocol) {
+        final BlockingWebClient client = BlockingWebClient.of(server.uri(protocol));
+        final String suffix = protocol.uriText();
+
+        assertCorsAndPlainOptions(client, "/cors/no-decorator",
+                                  HttpStatus.METHOD_NOT_ALLOWED, HttpStatus.FORBIDDEN);
+        assertCorsAndPlainOptions(client, "/cors/with-decorator",
+                                  HttpStatus.METHOD_NOT_ALLOWED, HttpStatus.OK);
+
+        final RequestHeaders plainWithWrongContentType = RequestHeaders.of(
+                HttpMethod.OPTIONS, "/cors/consumes-json?" + suffix,
+                HttpHeaderNames.CONTENT_TYPE, MediaType.PLAIN_TEXT_UTF_8);
+        final RequestHeaders preflightWithWrongContentType = RequestHeaders.of(
+                HttpMethod.OPTIONS, "/cors/consumes-json?" + suffix,
+                HttpHeaderNames.CONTENT_TYPE, MediaType.PLAIN_TEXT_UTF_8,
+                HttpHeaderNames.ORIGIN, "https://example.com",
+                HttpHeaderNames.ACCESS_CONTROL_REQUEST_METHOD, "OPTIONS");
+        assertThat(client.execute(plainWithWrongContentType).status())
+                .isEqualTo(HttpStatus.UNSUPPORTED_MEDIA_TYPE);
+        assertThat(client.execute(preflightWithWrongContentType).status()).isEqualTo(HttpStatus.FORBIDDEN);
+        assertThat(client.execute(plainWithWrongContentType).status())
+                .isEqualTo(HttpStatus.UNSUPPORTED_MEDIA_TYPE);
+
+        final RequestHeaders plainWithWrongAccept = RequestHeaders.of(
+                HttpMethod.OPTIONS, "/cors/produces-json?" + suffix,
+                HttpHeaderNames.ACCEPT, MediaType.PLAIN_TEXT_UTF_8);
+        final RequestHeaders preflightWithWrongAccept = RequestHeaders.of(
+                HttpMethod.OPTIONS, "/cors/produces-json?" + suffix,
+                HttpHeaderNames.ACCEPT, MediaType.PLAIN_TEXT_UTF_8,
+                HttpHeaderNames.ORIGIN, "https://example.com",
+                HttpHeaderNames.ACCESS_CONTROL_REQUEST_METHOD, "OPTIONS");
+        assertThat(client.execute(plainWithWrongAccept).status()).isEqualTo(HttpStatus.NOT_ACCEPTABLE);
+        assertThat(client.execute(preflightWithWrongAccept).status()).isEqualTo(HttpStatus.FORBIDDEN);
+        assertThat(client.execute(plainWithWrongAccept).status()).isEqualTo(HttpStatus.NOT_ACCEPTABLE);
+    }
+
+    private static void assertCorsAndPlainOptions(BlockingWebClient client, String path,
+                                                  HttpStatus expectedPlainStatus,
+                                                  HttpStatus expectedPreflightStatus) {
+        final RequestHeaders plain = RequestHeaders.of(HttpMethod.OPTIONS, path);
+        final RequestHeaders preflight = RequestHeaders.of(
+                HttpMethod.OPTIONS, path,
+                HttpHeaderNames.ORIGIN, "https://example.com",
+                HttpHeaderNames.ACCESS_CONTROL_REQUEST_METHOD, "GET");
+
+        assertThat(client.execute(plain).status()).isEqualTo(expectedPlainStatus);
+        assertThat(client.execute(preflight).status()).isEqualTo(expectedPreflightStatus);
+        assertThat(client.execute(plain).status()).isEqualTo(expectedPlainStatus);
+        assertThat(client.execute(preflight).status()).isEqualTo(expectedPreflightStatus);
+    }
+
+    @Test
+    void corsPreflightAndPlainOptionsUseDistinctCacheKeys() {
+        final Route getRoute = Route.builder()
+                                    .path("/cors-cache-items")
+                                    .methods(HttpMethod.GET)
+                                    .build();
+        final VirtualHost virtualHost = Server.builder()
+                                              .service(getRoute, (ctx, req) -> HttpResponse.of("items"))
+                                              .build()
+                                              .config()
+                                              .defaultVirtualHost();
+        @SuppressWarnings("unchecked")
+        final Router<ServiceConfig> delegate = mock(Router.class, delegatesTo(newRouter(virtualHost)));
+        final Router<ServiceConfig> router = wrapVirtualHostRouter(delegate, ImmutableSet.of());
+
+        final RequestTarget reqTarget = RequestTarget.forServer("/cors-cache-items");
+        assertThat(reqTarget).isNotNull();
+        final RoutingContext preflightCtx = DefaultRoutingContext.of(
+                virtualHost, "example.com", reqTarget,
+                RequestHeaders.of(HttpMethod.OPTIONS, "/cors-cache-items",
+                                  HttpHeaderNames.ORIGIN, "https://example.com",
+                                  HttpHeaderNames.ACCESS_CONTROL_REQUEST_METHOD, "GET"),
+                RoutingStatus.CORS_PREFLIGHT, SessionProtocol.H2C);
+        final RoutingContext plainOptionsCtx = DefaultRoutingContext.of(
+                virtualHost, "example.com", reqTarget,
+                RequestHeaders.of(HttpMethod.OPTIONS, "/cors-cache-items"),
+                RoutingStatus.OK, SessionProtocol.H2C);
+
+        // Preflight populates findCache, plain OPTIONS must not collide with it.
+        assertThat(router.find(preflightCtx).routingResultType()).isEqualTo(RoutingResultType.CORS_PREFLIGHT);
+        assertThat(router.find(plainOptionsCtx).isPresent()).isFalse();
+        // Repeated preflight still hits findCache.
+        assertThat(router.find(preflightCtx).routingResultType()).isEqualTo(RoutingResultType.CORS_PREFLIGHT);
+        verify(delegate, times(2)).find(any(RoutingContext.class));
+
+        // findAllCache must also distinguish OK vs CORS_PREFLIGHT.
+        assertThat(router.findAll(plainOptionsCtx)).isEmpty();
+        assertThat(router.findAll(preflightCtx)).hasSize(1);
     }
 }
