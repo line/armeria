@@ -57,6 +57,7 @@ import com.linecorp.armeria.common.grpc.GrpcSerializationFormats;
 import com.linecorp.armeria.common.grpc.protocol.ArmeriaMessageDeframer;
 import com.linecorp.armeria.common.grpc.protocol.GrpcHeaderNames;
 import com.linecorp.armeria.common.logging.RequestLogProperty;
+import com.linecorp.armeria.common.util.Exceptions;
 import com.linecorp.armeria.common.util.SafeCloseable;
 import com.linecorp.armeria.common.util.TimeoutMode;
 import com.linecorp.armeria.internal.common.grpc.InternalGrpcExceptionHandler;
@@ -65,9 +66,12 @@ import com.linecorp.armeria.internal.common.grpc.TimeoutHeaderUtil;
 import com.linecorp.armeria.internal.server.grpc.AbstractServerCall;
 import com.linecorp.armeria.internal.server.grpc.ServerStatusAndMetadata;
 import com.linecorp.armeria.server.AbstractHttpService;
+import com.linecorp.armeria.server.HttpResponseException;
+import com.linecorp.armeria.server.HttpStatusException;
 import com.linecorp.armeria.server.Route;
 import com.linecorp.armeria.server.RoutingContext;
 import com.linecorp.armeria.server.ServiceConfig;
+import com.linecorp.armeria.server.ServiceOptions;
 import com.linecorp.armeria.server.ServiceRequestContext;
 import com.linecorp.armeria.server.grpc.HttpJsonTranscoderBuilder.HttpJsonGrpcMethod;
 
@@ -142,6 +146,7 @@ final class FramedGrpcService extends AbstractHttpService implements GrpcService
     private final boolean lookupMethodFromAttribute;
     private final boolean autoCompression;
     private final boolean enableEnvoyHttp1Bridge;
+    private final ServiceOptions serviceOptions;
 
     FramedGrpcService(HandlerRegistry registry,
                       DecompressorRegistry decompressorRegistry,
@@ -195,6 +200,28 @@ final class FramedGrpcService extends AbstractHttpService implements GrpcService
                 })
                 .collect(toImmutableMap(Entry::getKey, Entry::getValue));
         this.grpcHealthCheckService = grpcHealthCheckService;
+        serviceOptions = ServiceOptions.builder()
+                                       .errorHandler(this::onServiceException)
+                                       .build();
+    }
+
+    @Override
+    public ServiceOptions options() {
+        return serviceOptions;
+    }
+
+    @Nullable
+    private HttpResponse onServiceException(ServiceRequestContext ctx, Throwable cause) {
+        final Throwable peeled = Exceptions.peel(cause);
+        if (peeled instanceof HttpStatusException || peeled instanceof HttpResponseException) {
+            return null;
+        }
+        final SerializationFormat serializationFormat = findSerializationFormat(ctx.request().contentType());
+        final ServerMethodDefinition<?, ?> method = methodDefinition(ctx);
+        if (serializationFormat == null || method == null) {
+            return null;
+        }
+        return failRequest(ctx, method, serializationFormat, Status.fromThrowable(peeled), peeled);
     }
 
     @Override
