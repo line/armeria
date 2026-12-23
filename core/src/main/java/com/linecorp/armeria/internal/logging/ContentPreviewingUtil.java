@@ -20,6 +20,8 @@ import static java.util.Objects.requireNonNull;
 
 import java.util.function.BiFunction;
 
+import org.reactivestreams.Subscriber;
+import org.reactivestreams.Subscription;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
@@ -38,6 +40,7 @@ import com.linecorp.armeria.common.logging.ContentPreviewerFactory;
 import com.linecorp.armeria.common.logging.RequestLogBuilder;
 import com.linecorp.armeria.common.logging.RequestLogProperty;
 import com.linecorp.armeria.internal.common.ArmeriaHttpUtil;
+import com.linecorp.armeria.server.ServiceRequestContext;
 
 public final class ContentPreviewingUtil {
 
@@ -136,6 +139,14 @@ public final class ContentPreviewingUtil {
                 }
                 return null;
             });
+        }
+
+        @Override
+        protected void beforeSubscribe(Subscriber<? super HttpObject> subscriber, Subscription subscription) {
+            // An outer service decorator may discard the response without subscribing to it.
+            if (ctx instanceof ServiceRequestContext) {
+                ctx.logBuilder().defer(RequestLogProperty.RESPONSE_CONTENT_PREVIEW);
+            }
         }
 
         @Override

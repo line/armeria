@@ -16,10 +16,10 @@
 
 package com.linecorp.armeria.server;
 
-import static com.google.common.base.MoreObjects.firstNonNull;
 import static com.linecorp.armeria.internal.common.HttpHeadersUtil.CLOSE_STRING;
 import static com.linecorp.armeria.internal.common.HttpHeadersUtil.mergeResponseHeaders;
 import static com.linecorp.armeria.internal.common.HttpHeadersUtil.mergeTrailers;
+import static com.linecorp.armeria.server.ErrorHandlerUtil.renderStatus;
 
 import java.util.concurrent.CompletableFuture;
 
@@ -242,14 +242,7 @@ abstract class AbstractHttpResponseHandler {
     }
 
     final AggregatedHttpResponse toAggregatedHttpResponse(HttpStatusException cause) {
-        final HttpStatus status = cause.httpStatus();
-        final Throwable cause0 = firstNonNull(cause.getCause(), cause);
-        final ServiceConfig serviceConfig = reqCtx.config();
-        final AggregatedHttpResponse response = serviceConfig.errorHandler()
-                                                             .renderStatus(reqCtx, req.headers(), status,
-                                                                           null, cause0);
-        assert response != null;
-        return response;
+        return renderStatus(reqCtx, req.headers(), cause);
     }
 
     final void endLogRequestAndResponse(@Nullable Throwable cause) {
