@@ -26,6 +26,8 @@ import java.lang.reflect.Type;
 import java.util.Arrays;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.ExecutorService;
+import java.util.function.BiFunction;
+import java.util.function.Function;
 
 import com.google.common.collect.ImmutableList;
 
@@ -72,6 +74,9 @@ final class KotlinUtil {
     @Nullable
     private static final Method IS_DATA;
 
+    @Nullable
+    private static final Method VALUE_CLASS_CONVERTER;
+
     static {
         MethodHandle callKotlinSuspendingMethod = null;
         final String internalCommonPackageName = RequestContextUtil.class.getPackage().getName();
@@ -101,6 +106,7 @@ final class KotlinUtil {
         Method kFunctionGenericReturnType = null;
         Method isMarkedNullable = null;
         Method isData = null;
+        Method valueClassConverter = null;
         try {
             final Class<?> kotlinUtilClass =
                     getClass(internalCommonPackageName + ".kotlin.ArmeriaKotlinUtil");
@@ -113,6 +119,8 @@ final class KotlinUtil {
             kFunctionGenericReturnType = kotlinUtilClass.getMethod("kFunctionGenericReturnType", Method.class);
             isMarkedNullable = kotlinUtilClass.getMethod("isMarkedNullable", AnnotatedElement.class);
             isData = kotlinUtilClass.getMethod("isData", Class.class);
+            valueClassConverter = kotlinUtilClass.getMethod("valueClassConverter", Class.class,
+                                                            BiFunction.class);
         } catch (ClassNotFoundException | NoSuchMethodException e) {
             // ignore
         } finally {
@@ -124,6 +132,7 @@ final class KotlinUtil {
             K_FUNCTION_GENERIC_RETURN_TYPE = kFunctionGenericReturnType;
             IS_MARKED_NULLABLE = isMarkedNullable;
             IS_DATA = isData;
+            VALUE_CLASS_CONVERTER = valueClassConverter;
         }
 
         boolean isKotlinReflectionPresent = false;
@@ -283,6 +292,20 @@ final class KotlinUtil {
             return IS_DATA != null && (boolean) IS_DATA.invoke(null, clazz);
         } catch (Exception e) {
             return false;
+        }
+    }
+
+    @Nullable
+    static Function<String, ?> valueClassConverter(Class<?> clazz,
+                                                   BiFunction<String, Class<?>, ?> converter) {
+        if (!IS_KOTLIN_REFLECTION_PRESENT || VALUE_CLASS_CONVERTER == null ||
+            METADATA_CLASS == null || !clazz.isAnnotationPresent(METADATA_CLASS)) {
+            return null;
+        }
+        try {
+            return (Function<String, ?>) VALUE_CLASS_CONVERTER.invoke(null, clazz, converter);
+        } catch (ReflectiveOperationException e) {
+            return Exceptions.throwUnsafely(e);
         }
     }
 
