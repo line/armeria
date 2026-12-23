@@ -16,6 +16,7 @@
 
 package com.linecorp.armeria.common.util;
 
+import static java.util.concurrent.TimeUnit.SECONDS;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.awaitility.Awaitility.await;
@@ -632,35 +633,31 @@ class DefaultAsyncLoaderTest {
     }
 
     @Test
-    void refreshWhileCacheIsValid() {
+    void refreshWhileCacheIsValid() throws Exception {
         final AtomicInteger refreshCounter = new AtomicInteger();
+        final CompletableFuture<Integer> refreshFuture = new CompletableFuture<>();
         final Function<Integer, CompletableFuture<Integer>> loadFunc = i -> {
             if (i == null) {
                 return UnmodifiableFuture.completedFuture(1);
             }
             refreshCounter.incrementAndGet();
-            return CompletableFuture.supplyAsync(() -> {
-                try {
-                    // Sleep for 1 minute to fail the test if the loader waits for the refresh to complete.
-                    Thread.sleep(60 * 1000);
-                } catch (InterruptedException e) {
-                    throw new RuntimeException(e);
-                }
-                return i + 1;
-            });
+            return refreshFuture;
         };
         final AsyncLoader<Integer> loader = AsyncLoader
                 .builder(loadFunc)
                 .refreshIf(i -> i == 1)
                 .expireIf(i -> false)
                 .build();
-        assertThat(loader.load().join()).isOne();
+        assertThat(loader.load().get(10, SECONDS)).isOne();
         assertThat(refreshCounter).hasValue(0);
-        assertThat(loader.load().join()).isOne();
+        assertThat(loader.load().get(10, SECONDS)).isOne();
         assertThat(refreshCounter).hasValue(1);
         // Should not wait for the refresh to complete.
-        assertThat(loader.load().join()).isOne();
+        assertThat(loader.load().get(10, SECONDS)).isOne();
         assertThat(refreshCounter).hasValue(1);
+
+        refreshFuture.complete(2);
+        await().untilAsserted(() -> assertThat(loader.load().join()).isEqualTo(2));
     }
 
     @Test
