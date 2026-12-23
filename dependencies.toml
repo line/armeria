@@ -214,6 +214,7 @@ thrift025 = { strictly = "0.25.0" }
 tomcat8 = "8.5.100"
 tomcat9 = "9.0.124"
 tomcat10 = "10.1.62"
+tomcat11 = "11.0.27"
 xml-apis = "1.4.01"
 # Ensure that we use the same ZooKeeper version as what Curator depends on.
 # See: https://github.com/apache/curator/blob/master/pom.xml
@@ -1636,6 +1637,16 @@ version.ref = "tomcat10"
 [libraries.tomcat10-el]
 module = "org.apache.tomcat.embed:tomcat-embed-el"
 version.ref = "tomcat10"
+[libraries.tomcat11-core]
+module = "org.apache.tomcat.embed:tomcat-embed-core"
+version.ref = "tomcat11"
+javadocs = "https://tomcat.apache.org/tomcat-11.0-doc/api/"
+[libraries.tomcat11-jasper]
+module = "org.apache.tomcat.embed:tomcat-embed-jasper"
+version.ref = "tomcat11"
+[libraries.tomcat11-el]
+module = "org.apache.tomcat.embed:tomcat-embed-el"
+version.ref = "tomcat11"
 
 # java-websocket is only used for testing in it:websocket module.
 [libraries.java-websocket]
