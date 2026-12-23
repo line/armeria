@@ -586,7 +586,17 @@ public final class ClientFactoryBuilder implements TlsSetters {
 
     /**
      * Sets the factory that creates a {@link AddressResolverGroup} which resolves remote addresses into
-     * {@link InetSocketAddress}es.
+     * {@link InetSocketAddress}es. You can use {@link DnsResolverGroupBuilder#build(EventLoopGroup)} to
+     * create an {@link AddressResolverGroup} that uses the refreshing DNS resolver of Armeria:
+     * <pre>{@code
+     * ClientFactory.builder()
+     *              .addressResolverGroupFactory(eventLoopGroup -> {
+     *                  return new DnsResolverGroupBuilder()
+     *                          .negativeTtl(10)
+     *                          .build(eventLoopGroup);
+     *              })
+     *              .build();
+     * }</pre>
      *
      * @throws IllegalStateException if {@link #domainNameResolverCustomizer(Consumer)} was called already.
      */
