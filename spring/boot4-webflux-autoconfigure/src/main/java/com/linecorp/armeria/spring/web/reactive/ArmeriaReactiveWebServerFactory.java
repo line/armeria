@@ -148,7 +148,13 @@ public class ArmeriaReactiveWebServerFactory extends VersionSpecificReactiveWebS
     public WebServer getWebServer(HttpHandler httpHandler) {
         final ArmeriaWebServer armeriaWebServerBean = findBean(ArmeriaWebServer.class);
         if (armeriaWebServerBean != null) {
-            return armeriaWebServerBean;
+            // The server has already been created for the main context and this call
+            // is for the management child context, which serves its endpoints on the
+            // management port of the same server. Report that port so that Spring Boot
+            // sets local.management.port to the management port, not the main port.
+            final Integer managementPort = managementPort();
+            return managementPort != null ? armeriaWebServerBean.forManagementPort(managementPort)
+                                          : armeriaWebServerBean;
         }
 
         final Http2 http2 = getHttp2();
@@ -318,6 +324,26 @@ public class ArmeriaReactiveWebServerFactory extends VersionSpecificReactiveWebS
         return f != null ? f : MeterIdPrefixFunction.ofDefault("armeria.server");
     }
 
+    @Nullable
+    private Integer managementPort() {
+        // The management port is only bound when the actuator configurator is present
+        // (see ArmeriaConfigurationUtil.configureServerWithArmeriaSettings); otherwise
+        // reporting it would point local.management.port at an unbound port.
+        if (findBean("actuatorServerConfigurator", ArmeriaServerConfigurator.class) == null) {
+            return null;
+        }
+        final InternalServices internalServices = findBean(InternalServices.class);
+        if (internalServices != null) {
+            // InternalServices is the source of truth when present: it resolves a
+            // configured port of 0 to a concrete unused port, and a null port means
+            // no management listener is bound even if management.server.port is set.
+            return internalServices.managementServerPort() != null
+                   ? internalServices.managementServerPort().getPort() : null;
+        }
+        final Integer managementPort = environment.getProperty("management.server.port", Integer.class);
+        return managementPort != null && managementPort > 0 ? managementPort : null;
+    }
+
     @VisibleForTesting
     boolean isManagementPortEqualsToServerPort() {
         final Integer managementPort = environment.getProperty("management.server.port", Integer.class);
@@ -354,6 +380,17 @@ public class ArmeriaReactiveWebServerFactory extends VersionSpecificReactiveWebS
                      });
                      return response;
                  });
+    }
+
+    @Nullable
+    private <T> T findBean(String name, Class<T> clazz) {
+        try {
+            return beanFactory.getBean(name, clazz);
+        } catch (NoUniqueBeanDefinitionException e) {
+            throw new IllegalStateException("Too many " + clazz.getSimpleName() + " beans: (expected: 1)", e);
+        } catch (NoSuchBeanDefinitionException e) {
+            return null;
+        }
     }
 
     @Nullable
