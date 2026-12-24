@@ -53,7 +53,7 @@ import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Collection;
 import java.util.EnumSet;
-import java.util.HashSet;
+import java.util.HashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
@@ -233,36 +233,53 @@ final class AnnotatedValueResolver {
 
     static List<AnnotatedValueResolver> collectAll(List<AnnotatedValueResolver> resolvers) {
         final List<AnnotatedValueResolver> all = new ArrayList<>(resolvers.size());
-        collectAll(resolvers, all, new HashSet<>());
+        final List<AnnotatedValueResolver> streams = new ArrayList<>(2);
+        collectAll(resolvers, all, streams, new HashMap<>());
+        for (int i = 0; i < streams.size(); i++) {
+            all.add(streams.get(i));
+        }
         return all;
     }
 
-    private static boolean collectAll(Collection<AnnotatedValueResolver> resolvers,
-                                      List<AnnotatedValueResolver> all, Set<BeanFactoryId> visited) {
-        boolean consumesStream = false;
+    private static void collectAll(Collection<AnnotatedValueResolver> resolvers,
+                                   List<AnnotatedValueResolver> all, List<AnnotatedValueResolver> streams,
+                                   Map<BeanFactoryId, @Nullable AnnotatedValueResolver> visited) {
         for (AnnotatedValueResolver resolver : resolvers) {
-            all.add(resolver);
-            consumesStream |= resolver.aggregationRequirements.contains(STREAMING_MULTIPART);
-            final BeanFactoryId id = resolver.beanFactoryId();
-            if (id == null || !visited.add(id)) {
+            // Two consumers already conflict, but we still need all other requirements and file names.
+            if (resolver.aggregationRequirements.contains(STREAMING_MULTIPART)) {
+                if (streams.size() < 2) {
+                    streams.add(resolver);
+                }
                 continue;
             }
+            all.add(resolver);
+            final BeanFactoryId id = resolver.beanFactoryId();
+            if (id == null) {
+                continue;
+            }
+            if (visited.containsKey(id)) {
+                final AnnotatedValueResolver stream = visited.get(id);
+                if (stream != null && streams.size() < 2) {
+                    streams.add(stream);
+                }
+                continue;
+            }
+            // Mark the factory before descending to break cycles.
+            visited.put(id, null);
             final AnnotatedBeanFactory<?> factory = AnnotatedBeanFactoryRegistry.find(id);
             if (factory == null) {
                 continue;
             }
-            boolean beanConsumesStream = collectAll(factory.constructor().getValue(), all, visited);
-            beanConsumesStream |= collectAll(factory.fields().values(), all, visited);
+            final int before = streams.size();
+            collectAll(factory.constructor().getValue(), all, streams, visited);
+            collectAll(factory.fields().values(), all, streams, visited);
             for (List<AnnotatedValueResolver> parameters : factory.methods().values()) {
-                beanConsumesStream |= collectAll(parameters, all, visited);
+                collectAll(parameters, all, streams, visited);
             }
-            if (beanConsumesStream) {
-                // Each instance needs its own subscription to the single-use request stream.
-                visited.remove(id);
-                consumesStream = true;
+            if (streams.size() > before) {
+                visited.put(id, streams.get(before));
             }
         }
-        return consumesStream;
     }
 
     /**

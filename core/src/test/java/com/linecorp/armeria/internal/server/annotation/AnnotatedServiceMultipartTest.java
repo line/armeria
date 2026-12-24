@@ -18,6 +18,7 @@ package com.linecorp.armeria.internal.server.annotation;
 
 import static com.google.common.collect.ImmutableList.toImmutableList;
 import static com.google.common.collect.ImmutableMap.toImmutableMap;
+import static com.linecorp.armeria.internal.server.annotation.AnnotatedBeanFactoryRegistryTest.noopDependencyInjector;
 import static net.javacrumbs.jsonunit.fluent.JsonFluentAssert.assertThatJson;
 import static org.assertj.core.api.Assertions.assertThat;
 
@@ -38,6 +39,7 @@ import org.junit.jupiter.params.provider.ValueSource;
 
 import com.google.common.collect.ImmutableList;
 import com.google.common.collect.ImmutableMap;
+import com.google.common.collect.ImmutableSet;
 import com.google.common.io.Files;
 
 import com.linecorp.armeria.common.AggregatedHttpRequest;
@@ -110,7 +112,7 @@ class AnnotatedServiceMultipartTest {
     @ParameterizedTest
     @ValueSource(strings = { "/converterWithFile", "/partWithConverter", "/converterWithStream",
                              "/rawWithPart", "/partWithRaw", "/streamWithPart", "/twoStreams",
-                             "/rawWithNestedBean", "/converterOnBean", "/twoStreamBeans" })
+                             "/rawWithNestedBean", "/converterOnBean", "/twoStreamBeans", "/streamPairs" })
     void rejectConflictingRequirementsBeforeReadingBody(String path) throws Exception {
         final HttpRequestWriter request = HttpRequest.streaming(
                 RequestHeaders.builder(HttpMethod.POST, path)
@@ -549,6 +551,32 @@ class AnnotatedServiceMultipartTest {
         Multipart multipart;
     }
 
+    static class StreamPair {
+        @RequestObject
+        StreamBean left;
+        @RequestObject
+        StreamBean right;
+
+        String filename;
+
+        void setAttachment(@Part("attachment") MultipartFile attachment) {
+            filename = attachment.filename();
+        }
+    }
+
+    @Test
+    void collectSharedStreamBeansOnce() throws Exception {
+        final List<AnnotatedValueResolver> resolvers = AnnotatedValueResolver.ofServiceMethod(
+                MyAnnotatedService.class.getMethod("streamPairs", StreamPair.class, StreamPair.class),
+                ImmutableSet.of(), AnnotatedValueResolverTest.objectResolvers, false,
+                noopDependencyInjector, null);
+        final List<AnnotatedValueResolver> all = AnnotatedValueResolver.collectAll(resolvers);
+        assertThat(all).filteredOn(r -> r.elementType() == Multipart.class).hasSize(2);
+        assertThat(all).filteredOn(r -> r.elementType() == MultipartFile.class)
+                       .extracting(AnnotatedValueResolver::httpElementName)
+                       .containsExactly("attachment");
+    }
+
     static class Upload {
         @RequestObject
         FileBean bean;
@@ -597,6 +625,11 @@ class AnnotatedServiceMultipartTest {
 
         @Post("/twoStreams")
         public HttpResponse twoStreams(Multipart first, Multipart second) {
+            return HttpResponse.of(HttpStatus.OK);
+        }
+
+        @Post("/streamPairs")
+        public HttpResponse streamPairs(@RequestObject StreamPair first, @RequestObject StreamPair second) {
             return HttpResponse.of(HttpStatus.OK);
         }
 
