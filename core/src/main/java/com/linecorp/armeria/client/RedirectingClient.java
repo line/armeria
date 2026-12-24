@@ -30,6 +30,7 @@ import java.util.function.BiPredicate;
 import java.util.function.Function;
 
 import com.google.common.annotations.VisibleForTesting;
+import com.google.common.base.CharMatcher;
 import com.google.common.base.Splitter;
 import com.google.common.collect.ImmutableSet;
 import com.google.common.collect.Sets;
@@ -74,6 +75,7 @@ final class RedirectingClient extends SimpleDecoratingHttpClient {
             Sets.immutableEnumSet(SessionProtocol.HTTP, SessionProtocol.HTTPS);
 
     private static final Splitter pathSplitter = Splitter.on('/');
+    private static final CharMatcher queryOrFragmentMatcher = CharMatcher.anyOf("?#");
 
     static Function<? super HttpClient, RedirectingClient> newDecorator(
             ClientBuilderParams params, RedirectConfig redirectConfig) {
@@ -307,6 +309,14 @@ final class RedirectingClient extends SimpleDecoratingHttpClient {
                 // No scheme, no authority, e.g. /bar
                 resolvedUri = ctx.sessionProtocol().uriText() + "://" + ctx.authority() + location;
             }
+        } else if (location.charAt(0) == '?') {
+            // No path, e.g. ?bar
+            resolvedUri = ctx.sessionProtocol().uriText() + "://" + ctx.authority() + ctx.path() + location;
+        } else if (location.charAt(0) == '#') {
+            // No path, no query, e.g. #bar
+            final String query = ctx.query();
+            resolvedUri = ctx.sessionProtocol().uriText() + "://" + ctx.authority() + ctx.path() +
+                          (query != null ? '?' + query : "") + location;
         } else {
             final int authorityIdx = findAuthority(location);
             if (authorityIdx < 0) {
@@ -357,8 +367,14 @@ final class RedirectingClient extends SimpleDecoratingHttpClient {
         final int lastSlashIdx = originalPath.lastIndexOf('/');
         assert lastSlashIdx >= 0 : "originalPath doesn't contain a slash: " + originalPath;
 
+        // Don't resolve `.` and `..` in the query or the fragment, e.g. bar?baz/../qux
+        int pathEndIdx = queryOrFragmentMatcher.indexIn(location);
+        if (pathEndIdx < 0) {
+            pathEndIdx = location.length();
+        }
+
         // Generate the full path.
-        final String fullPath = originalPath.substring(0, lastSlashIdx + 1) + location;
+        final String fullPath = originalPath.substring(0, lastSlashIdx + 1) + location.substring(0, pathEndIdx);
         final Iterator<String> it = pathSplitter.split(fullPath).iterator();
         // Splitter will always emit an empty string as the first component, so we skip it.
         assert it.hasNext() && it.next().isEmpty() : fullPath;
@@ -399,6 +415,7 @@ final class RedirectingClient extends SimpleDecoratingHttpClient {
                 }
             }
 
+            buf.append(location, pathEndIdx, location.length());
             return buf.toString();
         }
     }
