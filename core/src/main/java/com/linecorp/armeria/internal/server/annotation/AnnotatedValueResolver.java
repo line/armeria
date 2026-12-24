@@ -19,6 +19,11 @@ import static com.google.common.base.MoreObjects.firstNonNull;
 import static com.google.common.base.Preconditions.checkArgument;
 import static com.google.common.collect.ImmutableList.toImmutableList;
 import static com.google.common.collect.ImmutableMap.toImmutableMap;
+import static com.linecorp.armeria.internal.server.annotation.AggregationPlan.AggregationRequirement.FORM_DATA;
+import static com.linecorp.armeria.internal.server.annotation.AggregationPlan.AggregationRequirement.MULTIPART_FORM;
+import static com.linecorp.armeria.internal.server.annotation.AggregationPlan.AggregationRequirement.OPTIONAL_MULTIPART_FORM;
+import static com.linecorp.armeria.internal.server.annotation.AggregationPlan.AggregationRequirement.RAW_BODY;
+import static com.linecorp.armeria.internal.server.annotation.AggregationPlan.AggregationRequirement.STREAMING_MULTIPART;
 import static com.linecorp.armeria.internal.server.annotation.AnnotatedElementNameUtil.findName;
 import static com.linecorp.armeria.internal.server.annotation.AnnotatedElementNameUtil.getName;
 import static com.linecorp.armeria.internal.server.annotation.AnnotatedElementNameUtil.getNameOrDefault;
@@ -48,6 +53,7 @@ import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Collection;
 import java.util.EnumSet;
+import java.util.HashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
@@ -91,6 +97,7 @@ import com.linecorp.armeria.common.multipart.MultipartFile;
 import com.linecorp.armeria.common.util.Exceptions;
 import com.linecorp.armeria.internal.common.JacksonUtil;
 import com.linecorp.armeria.internal.server.FileAggregatedMultipart;
+import com.linecorp.armeria.internal.server.annotation.AggregationPlan.AggregationRequirement;
 import com.linecorp.armeria.internal.server.annotation.AnnotatedBeanFactoryRegistry.BeanFactoryId;
 import com.linecorp.armeria.server.ServiceRequestContext;
 import com.linecorp.armeria.server.annotation.AnnotatedService;
@@ -184,13 +191,10 @@ final class AnnotatedValueResolver {
         return resolvers.stream().map(resolver -> resolver.resolve(resolverContext)).toArray();
     }
 
-    /**
-     * Returns a list of {@link RequestObjectResolver} that default request converters are added.
-     */
-    static List<RequestObjectResolver> toRequestObjectResolvers(
+    static RequestObjectResolvers toRequestObjectResolvers(
             List<RequestConverterFunction> converters, Method method) {
         final ImmutableList.Builder<RequestObjectResolver> builder = ImmutableList.builder();
-        // Wrap every converters received from a user with a default object resolver.
+        boolean hasCustomConverters = !converters.isEmpty();
         converters.stream().map(RequestObjectResolver::of).forEach(builder::add);
         if (!requestConverterFunctionProviders.isEmpty()) {
             final ImmutableList<RequestConverterFunction> merged =
@@ -205,12 +209,13 @@ final class AnnotatedValueResolver {
                             provider.createRequestConverterFunction(type, composed);
                     if (func != null) {
                         builder.add(RequestObjectResolver.of(func));
+                        hasCustomConverters = true;
                     }
                 }
             }
         }
         builder.addAll(defaultRequestObjectResolvers);
-        return builder.build();
+        return new RequestObjectResolvers(builder.build(), hasCustomConverters);
     }
 
     /**
@@ -218,12 +223,63 @@ final class AnnotatedValueResolver {
      * {@link Method}, {@code pathParams} and {@code objectResolvers}.
      */
     static List<AnnotatedValueResolver> ofServiceMethod(Method method, Set<String> pathParams,
-                                                        List<RequestObjectResolver> objectResolvers,
+                                                        RequestObjectResolvers objectResolvers,
                                                         boolean useBlockingExecutor,
                                                         DependencyInjector dependencyInjector,
                                                         @Nullable String queryDelimiter) {
         return of(method, pathParams, objectResolvers, true, true,
                   useBlockingExecutor, dependencyInjector, queryDelimiter);
+    }
+
+    static List<AnnotatedValueResolver> collectAll(List<AnnotatedValueResolver> resolvers) {
+        final List<AnnotatedValueResolver> all = new ArrayList<>(resolvers.size());
+        final List<AnnotatedValueResolver> streams = new ArrayList<>(2);
+        collectAll(resolvers, all, streams, new HashMap<>());
+        for (int i = 0; i < streams.size(); i++) {
+            all.add(streams.get(i));
+        }
+        return all;
+    }
+
+    private static void collectAll(Collection<AnnotatedValueResolver> resolvers,
+                                   List<AnnotatedValueResolver> all, List<AnnotatedValueResolver> streams,
+                                   Map<BeanFactoryId, @Nullable AnnotatedValueResolver> visited) {
+        for (AnnotatedValueResolver resolver : resolvers) {
+            // Two consumers already conflict, but we still need all other requirements and file names.
+            if (resolver.aggregationRequirements.contains(STREAMING_MULTIPART)) {
+                if (streams.size() < 2) {
+                    streams.add(resolver);
+                }
+                continue;
+            }
+            all.add(resolver);
+            final BeanFactoryId id = resolver.beanFactoryId();
+            if (id == null) {
+                continue;
+            }
+            if (visited.containsKey(id)) {
+                final AnnotatedValueResolver stream = visited.get(id);
+                if (stream != null && streams.size() < 2) {
+                    streams.add(stream);
+                }
+                continue;
+            }
+            // Mark the factory before descending to break cycles.
+            visited.put(id, null);
+            final AnnotatedBeanFactory<?> factory = AnnotatedBeanFactoryRegistry.find(id);
+            if (factory == null) {
+                continue;
+            }
+            final int before = streams.size();
+            collectAll(factory.constructor().getValue(), all, streams, visited);
+            collectAll(factory.fields().values(), all, streams, visited);
+            for (List<AnnotatedValueResolver> parameters : factory.methods().values()) {
+                collectAll(parameters, all, streams, visited);
+            }
+            if (streams.size() > before) {
+                visited.put(id, streams.get(before));
+            }
+        }
     }
 
     /**
@@ -233,7 +289,7 @@ final class AnnotatedValueResolver {
     static List<AnnotatedValueResolver> ofBeanConstructorOrMethod(
             Executable constructorOrMethod,
             Set<String> pathParams,
-            List<RequestObjectResolver> objectResolvers,
+            RequestObjectResolvers objectResolvers,
             DependencyInjector dependencyInjector) {
         return of(constructorOrMethod, pathParams, objectResolvers,
                   false, false, false, dependencyInjector, null);
@@ -245,7 +301,7 @@ final class AnnotatedValueResolver {
      */
     @Nullable
     static AnnotatedValueResolver ofBeanField(Field field, Set<String> pathParams,
-                                              List<RequestObjectResolver> objectResolvers,
+                                              RequestObjectResolvers objectResolvers,
                                               DependencyInjector dependencyInjector) {
         // 'Field' is only used for converting a bean.
         // So we always need to pass 'implicitRequestObjectAnnotation' as false and 'isServiceMethod' as false.
@@ -262,7 +318,7 @@ final class AnnotatedValueResolver {
      * @param isServiceMethod {@code true} if the {@code constructorOrMethod} is a service method.
      */
     private static List<AnnotatedValueResolver> of(Executable constructorOrMethod, Set<String> pathParams,
-                                                   List<RequestObjectResolver> objectResolvers,
+                                                   RequestObjectResolvers objectResolvers,
                                                    boolean implicitRequestObjectAnnotation,
                                                    boolean isServiceMethod,
                                                    boolean useBlockingExecutor,
@@ -422,7 +478,7 @@ final class AnnotatedValueResolver {
      */
     @Nullable
     private static AnnotatedValueResolver of(Parameter parameter, Set<String> pathParams,
-                                             List<RequestObjectResolver> objectResolvers,
+                                             RequestObjectResolvers objectResolvers,
                                              boolean implicitRequestObjectAnnotation,
                                              boolean isServiceMethod,
                                              boolean useBlockingExecutor,
@@ -443,7 +499,7 @@ final class AnnotatedValueResolver {
      * @param type             a type of the given {@link Parameter} or {@link Field}. It is a type of
      *                         the specified {@code typeElement} parameter.
      * @param pathParams       a set of path variables.
-     * @param objectResolvers  a list of {@link RequestObjectResolver} to be evaluated for the objects which
+     * @param objectResolvers  the resolver chain to be evaluated for the objects which
      *                         are annotated with {@link RequestObject} annotation.
      * @param implicitRequestObjectAnnotation {@code true} if an element is always treated like it is annotated
      *                                        with {@link RequestObject} so that conversion is always done.
@@ -457,7 +513,7 @@ final class AnnotatedValueResolver {
     private static AnnotatedValueResolver of(AnnotatedElement annotatedElement,
                                              AnnotatedElement typeElement, Class<?> type,
                                              Set<String> pathParams,
-                                             List<RequestObjectResolver> objectResolvers,
+                                             RequestObjectResolvers objectResolvers,
                                              boolean implicitRequestObjectAnnotation,
                                              boolean isServiceMethod,
                                              boolean useBlockingExecutor,
@@ -591,9 +647,9 @@ final class AnnotatedValueResolver {
         return fileTypes.contains(arg);
     }
 
-    static List<RequestObjectResolver> addToFirstIfExists(List<RequestObjectResolver> resolvers,
-                                                          List<RequestConverter> converters,
-                                                          DependencyInjector dependencyInjector) {
+    static RequestObjectResolvers addToFirstIfExists(RequestObjectResolvers resolvers,
+                                                     List<RequestConverter> converters,
+                                                     DependencyInjector dependencyInjector) {
         if (converters.isEmpty()) {
             return resolvers;
         }
@@ -602,8 +658,8 @@ final class AnnotatedValueResolver {
         converters.forEach(c -> builder.add(RequestObjectResolver.of(
                 AnnotatedObjectFactory.getInstance(c, RequestConverterFunction.class,
                                                    dependencyInjector))));
-        builder.addAll(resolvers);
-        return builder.build();
+        builder.addAll(resolvers.resolvers());
+        return new RequestObjectResolvers(builder.build(), true);
     }
 
     private static boolean isAnnotationPresent(AnnotatedElement element) {
@@ -656,7 +712,7 @@ final class AnnotatedValueResolver {
                 .supportDefault(true)
                 .supportContainer(true)
                 .description(description)
-                .aggregation(AggregationStrategy.FOR_FORM_DATA)
+                .aggregation(FORM_DATA, OPTIONAL_MULTIPART_FORM)
                 .resolver(resolver(ctx -> ctx.queryParams().getAll(name),
                                    () -> "Cannot resolve a value from a query parameter: " + name,
                                    queryDelimiter))
@@ -719,7 +775,7 @@ final class AnnotatedValueResolver {
                 .annotationType(Param.class)
                 .typeElement(typeElement)
                 .description(description)
-                .aggregation(AggregationStrategy.FOR_FORM_DATA)
+                .aggregation(FORM_DATA, OPTIONAL_MULTIPART_FORM)
                 .resolver(biFunction)
                 .build();
     }
@@ -748,7 +804,7 @@ final class AnnotatedValueResolver {
                 .typeElement(typeElement)
                 .supportContainer(true)
                 .description(description)
-                .aggregation(AggregationStrategy.ALWAYS)
+                .aggregation(MULTIPART_FORM)
                 .resolver(fileResolver())
                 .build();
     }
@@ -763,7 +819,7 @@ final class AnnotatedValueResolver {
                 .supportDefault(true)
                 .supportContainer(true)
                 .description(description)
-                .aggregation(AggregationStrategy.ALWAYS)
+                .aggregation(MULTIPART_FORM)
                 .resolver(partResolver())
                 .build();
     }
@@ -852,20 +908,22 @@ final class AnnotatedValueResolver {
 
     private static AnnotatedValueResolver ofRequestObject(String name, AnnotatedElement annotatedElement,
                                                           Class<?> type, Set<String> pathParams,
-                                                          List<RequestObjectResolver> objectResolvers,
+                                                          RequestObjectResolvers objectResolvers,
                                                           DependencyInjector dependencyInjector,
                                                           DescriptionInfo description) {
         // To do recursive resolution like a bean inside another bean, the original object resolvers should
         // be passed into the AnnotatedBeanFactoryRegistry#register.
         final BeanFactoryId beanFactoryId = AnnotatedBeanFactoryRegistry.register(
                 type, pathParams, objectResolvers, dependencyInjector);
-        return new Builder(annotatedElement, type, name)
+        final Builder builder = new Builder(annotatedElement, type, name)
                 .annotationType(RequestObject.class)
                 .description(description)
-                .aggregation(AggregationStrategy.ALWAYS)
                 .resolver(resolver(objectResolvers, beanFactoryId))
-                .beanFactoryId(beanFactoryId)
-                .build();
+                .beanFactoryId(beanFactoryId);
+        if (objectResolvers.hasCustomConverters() || AnnotatedBeanFactoryRegistry.find(beanFactoryId) == null) {
+            builder.aggregation(RAW_BODY);
+        }
+        return builder.build();
     }
 
     private static AnnotatedValueResolver ofAttribute(String name,
@@ -940,32 +998,34 @@ final class AnnotatedValueResolver {
         if (actual == AggregatedHttpRequest.class) {
             return new Builder(annotatedElement, type, name)
                     .resolver((unused, ctx) -> ctx.aggregatedRequest())
-                    .aggregation(AggregationStrategy.ALWAYS)
+                    .aggregation(RAW_BODY)
                     .build();
         }
 
         if (actual == QueryParams.class) {
             return new Builder(annotatedElement, type, name)
                     .resolver((unused, ctx) -> ctx.queryParams())
-                    .aggregation(AggregationStrategy.FOR_FORM_DATA)
+                    .aggregation(FORM_DATA, OPTIONAL_MULTIPART_FORM)
                     .build();
         }
 
         if (actual == Multipart.class) {
             return new Builder(annotatedElement, type, name)
                     .resolver((unused, ctx) -> Multipart.from(ctx.request()))
+                    .aggregation(STREAMING_MULTIPART)
                     .build();
         }
 
         if (actual == MultipartFile.class) {
             return new Builder(annotatedElement, type, name)
                     .resolver((unused, ctx) -> {
-                        final String filename = getName(annotatedElement);
-                        final FileAggregatedMultipart aggregatedMultipart = ctx.aggregatedMultipart();
-                        assert aggregatedMultipart != null;
-                        return Iterables.getFirst(aggregatedMultipart.files().get(filename), null);
+                        final FileAggregatedMultipart multipart = ctx.aggregatedMultipart();
+                        if (multipart == null) {
+                            return null;
+                        }
+                        return Iterables.getFirst(multipart.files().get(getName(annotatedElement)), null);
                     })
-                    .aggregation(AggregationStrategy.ALWAYS)
+                    .aggregation(MULTIPART_FORM)
                     .build();
         }
 
@@ -1061,11 +1121,11 @@ final class AnnotatedValueResolver {
      * instance.
      */
     private static BiFunction<AnnotatedValueResolver, ResolverContext, Object>
-    resolver(List<RequestObjectResolver> objectResolvers, BeanFactoryId beanFactoryId) {
+    resolver(RequestObjectResolvers objectResolvers, BeanFactoryId beanFactoryId) {
         return (resolver, ctx) -> {
             boolean found = false;
             Object value = null;
-            for (final RequestObjectResolver objectResolver : objectResolvers) {
+            for (final RequestObjectResolver objectResolver : objectResolvers.resolvers()) {
                 try {
                     value = objectResolver.convert(ctx, resolver.elementType(),
                                                    resolver.parameterizedElementType(), beanFactoryId);
@@ -1268,7 +1328,7 @@ final class AnnotatedValueResolver {
     @Nullable
     private final BeanFactoryId beanFactoryId;
 
-    private final AggregationStrategy aggregationStrategy;
+    private final Set<AggregationRequirement> aggregationRequirements;
 
     private AnnotatedValueResolver(@Nullable Class<? extends Annotation> annotationType,
                                    String httpElementName,
@@ -1281,7 +1341,7 @@ final class AnnotatedValueResolver {
                                    DescriptionInfo description,
                                    BiFunction<AnnotatedValueResolver, ResolverContext, Object> resolver,
                                    @Nullable BeanFactoryId beanFactoryId,
-                                   AggregationStrategy aggregationStrategy,
+                                   Set<AggregationRequirement> aggregationRequirements,
                                    AnnotatedBeanFieldInfo beanFieldInfo) {
         this.annotationType = annotationType;
         this.httpElementName = httpElementName;
@@ -1295,7 +1355,7 @@ final class AnnotatedValueResolver {
         this.rawType = rawType;
         this.resolver = requireNonNull(resolver, "resolver");
         this.beanFactoryId = beanFactoryId;
-        this.aggregationStrategy = requireNonNull(aggregationStrategy, "aggregationStrategy");
+        this.aggregationRequirements = aggregationRequirements;
         enumConverter = enumConverter(elementType);
         this.beanFieldInfo = beanFieldInfo;
 
@@ -1366,8 +1426,8 @@ final class AnnotatedValueResolver {
         return beanFactoryId;
     }
 
-    AggregationStrategy aggregationStrategy() {
-        return aggregationStrategy;
+    Set<AggregationRequirement> aggregationRequirements() {
+        return aggregationRequirements;
     }
 
     boolean hasContainer() {
@@ -1459,7 +1519,7 @@ final class AnnotatedValueResolver {
         private BiFunction<AnnotatedValueResolver, ResolverContext, Object> resolver;
         @Nullable
         private BeanFactoryId beanFactoryId;
-        private AggregationStrategy aggregation = AggregationStrategy.NONE;
+        private Set<AggregationRequirement> aggregationRequirements = ImmutableSet.of();
         private boolean warnedRedundantUse;
 
         private Builder(AnnotatedElement annotatedElement, Class<?> type, String name) {
@@ -1535,11 +1595,8 @@ final class AnnotatedValueResolver {
             return this;
         }
 
-        /**
-         * Sets an {@link AggregationStrategy} for the element.
-         */
-        private Builder aggregation(AggregationStrategy aggregation) {
-            this.aggregation = aggregation;
+        private Builder aggregation(AggregationRequirement... requirements) {
+            aggregationRequirements = ImmutableSet.copyOf(requirements);
             return this;
         }
 
@@ -1649,7 +1706,7 @@ final class AnnotatedValueResolver {
             return new AnnotatedValueResolver(annotationType, httpElementName, pathVariable, shouldExist,
                                               isOptional, containerType, elementType, rawType,
                                               parameterizedElementType, defaultValue, description, resolver,
-                                              beanFactoryId, aggregation, beanFieldInfo);
+                                              beanFactoryId, aggregationRequirements, beanFieldInfo);
         }
 
         private void warnRedundantUse(String whatWasUsed1, @Nullable String whatWasUsed2) {
@@ -1801,59 +1858,6 @@ final class AnnotatedValueResolver {
 
     private static boolean isMultipartFormData(@Nullable MediaType contentType) {
         return contentType != null && contentType.belongsTo(MediaType.MULTIPART_FORM_DATA);
-    }
-
-    static AggregationType aggregationType(AggregationStrategy strategy, RequestHeaders headers) {
-        requireNonNull(strategy, "strategy");
-        final MediaType mediaType = headers.contentType();
-        if (isMultipartFormData(mediaType)) {
-            if (strategy == AggregationStrategy.NONE) {
-                return AggregationType.NONE;
-            }
-            return AggregationType.MULTIPART;
-        }
-
-        switch (strategy) {
-            case ALWAYS:
-                return AggregationType.ALL;
-            case FOR_FORM_DATA:
-                return isFormData(mediaType) ? AggregationType.ALL : AggregationType.NONE;
-        }
-        return AggregationType.NONE;
-    }
-
-    /**
-     * Decide aggregation in memory, file or not.
-     */
-    enum AggregationType {
-        ALL,
-        MULTIPART,
-        NONE,
-    }
-
-    /**
-     * Each argument use this enum to decide its strategy.
-     */
-    enum AggregationStrategy {
-        NONE, ALWAYS, FOR_FORM_DATA;
-
-        /**
-         * Returns {@link AggregationStrategy} which specifies how to aggregate the request
-         * for injecting its parameters.
-         */
-        static AggregationStrategy from(List<AnnotatedValueResolver> resolvers) {
-            AggregationStrategy strategy = NONE;
-            for (final AnnotatedValueResolver r : resolvers) {
-                switch (r.aggregationStrategy()) {
-                    case ALWAYS:
-                        return ALWAYS;
-                    case FOR_FORM_DATA:
-                        strategy = FOR_FORM_DATA;
-                        break;
-                }
-            }
-            return strategy;
-        }
     }
 
     static class AggregatedResult {
@@ -2029,6 +2033,24 @@ final class AnnotatedValueResolver {
 
             throw new IllegalArgumentException(
                     "unknown enum value: " + str + " (expected: " + enumMap.values() + ')');
+        }
+    }
+
+    static final class RequestObjectResolvers {
+        private final List<RequestObjectResolver> resolvers;
+        private final boolean hasCustomConverters;
+
+        RequestObjectResolvers(List<RequestObjectResolver> resolvers, boolean hasCustomConverters) {
+            this.resolvers = ImmutableList.copyOf(resolvers);
+            this.hasCustomConverters = hasCustomConverters;
+        }
+
+        List<RequestObjectResolver> resolvers() {
+            return resolvers;
+        }
+
+        boolean hasCustomConverters() {
+            return hasCustomConverters;
         }
     }
 
