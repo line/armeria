@@ -499,6 +499,13 @@ class RedirectingClientTest {
         assertThat(resolveLocation("/a/b/c", "d/../../e")).isEqualTo("h2c://foo/a/e");
         assertThat(resolveLocation("/a/b/c", "d/../..")).isEqualTo("h2c://foo/a/");
         assertThat(resolveLocation("/a/b/c", "d/../../")).isEqualTo("h2c://foo/a/");
+
+        // Query or fragment
+        assertThat(resolveLocation("/a/b", "?c")).isEqualTo("h2c://foo/a/b?c");
+        assertThat(resolveLocation("/a/b?c", "?d")).isEqualTo("h2c://foo/a/b?d");
+        assertThat(resolveLocation("/a/b?c", "#d")).isEqualTo("h2c://foo/a/b?c#d");
+        assertThat(resolveLocation("/a/b", "c?d/../e")).isEqualTo("h2c://foo/a/c?d/../e");
+        assertThat(resolveLocation("/a/b", "c#d/../e")).isEqualTo("h2c://foo/a/c#d/../e");
     }
 
     @Nullable
