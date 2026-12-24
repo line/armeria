@@ -27,11 +27,13 @@ import java.lang.reflect.ParameterizedType;
 import java.nio.charset.StandardCharsets;
 import java.util.List;
 import java.util.Set;
+import java.util.concurrent.TimeUnit;
 import java.util.function.Function;
 
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.RegisterExtension;
 import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.CsvSource;
 import org.junit.jupiter.params.provider.ValueSource;
 
 import com.google.common.collect.ImmutableList;
@@ -44,6 +46,7 @@ import com.linecorp.armeria.common.ContentDisposition;
 import com.linecorp.armeria.common.HttpData;
 import com.linecorp.armeria.common.HttpMethod;
 import com.linecorp.armeria.common.HttpRequest;
+import com.linecorp.armeria.common.HttpRequestWriter;
 import com.linecorp.armeria.common.HttpResponse;
 import com.linecorp.armeria.common.HttpStatus;
 import com.linecorp.armeria.common.MediaType;
@@ -82,8 +85,8 @@ class AnnotatedServiceMultipartTest {
     };
 
     @ParameterizedTest
-    @ValueSource(strings = { "/methodConverter", "/parameterConverter" })
-    void convertMultipartRequest(String path) {
+    @ValueSource(strings = { "/methodConverter", "/parameterConverter", "/raw", "/rawWithConverter" })
+    void aggregateRawMultipartRequest(String path) {
         final String body = "--boundary\r\nContent-Disposition: form-data; name=\"file\"; " +
                             "filename=\"foo.txt\"\r\n\r\nArmeria\r\n--boundary--\r\n";
         final MediaType contentType = MediaType.MULTIPART_FORM_DATA.withParameter("boundary", "boundary");
@@ -93,25 +96,41 @@ class AnnotatedServiceMultipartTest {
         assertThat(response.contentUtf8()).isEqualTo(body);
     }
 
-    @Test
-    void converterWithQueryParam() {
+    @ParameterizedTest
+    @ValueSource(strings = { "/converterWithQuery", "/queryWithConverter", "/streamWithQuery" })
+    void resolveQueryWithoutParsingMultipartFields(String path) {
         final Multipart multipart = Multipart.of(
                 BodyPart.of(ContentDisposition.of("form-data", "title"), "fromBody"));
         final AggregatedHttpResponse response = server.blockingWebClient().execute(
-                multipart.toHttpRequest("/converterWithQuery?title=fromQuery"));
+                multipart.toHttpRequest(path + "?title=fromQuery"));
         assertThat(response.status()).isEqualTo(HttpStatus.OK);
         assertThat(response.contentUtf8()).startsWith("fromQuery:").contains("fromBody");
     }
 
     @ParameterizedTest
-    @ValueSource(strings = { "/converterWithFile", "/partWithConverter", "/converterWithStream" })
-    void rejectConverterWithMultipartParameters(String path) {
-        final Multipart multipart = Multipart.of(
-                BodyPart.of(ContentDisposition.of("form-data", "file", "foo.txt"), "foo"),
-                BodyPart.of(ContentDisposition.of("form-data", "title"), "Armeria"));
-        final AggregatedHttpResponse response =
-                server.blockingWebClient().execute(multipart.toHttpRequest(path));
-        assertThat(response.status()).isEqualTo(HttpStatus.BAD_REQUEST);
+    @ValueSource(strings = { "/converterWithFile", "/partWithConverter", "/converterWithStream",
+                             "/rawWithPart", "/partWithRaw", "/streamWithPart", "/twoStreams",
+                             "/rawWithNestedBean", "/converterOnBean", "/twoStreamBeans" })
+    void rejectConflictingRequirementsBeforeReadingBody(String path) throws Exception {
+        final HttpRequestWriter request = HttpRequest.streaming(
+                RequestHeaders.builder(HttpMethod.POST, path)
+                              .contentType(MediaType.MULTIPART_FORM_DATA.withParameter("boundary", "boundary"))
+                              .build());
+        try {
+            final AggregatedHttpResponse response =
+                    server.webClient().execute(request).aggregate().get(10, TimeUnit.SECONDS);
+            assertThat(response.status()).isEqualTo(HttpStatus.BAD_REQUEST);
+        } finally {
+            request.close();
+        }
+    }
+
+    @Test
+    void rawAndOptionalPartAreCompatibleForNonMultipartRequests() {
+        final AggregatedHttpResponse response = server.blockingWebClient().execute(
+                HttpRequest.of(HttpMethod.POST, "/rawWithPart", MediaType.PLAIN_TEXT, "body"));
+        assertThat(response.status()).isEqualTo(HttpStatus.OK);
+        assertThat(response.contentUtf8()).isEqualTo("body");
     }
 
     @Test
@@ -121,17 +140,19 @@ class AnnotatedServiceMultipartTest {
         final AggregatedHttpResponse response =
                 server.blockingWebClient().execute(multipart.toHttpRequest("/converterWithBean"));
         assertThat(response.status()).isEqualTo(HttpStatus.BAD_REQUEST);
-        assertThat(response.contentUtf8()).contains("Cannot use a request converter with multipart parameters");
+        assertThat(response.contentUtf8()).contains("Incompatible request body requirements");
     }
 
-    @Test
-    void bindMultipartBeanWithoutConverter() {
+    @ParameterizedTest
+    @CsvSource({ "/multipartBean, Armeria", "/formParameter, Armeria", "/nestedBean, foo.txt" })
+    void bindMultipartParametersWithoutConverter(String path, String expected) {
         final Multipart multipart = Multipart.of(
+                BodyPart.of(ContentDisposition.of("form-data", "file", "foo.txt"), "foo"),
                 BodyPart.of(ContentDisposition.of("form-data", "title"), "Armeria"));
         final AggregatedHttpResponse response =
-                server.blockingWebClient().execute(multipart.toHttpRequest("/multipartBean"));
+                server.blockingWebClient().execute(multipart.toHttpRequest(path));
         assertThat(response.status()).isEqualTo(HttpStatus.OK);
-        assertThat(response.contentUtf8()).isEqualTo("Armeria");
+        assertThat(response.contentUtf8()).isEqualTo(expected);
     }
 
     @ParameterizedTest
@@ -524,8 +545,81 @@ class AnnotatedServiceMultipartTest {
         }
     }
 
+    static class StreamBean {
+        Multipart multipart;
+    }
+
+    static class Upload {
+        @RequestObject
+        FileBean bean;
+    }
+
+    static class FileBean {
+        String filename;
+
+        void setFile(@Part("file") MultipartFile file) {
+            filename = file.filename();
+        }
+    }
+
     @Consumes(MediaTypeNames.MULTIPART_FORM_DATA)
     private static class MyAnnotatedService {
+        @Post("/raw")
+        public HttpResponse raw(AggregatedHttpRequest raw) {
+            return HttpResponse.of(raw.contentUtf8());
+        }
+
+        @Post("/rawWithConverter")
+        public HttpResponse rawWithConverter(
+                AggregatedHttpRequest raw, @RequestConverter(MultipartRequestConverter.class) String body) {
+            assertThat(raw.contentUtf8()).isEqualTo(body);
+            return HttpResponse.of(body);
+        }
+
+        @Post("/rawWithPart")
+        @Consumes(MediaTypeNames.MULTIPART_FORM_DATA)
+        @Consumes(MediaTypeNames.PLAIN_TEXT)
+        public HttpResponse rawWithPart(AggregatedHttpRequest raw,
+                                        @Part("file") @Nullable MultipartFile file) {
+            return HttpResponse.of(raw.contentUtf8());
+        }
+
+        @Post("/partWithRaw")
+        public HttpResponse partWithRaw(@Part("file") @Nullable MultipartFile file,
+                                        AggregatedHttpRequest raw) {
+            return HttpResponse.of(raw.contentUtf8());
+        }
+
+        @Post("/streamWithPart")
+        public HttpResponse streamWithPart(Multipart multipart, @Part String title) {
+            return HttpResponse.of(title);
+        }
+
+        @Post("/twoStreams")
+        public HttpResponse twoStreams(Multipart first, Multipart second) {
+            return HttpResponse.of(HttpStatus.OK);
+        }
+
+        @Post("/twoStreamBeans")
+        public HttpResponse twoStreamBeans(@RequestObject StreamBean first, @RequestObject StreamBean second) {
+            return HttpResponse.of(HttpStatus.OK);
+        }
+
+        @Post("/rawWithNestedBean")
+        public HttpResponse rawWithNestedBean(AggregatedHttpRequest raw, @RequestObject Upload upload) {
+            return HttpResponse.of(raw.contentUtf8());
+        }
+
+        @Post("/nestedBean")
+        public HttpResponse nestedBean(@RequestObject Upload upload) {
+            return HttpResponse.of(upload.bean.filename);
+        }
+
+        @Post("/formParameter")
+        public HttpResponse formParameter(@Param String title) {
+            return HttpResponse.of(title);
+        }
+
         @Post("/methodConverter")
         @RequestConverter(MultipartRequestConverter.class)
         public HttpResponse methodConverter(@RequestObject String body) {
@@ -554,6 +648,24 @@ class AnnotatedServiceMultipartTest {
         public HttpResponse converterWithQuery(
                 @RequestConverter(MultipartRequestConverter.class) String body, @Param String title) {
             return HttpResponse.of(title + ':' + body);
+        }
+
+        @Post("/queryWithConverter")
+        public HttpResponse queryWithConverter(
+                @Param String title, @RequestConverter(MultipartRequestConverter.class) String body) {
+            return HttpResponse.of(title + ':' + body);
+        }
+
+        @Post("/streamWithQuery")
+        public HttpResponse streamWithQuery(Multipart multipart, @Param String title) {
+            return HttpResponse.of(multipart.aggregate().thenApply(parts -> HttpResponse.of(
+                    title + ':' + parts.field("title").contentUtf8())));
+        }
+
+        @Post("/converterOnBean")
+        public HttpResponse converterOnBean(
+                @RequestConverter(MultipartRequestConverter.class) MultipartBean bean) {
+            return HttpResponse.of(String.valueOf(bean.title));
         }
 
         @Post("/converterWithStream")

@@ -20,7 +20,6 @@ import static com.linecorp.armeria.internal.server.annotation.AnnotatedBeanFacto
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
-import java.util.List;
 import java.util.Set;
 
 import org.junit.Test;
@@ -32,7 +31,7 @@ import com.linecorp.armeria.common.DependencyInjector;
 import com.linecorp.armeria.common.HttpRequest;
 import com.linecorp.armeria.common.annotation.Nullable;
 import com.linecorp.armeria.internal.server.annotation.AnnotatedBeanFactoryRegistry.BeanFactoryId;
-import com.linecorp.armeria.internal.server.annotation.AnnotatedValueResolver.RequestObjectResolver;
+import com.linecorp.armeria.internal.server.annotation.AnnotatedValueResolver.RequestObjectResolvers;
 import com.linecorp.armeria.server.annotation.Header;
 import com.linecorp.armeria.server.annotation.Param;
 
@@ -49,7 +48,8 @@ public class AnnotatedBeanFactoryRegistryTest {
         public void close() {}
     };
     private static final Set<String> vars = ImmutableSet.of();
-    private static final List<RequestObjectResolver> resolvers = ImmutableList.of();
+    private static final RequestObjectResolvers resolvers =
+            new RequestObjectResolvers(ImmutableList.of(), false);
 
     @Test
     public void shouldFailToRegister() {
