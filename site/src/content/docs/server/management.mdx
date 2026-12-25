@@ -32,7 +32,8 @@ Any other path under the prefix returns `404 Not Found`.
 `GET /jvm/threaddump` dumps the stack trace of every live thread. The response format follows the
 request's `Accept` header:
 
-- `application/json` returns the thread information as a JSON array of `ThreadInfo` objects.
+- `application/json` (or a wildcard such as `*/*`, which also matches JSON) returns the thread
+  information as a JSON array of `ThreadInfo` objects.
 - Any other value returns a plain-text dump.
 
 ```bash
