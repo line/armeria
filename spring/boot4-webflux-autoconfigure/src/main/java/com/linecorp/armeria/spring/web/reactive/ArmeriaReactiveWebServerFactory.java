@@ -148,10 +148,6 @@ public class ArmeriaReactiveWebServerFactory extends VersionSpecificReactiveWebS
     public WebServer getWebServer(HttpHandler httpHandler) {
         final ArmeriaWebServer armeriaWebServerBean = findBean(ArmeriaWebServer.class);
         if (armeriaWebServerBean != null) {
-            // The server has already been created for the main context and this call
-            // is for the management child context, which serves its endpoints on the
-            // management port of the same server. Report that port so that Spring Boot
-            // sets local.management.port to the management port, not the main port.
             final Integer managementPort = managementPort();
             return managementPort != null ? armeriaWebServerBean.forManagementPort(managementPort)
                                           : armeriaWebServerBean;
