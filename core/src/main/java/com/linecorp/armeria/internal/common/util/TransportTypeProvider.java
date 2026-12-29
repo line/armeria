@@ -21,7 +21,8 @@ import java.lang.invoke.MethodHandle;
 import java.lang.invoke.MethodHandles;
 import java.lang.invoke.MethodType;
 import java.util.concurrent.ThreadFactory;
-import java.util.function.BiFunction;
+import java.util.concurrent.TimeUnit;
+import java.util.function.Supplier;
 
 import com.google.common.base.Ascii;
 
@@ -45,6 +46,7 @@ import io.netty.channel.socket.nio.NioServerSocketChannel;
 import io.netty.channel.socket.nio.NioSocketChannel;
 import io.netty.channel.unix.DomainSocketChannel;
 import io.netty.channel.unix.ServerDomainSocketChannel;
+import io.netty.util.concurrent.Future;
 
 /**
  * Provides the properties required by {@link TransportType} by loading /dev/epoll and io_uring transport
@@ -55,9 +57,7 @@ public final class TransportTypeProvider {
 
     public static final TransportTypeProvider NIO = new TransportTypeProvider(
             "NIO", NioServerSocketChannel.class, NioSocketChannel.class, null, null, NioDatagramChannel.class,
-            NioIoHandle.class, (nThreads, threadFactory) -> {
-        return new MultiThreadIoEventLoopGroup(nThreads, threadFactory, NioIoHandler.newFactory());
-    }, null);
+            NioIoHandle.class, newEventLoopGroupFactory(NioIoHandler::newFactory), null);
 
     public static final TransportTypeProvider EPOLL = of(
             "EPOLL",
@@ -164,8 +164,7 @@ public final class TransportTypeProvider {
             final Class<? extends IoHandler> ioHandlerType =
                     findClass(channelPackageName, ioHandlerTypeName);
 
-            final BiFunction<Integer, ThreadFactory, ? extends IoEventLoopGroup> elgf =
-                    findEventLoopGroupFactory(ioHandlerType);
+            final EventLoopGroupFactory elgf = findEventLoopGroupFactory(ioHandlerType);
 
             return new TransportTypeProvider(name, ssc, sc, sdsc, dsc, dc, ioHandleType, elgf, null);
         } catch (Throwable cause) {
@@ -180,7 +179,7 @@ public final class TransportTypeProvider {
                                         TransportTypeProvider.class.getClassLoader());
     }
 
-    private static BiFunction<Integer, ThreadFactory, ? extends IoEventLoopGroup> findEventLoopGroupFactory(
+    private static EventLoopGroupFactory findEventLoopGroupFactory(
             Class<? extends IoHandler> ioHandlerType) throws Exception {
         requireNonNull(ioHandlerType, "ioHandlerType");
 
@@ -189,13 +188,29 @@ public final class TransportTypeProvider {
         final MethodHandle factoryMethod =
                 MethodHandles.lookup().findStatic(ioHandlerType, "newFactory",
                                                   MethodType.methodType(IoHandlerFactory.class));
-        return (nThreads, threadFactory) -> {
+        return newEventLoopGroupFactory(() -> {
             try {
-                final IoHandlerFactory ioHandlerFactory = (IoHandlerFactory) factoryMethod.invoke();
-                return new MultiThreadIoEventLoopGroup(nThreads, threadFactory, ioHandlerFactory);
+                return (IoHandlerFactory) factoryMethod.invoke();
             } catch (Throwable t) {
                 return Exceptions.throwUnsafely(Exceptions.peel(t));
             }
+        });
+    }
+
+    private static EventLoopGroupFactory newEventLoopGroupFactory(
+            Supplier<IoHandlerFactory> ioHandlerFactorySupplier) {
+        return (nThreads, threadFactory, shutdownQuietPeriodMillis, shutdownTimeoutMillis) -> {
+            final IoHandlerFactory ioHandlerFactory = ioHandlerFactorySupplier.get();
+            if (shutdownQuietPeriodMillis < 0 || shutdownTimeoutMillis < 0) {
+                return new MultiThreadIoEventLoopGroup(nThreads, threadFactory, ioHandlerFactory);
+            }
+            return new MultiThreadIoEventLoopGroup(nThreads, threadFactory, ioHandlerFactory) {
+                @Override
+                public Future<?> shutdownGracefully() {
+                    return shutdownGracefully(shutdownQuietPeriodMillis, shutdownTimeoutMillis,
+                                              TimeUnit.MILLISECONDS);
+                }
+            };
         };
     }
 
@@ -213,7 +228,7 @@ public final class TransportTypeProvider {
     @Nullable
     private final Class<? extends IoHandle> ioHandleType;
     @Nullable
-    private final BiFunction<Integer, ThreadFactory, ? extends IoEventLoopGroup> eventLoopGroupFactory;
+    private final EventLoopGroupFactory eventLoopGroupFactory;
     @Nullable
     private final Throwable unavailabilityCause;
 
@@ -232,7 +247,7 @@ public final class TransportTypeProvider {
             @Nullable
             Class<? extends IoHandle> ioHandleType,
             @Nullable
-            BiFunction<Integer, ThreadFactory, ? extends IoEventLoopGroup> eventLoopGroupFactory,
+            EventLoopGroupFactory eventLoopGroupFactory,
             @Nullable
             Throwable unavailabilityCause) {
 
@@ -294,8 +309,20 @@ public final class TransportTypeProvider {
         return ensureSupported(ioHandleType);
     }
 
-    public BiFunction<Integer, ThreadFactory, ? extends IoEventLoopGroup> eventLoopGroupFactory() {
+    public EventLoopGroupFactory eventLoopGroupFactory() {
         return ensureSupported(eventLoopGroupFactory);
+    }
+
+    /**
+     * A factory for creating an {@link IoEventLoopGroup}.
+     */
+    @FunctionalInterface
+    public interface EventLoopGroupFactory {
+        /**
+         * Creates a new {@link IoEventLoopGroup}.
+         */
+        IoEventLoopGroup create(int nThreads, ThreadFactory threadFactory,
+                                long shutdownQuietPeriodMillis, long shutdownTimeoutMillis);
     }
 
     @Nullable

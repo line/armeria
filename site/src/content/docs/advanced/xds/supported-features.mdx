@@ -258,7 +258,6 @@ eds_cluster_config:
 connect_timeout:
 lb_policy: ROUND_ROBIN | LEAST_REQUEST | RANDOM
 lb_config:
-  least_request_lb_config: LeastRequestLbConfig
   round_robin_lb_config: RoundRobinLbConfig
 load_assignment: ClusterLoadAssignment
 health_checks:
@@ -300,6 +299,9 @@ slow_start_config:
   min_weight_percent:
 ```
 
+`LEAST_REQUEST` samples two distinct endpoints uniformly and selects the one with fewer active requests.
+Endpoint weights and `least_request_lb_config` are not used by this policy.
+
 ### ClusterLoadAssignment
 
 ```yaml
@@ -340,6 +342,12 @@ policy:
 # UpstreamTlsContext (client)
 common_tls_context: CommonTlsContext
 sni:
+auto_host_sni:
+auto_sni_san_validation:
+
+# HttpProtocolOptions (cluster typed_extension_protocol_options)
+upstream_http_protocol_options:
+  auto_sni:
 
 # DownstreamTlsContext (server)
 common_tls_context: CommonTlsContext

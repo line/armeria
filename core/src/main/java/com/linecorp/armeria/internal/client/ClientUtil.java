@@ -45,6 +45,8 @@ import com.linecorp.armeria.common.stream.StreamMessage;
 import com.linecorp.armeria.common.util.Exceptions;
 import com.linecorp.armeria.common.util.SafeCloseable;
 
+import io.netty.util.NetUtil;
+
 public final class ClientUtil {
 
     /**
@@ -286,6 +288,26 @@ public final class ClientUtil {
         }
         ctx.logBuilder().addChild(derived.log());
         return derived;
+    }
+
+    /**
+     * Returns the specified hostname with surrounding whitespace and a trailing dot removed,
+     * or {@code null} if it is empty or an IP literal and therefore cannot be used as an SNI hostname.
+     */
+    @Nullable
+    public static String normalizeSniHostname(@Nullable String hostname) {
+        if (hostname == null) {
+            return null;
+        }
+        hostname = hostname.trim();
+        if (hostname.endsWith(".")) {
+            hostname = hostname.substring(0, hostname.length() - 1);
+        }
+        if (hostname.isEmpty() || NetUtil.isValidIpV4Address(hostname) ||
+            NetUtil.isValidIpV6Address(hostname)) {
+            return null;
+        }
+        return hostname;
     }
 
     private ClientUtil() {}

@@ -140,6 +140,17 @@ public interface EndpointGroup extends Listenable<List<Endpoint>>, EndpointSelec
     EndpointSelectionStrategy selectionStrategy();
 
     /**
+     * Returns the live request attempt statistics for this group.
+     * The default implementation returns {@link EndpointSelectionStats#noop()} for backward compatibility.
+     * Implementations should override this method and return a retained instance created with
+     * {@link EndpointSelectionStats#of(EndpointGroup)}.
+     */
+    @UnstableApi
+    default EndpointSelectionStats selectionStats() {
+        return EndpointSelectionStats.noop();
+    }
+
+    /**
      * Selects an {@link Endpoint} from this {@link EndpointGroup}.
      *
      * @return the {@link Endpoint} selected by the {@link EndpointSelectionStrategy},

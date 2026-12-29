@@ -109,7 +109,7 @@ public final class ObservationService extends SimpleDecoratingHttpService {
 
     @Override
     public HttpResponse serve(ServiceRequestContext ctx, HttpRequest req) throws Exception {
-        final Set<TransientServiceOption> transientServiceOptions = ctx.config().transientServiceOptions();
+        final Set<TransientServiceOption> transientServiceOptions = ctx.transientServiceOptions();
         if (!transientServiceOptions.contains(TransientServiceOption.WITH_TRACING) ||
             !transientServiceOptions.contains(TransientServiceOption.WITH_METRIC_COLLECTION)) {
             return unwrap().serve(ctx, req);

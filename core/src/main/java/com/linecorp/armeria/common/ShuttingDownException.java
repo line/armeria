@@ -16,13 +16,14 @@
 
 package com.linecorp.armeria.common;
 
+import com.linecorp.armeria.client.ClientFactory;
 import com.linecorp.armeria.common.annotation.UnstableApi;
 import com.linecorp.armeria.common.util.Sampler;
 import com.linecorp.armeria.server.Server;
 
 /**
- * A {@link CancellationException} raised when a {@link Server} cannot handle a request because it's shutting
- * down.
+ * A {@link CancellationException} raised when a {@link Server} rejects a request or a
+ * {@link ClientFactory} rejects a connection attempt during shutdown.
  */
 @UnstableApi
 public final class ShuttingDownException extends CancellationException {

@@ -67,9 +67,19 @@ public final class MetadataUtil {
             GrpcHeaderNames.ARMERIA_GRPC_THROWABLEPROTO_BIN
     );
 
+    // Headers the transport sets itself. Outbound Metadata leaves them out because the trailers of a
+    // trailers-only response carry them, so a service that relays such trailers would send them twice.
+    private static final Set<AsciiString> RESERVED_HEADERS = ImmutableSet.<AsciiString>builder()
+            .addAll(STRIPPED_HEADERS)
+            .add(HttpHeaderNames.CONTENT_TYPE,
+                 GrpcHeaderNames.GRPC_ENCODING,
+                 GrpcHeaderNames.GRPC_ACCEPT_ENCODING)
+            .build();
+
     /**
      * Copies the headers in the gRPC {@link Metadata} to the Armeria {@link HttpHeadersBuilder}. Headers will
-     * be added, without replacing any currently present in the {@link HttpHeaders}.
+     * be added, without replacing any currently present in the {@link HttpHeaders}. {@code content-type},
+     * {@code grpc-encoding} and {@code grpc-accept-encoding} are not copied because the transport sets them.
      */
     public static void fillHeaders(@Nullable Metadata metadata, HttpHeadersBuilder builder) {
         if (metadata == null || InternalMetadata.headerCount(metadata) == 0) {
@@ -82,7 +92,7 @@ public final class MetadataUtil {
         for (int i = 0; i < serializedMetadata.length; i += 2) {
             final AsciiString name = new AsciiString(serializedMetadata[i], false);
 
-            if (STRIPPED_HEADERS.contains(name)) {
+            if (RESERVED_HEADERS.contains(name)) {
                 continue;
             }
 

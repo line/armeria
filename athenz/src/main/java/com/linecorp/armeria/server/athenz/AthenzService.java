@@ -75,6 +75,7 @@ import io.micrometer.core.instrument.Timer;
  * ServerBuilder sb = Server.builder();
  * sb.decorator("/users",
  *              AthenzService.builder(ztsBaseClient)
+ *                           .policyConfig(new AthenzPolicyConfig("my-domain"))
  *                           .action("read")
  *                           .resource("users")
  *                           .newDecorator());
@@ -82,8 +83,11 @@ import io.micrometer.core.instrument.Timer;
  *
  * <p><strong>Dynamic Resource Example (Path-based):</strong>
  * <pre>{@code
+ * AthenzAuthorizer authorizer = AthenzAuthorizer.builder(ztsBaseClient)
+ *                                               .policyConfig(new AthenzPolicyConfig("my-domain"))
+ *                                               .build();
  * sb.decorator("/admin/users/:userId",
- *              AthenzService.builder(ztsBaseClient)
+ *              AthenzService.builder(authorizer)
  *                           .action("read")
  *                           .resourceProvider(AthenzResourceProvider.ofPath())
  *                           .newDecorator());
@@ -92,7 +96,7 @@ import io.micrometer.core.instrument.Timer;
  * <p><strong>Dynamic Resource Example (Header-based):</strong>
  * <pre>{@code
  * sb.decorator("/api/resources",
- *              AthenzService.builder(ztsBaseClient)
+ *              AthenzService.builder(authorizer)
  *                           .action("write")
  *                           .resourceProvider(AthenzResourceProvider.ofHeader("X-Resource-Id"))
  *                           .newDecorator());
@@ -114,10 +118,27 @@ public final class AthenzService extends SimpleDecoratingHttpService {
 
     /**
      * Returns a new {@link AthenzServiceBuilder} with the specified {@link ZtsBaseClient}.
+     * Set {@link AthenzServiceBuilder#policyConfig(AthenzPolicyConfig) policyConfig} before calling
+     * {@link AthenzServiceBuilder#newDecorator() newDecorator()}, which creates a new authorizer.
      */
     public static AthenzServiceBuilder builder(ZtsBaseClient ztsBaseClient) {
         requireNonNull(ztsBaseClient, "ztsBaseClient");
         return new AthenzServiceBuilder(ztsBaseClient);
+    }
+
+    /**
+     * Returns a new {@link AthenzServiceBuilder} that uses the specified {@link AthenzAuthorizer}.
+     * Decorators can share its keys, policies and token caches while using different resources,
+     * actions and token headers.
+     *
+     * <p>Calling {@code policyConfig}, {@code oauth2KeysRefreshInterval}, {@code oauth2KeysPath} or
+     * {@code maxTokenCacheSize} on this builder throws {@link IllegalStateException}. The builder's
+     * {@code meterRegistry} and {@code meterIdPrefix} apply only to request authorization metrics.
+     * Policy and token cache metrics use the authorizer's original settings.
+     */
+    public static AthenzServiceBuilder builder(AthenzAuthorizer authorizer) {
+        requireNonNull(authorizer, "authorizer");
+        return new AthenzServiceBuilder(authorizer);
     }
 
     private final AthenzAuthorizer authorizer;

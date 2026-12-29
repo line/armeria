@@ -30,5 +30,9 @@ public abstract class AbstractAthenzServiceBuilder<SELF extends AbstractAthenzSe
         super(ztsBaseClient);
     }
 
+    AbstractAthenzServiceBuilder(AthenzAuthorizer authorizer) {
+        super(authorizer);
+    }
+
     // Keep this class since we may add APIs in the future.
 }

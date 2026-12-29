@@ -42,6 +42,7 @@ import com.linecorp.armeria.common.annotation.UnstableApi;
 import com.linecorp.armeria.common.outlier.OutlierDetection;
 import com.linecorp.armeria.common.util.AbstractOptions;
 import com.linecorp.armeria.common.util.TlsEngineType;
+import com.linecorp.armeria.internal.common.KeepAliveHandlerUtil;
 import com.linecorp.armeria.internal.common.util.ChannelUtil;
 
 import io.micrometer.core.instrument.MeterRegistry;
@@ -243,6 +244,32 @@ public final class ClientFactoryOptions
      */
     public static final ClientFactoryOption<Long> MAX_CONNECTION_AGE_MILLIS =
             ClientFactoryOption.define("MAX_CONNECTION_AGE_MILLIS", clampedDefaultMaxClientConnectionAge());
+
+    /**
+     * The jitter rate applied to the client-side max connection age. The default is
+     * {@link Flags#defaultMaxClientConnectionAgeJitterRate()}.
+     *
+     * @see ClientFactoryBuilder#maxConnectionAgeJitterRate(double)
+     */
+    @UnstableApi
+    public static final ClientFactoryOption<Double> MAX_CONNECTION_AGE_JITTER_RATE =
+            ClientFactoryOption.define("MAX_CONNECTION_AGE_JITTER_RATE",
+                                       Flags.defaultMaxClientConnectionAgeJitterRate(),
+                                       KeepAliveHandlerUtil::validateMaxConnectionAgeJitterRate,
+                                       (oldValue, newValue) -> newValue);
+
+    /**
+     * Whether to start opening a replacement as soon as a connection reaches its max connection age or
+     * its max number of requests. The replacement uses the retiring connection's resolved endpoint and
+     * proxy configuration. Retirement is deferred until the replacement acquisition completes.
+     * This option applies to pooled HTTP connections used for at least one application request.
+     * It is disabled by default.
+     *
+     * @see ClientFactoryBuilder#replaceRetiringConnections(boolean)
+     */
+    @UnstableApi
+    public static final ClientFactoryOption<Boolean> REPLACE_RETIRING_CONNECTIONS =
+            ClientFactoryOption.define("REPLACE_RETIRING_CONNECTIONS", false);
 
     /**
      * The {@link OutlierDetection} which is used to detect unhealthy connections.
@@ -605,6 +632,27 @@ public final class ClientFactoryOptions
      */
     public long maxConnectionAgeMillis() {
         return get(MAX_CONNECTION_AGE_MILLIS);
+    }
+
+    /**
+     * Returns the jitter rate applied to the client-side max connection age.
+     *
+     * @see ClientFactoryBuilder#maxConnectionAgeJitterRate(double)
+     */
+    @UnstableApi
+    public double maxConnectionAgeJitterRate() {
+        return get(MAX_CONNECTION_AGE_JITTER_RATE);
+    }
+
+    /**
+     * Returns whether a connection that reaches its max connection age or its max number of requests stays
+     * open until an attempt to open a replacement connection to the same endpoint completes.
+     *
+     * @see #REPLACE_RETIRING_CONNECTIONS
+     */
+    @UnstableApi
+    public boolean replaceRetiringConnections() {
+        return get(REPLACE_RETIRING_CONNECTIONS);
     }
 
     /**

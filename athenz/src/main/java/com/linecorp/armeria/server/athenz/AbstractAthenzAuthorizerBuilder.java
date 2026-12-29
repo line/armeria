@@ -47,7 +47,10 @@ public abstract class AbstractAthenzAuthorizerBuilder<SELF extends AbstractAthen
 
     private Duration oauth2KeysRefreshInterval = DEFAULT_OAUTH2_KEYS_REFRESH_INTERVAL;
 
+    @Nullable
     private final ZtsBaseClient ztsBaseClient;
+    @Nullable
+    private final AthenzAuthorizer authorizer;
     @Nullable
     private AthenzPolicyConfig policyConfig;
     private String oauth2KeysPath = DEFAULT_OAUTH2_KEY_PATH;
@@ -58,14 +61,22 @@ public abstract class AbstractAthenzAuthorizerBuilder<SELF extends AbstractAthen
 
     AbstractAthenzAuthorizerBuilder(ZtsBaseClient ztsBaseClient) {
         this.ztsBaseClient = ztsBaseClient;
+        authorizer = null;
+    }
+
+    AbstractAthenzAuthorizerBuilder(AthenzAuthorizer authorizer) {
+        ztsBaseClient = null;
+        this.authorizer = authorizer;
     }
 
     /**
      * Sets the {@link AthenzPolicyConfig} to fetch Athenz policies from the ZTS server.
+     * This setting is required when building an authorizer from a {@link ZtsBaseClient}.
      *
-     * <p><strong>Mandatory:</strong> This field must be set before building the service.
+     * @throws IllegalStateException if an existing {@link AthenzAuthorizer} was supplied
      */
     public final SELF policyConfig(AthenzPolicyConfig policyConfig) {
+        checkCanConfigureAuthorizer("policyConfig");
         requireNonNull(policyConfig, "policyConfig");
         this.policyConfig = policyConfig;
         return self();
@@ -74,8 +85,11 @@ public abstract class AbstractAthenzAuthorizerBuilder<SELF extends AbstractAthen
     /**
      * Sets the interval for refreshing OAuth2 keys from the ZTS server.
      * If not set, defaults to 1 hour.
+     *
+     * @throws IllegalStateException if an existing {@link AthenzAuthorizer} was supplied
      */
     public final SELF oauth2KeysRefreshInterval(Duration oauth2KeysRefreshInterval) {
+        checkCanConfigureAuthorizer("oauth2KeysRefreshInterval");
         requireNonNull(oauth2KeysRefreshInterval, "oauth2KeysRefreshInterval");
         this.oauth2KeysRefreshInterval = oauth2KeysRefreshInterval;
         return self();
@@ -86,8 +100,11 @@ public abstract class AbstractAthenzAuthorizerBuilder<SELF extends AbstractAthen
      * of {@link ZtsBaseClient}.
      * If not set, defaults to {@value #DEFAULT_OAUTH2_KEY_PATH}.
      * If {@value ZpeConsts#ZPE_PROP_JWK_URI} is set as a system property, this option is ignored.
+     *
+     * @throws IllegalStateException if an existing {@link AthenzAuthorizer} was supplied
      */
     public final SELF oauth2KeysPath(String oauth2KeysPath) {
+        checkCanConfigureAuthorizer("oauth2KeysPath");
         requireNonNull(oauth2KeysPath, "oauth2KeysPath");
         checkArgument(!oauth2KeysPath.isEmpty(), "oauth2KeysPath must not be empty");
         checkArgument(oauth2KeysPath.charAt(0) == '/',
@@ -101,15 +118,19 @@ public abstract class AbstractAthenzAuthorizerBuilder<SELF extends AbstractAthen
      * Set the limit of role and access tokens that are cached to improve the performance of validating
      * signatures since the tokens must be re-used by clients until they're about to be expired.
      * If not set, defaults to {@value MAX_TOKEN_CACHE_SIZE}.
+     *
+     * @throws IllegalStateException if an existing {@link AthenzAuthorizer} was supplied
      */
     public final SELF maxTokenCacheSize(int maxTokenCacheSize) {
+        checkCanConfigureAuthorizer("maxTokenCacheSize");
         checkArgument(maxTokenCacheSize > 0, "maxTokenCacheSize: %s (expected > 0)", maxTokenCacheSize);
         this.maxTokenCacheSize = maxTokenCacheSize;
         return self();
     }
 
     /**
-     * Sets the {@link MeterIdPrefix} of the metrics collected for the Athenz authorizer.
+     * Sets the {@link MeterIdPrefix} for metrics. When an existing {@link AthenzAuthorizer} is supplied,
+     * this setting applies only to the service's request authorization metrics.
      * If not set, a default {@link MeterIdPrefix} with the name {@code "armeria.server.athenz"} is used.
      */
     public SELF meterIdPrefix(MeterIdPrefix meterIdPrefix) {
@@ -122,7 +143,8 @@ public abstract class AbstractAthenzAuthorizerBuilder<SELF extends AbstractAthen
     }
 
     /**
-     * Sets the {@link MeterRegistry} to collect metrics of the Athenz authorizer.
+     * Sets the {@link MeterRegistry} for metrics. When an existing {@link AthenzAuthorizer} is supplied,
+     * this setting applies only to the service's request authorization metrics.
      */
     public SELF meterRegistry(MeterRegistry meterRegistry) {
         this.meterRegistry = requireNonNull(meterRegistry, "meterRegistry");
@@ -134,7 +156,11 @@ public abstract class AbstractAthenzAuthorizerBuilder<SELF extends AbstractAthen
         return meterRegistry;
     }
 
-    final MinifiedAuthZpeClient buildAuthZpeClient() {
+    final AthenzAuthorizer buildAuthorizer() {
+        if (authorizer != null) {
+            return authorizer;
+        }
+        assert ztsBaseClient != null;
         checkState(policyConfig != null, "policyConfig must be set before creating an " +
                                          "Athenz authorizer");
         final AthenzPublicKeyProvider publicKeyStore = new AthenzPublicKeyProvider(
@@ -146,7 +172,14 @@ public abstract class AbstractAthenzAuthorizerBuilder<SELF extends AbstractAthen
                                        firstNonNull(meterRegistry, Flags.meterRegistry()), meterIdPrefix);
         // NB: zpeClient.init() will block until the initial policy data is loaded.
         zpeClient.init(null);
-        return new MinifiedAuthZpeClient(ztsBaseClient, publicKeyStore, zpeClient, oauth2KeysPath);
+        return new AthenzAuthorizer(new MinifiedAuthZpeClient(ztsBaseClient,
+                                                              publicKeyStore,
+                                                              zpeClient,
+                                                              oauth2KeysPath));
+    }
+
+    private void checkCanConfigureAuthorizer(String setting) {
+        checkState(authorizer == null, "%s cannot be set when using an existing AthenzAuthorizer", setting);
     }
 
     @SuppressWarnings("unchecked")

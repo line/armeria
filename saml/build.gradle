@@ -11,3 +11,54 @@ dependencies {
     implementation libs.opensaml.soap.impl
     testImplementation libs.jsoup
 }
+
+// Compile the shared sources against OpenSAML 3. Copy them into gen-src so that
+// each module has its own source roots in IDEs.
+def saml5SrcDir = project(':saml5').file('src')
+
+def useOpenSaml3 = { String line ->
+    line.replace('net.shibboleth.shared.', 'net.shibboleth.utilities.java.support.')
+        // Restore the type arguments for OpenSAML 3's generic MessageContext.
+        .replaceAll(/(MessageContext|static )\/\*(<[^>]*>)\*\//, '$1$2')
+}
+
+def generateSources = tasks.register('generateSources', Sync) {
+    from "${saml5SrcDir}/main/java"
+    into "${project.ext.genSrcDir}/main/java"
+    exclude '**/SamlSingleLogoutHandler.java', '**/SamlSingleSignOnHandler.java', '**/SamlVersionSupport.java'
+    // Checkstyle requires this file beside the maintained sources.
+    exclude '**/package-info.java'
+    filteringCharset = 'UTF-8'
+    filter useOpenSaml3
+    filesMatching('**/SamlServiceProviderBuilder.java') {
+        filter { String line ->
+            if (line == 'import org.opensaml.saml.common.messaging.context.SAMLBindingContext;') {
+                return line + '\nimport org.opensaml.saml.saml2.core.AuthnRequest;' +
+                       '\nimport org.opensaml.saml.saml2.core.LogoutRequest;' +
+                       '\nimport org.opensaml.saml.saml2.core.Response;'
+            }
+            return line
+        }
+    }
+}
+
+def generateTestSources = tasks.register('generateTestSources', Sync) {
+    from "${saml5SrcDir}/test/java"
+    into "${project.ext.genSrcDir}/test/java"
+    filteringCharset = 'UTF-8'
+    filter useOpenSaml3
+    filesMatching('**/SamlServiceProviderTest.java') {
+        filter { String line ->
+            if (line == 'import org.opensaml.saml.saml2.core.AudienceRestriction;') {
+                return line + '\nimport org.opensaml.saml.saml2.core.AuthnRequest;'
+            }
+            return line
+        }
+    }
+}
+
+// Task-backed source directories wire generation into compilation, Checkstyle, and the published sources.
+sourceSets.main.java.srcDir(generateSources)
+sourceSets.test.java.srcDir(generateTestSources)
+
+tasks.processTestResources.from "${saml5SrcDir}/test/resources"

@@ -54,7 +54,7 @@ class AthenzInvalidPolicyDataTest {
                              .action("obtain")
                              .resource("secrets")
                              .policyConfig(new AthenzPolicyConfig(TEST_DOMAIN_NAME))
-                             .buildAuthZpeClient();
+                             .newDecorator();
             }).isInstanceOf(IllegalStateException.class)
               .hasRootCauseInstanceOf(AthenzPolicyException.class)
               .hasMessageContaining("ZTS signature validation failed");

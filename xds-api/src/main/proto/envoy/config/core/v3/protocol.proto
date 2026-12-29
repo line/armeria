@@ -16,6 +16,8 @@ import "udpa/annotations/status.proto";
 import "udpa/annotations/versioning.proto";
 import "validate/validate.proto";
 
+import "armeria/xds/supported.proto";
+
 option java_package = "io.envoyproxy.envoy.config.core.v3";
 option java_outer_classname = "ProtocolProto";
 option java_multiple_files = true;
@@ -187,6 +189,10 @@ message UpstreamHttpProtocolOptions {
   //
   // See :ref:`SNI configuration <start_quick_start_securing_sni_client>` for details on how this
   // interacts with other validation options.
+  option (armeria.xds.supported.field) = {
+      number: 1,
+      since: "1.44.0"
+  };
   bool auto_sni = 1;
 
   // Automatic validate upstream presented certificate for new upstream connections based on the

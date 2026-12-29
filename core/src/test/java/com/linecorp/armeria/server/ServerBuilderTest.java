@@ -687,6 +687,42 @@ class ServerBuilderTest {
     }
 
     @Test
+    void maxConnectionAgeJitterRate() {
+        final ServerConfig config = Server.builder()
+                                          .service("/", (ctx, req) -> HttpResponse.of(HttpStatus.OK))
+                                          .maxConnectionAgeJitterRate(0.1)
+                                          .build()
+                                          .config();
+
+        assertThat(config.maxConnectionAgeJitterRate()).isEqualTo(0.1);
+    }
+
+    @Test
+    void maxConnectionAgeJitterRateDefaultsToFlag() {
+        final ServerConfig config = Server.builder()
+                                          .service("/", (ctx, req) -> HttpResponse.of(HttpStatus.OK))
+                                          .build()
+                                          .config();
+
+        assertThat(config.maxConnectionAgeJitterRate())
+                .isEqualTo(Flags.defaultMaxServerConnectionAgeJitterRate())
+                .isEqualTo(0.1);
+    }
+
+    @Test
+    void invalidMaxConnectionAgeJitterRate() {
+        assertThatThrownBy(() -> Server.builder().maxConnectionAgeJitterRate(-0.1))
+                .isInstanceOf(IllegalArgumentException.class)
+                .hasMessageContaining("expected: >= 0.0 and <= 1.0");
+        assertThatThrownBy(() -> Server.builder().maxConnectionAgeJitterRate(1.1))
+                .isInstanceOf(IllegalArgumentException.class)
+                .hasMessageContaining("expected: >= 0.0 and <= 1.0");
+        assertThatThrownBy(() -> Server.builder().maxConnectionAgeJitterRate(Double.NaN))
+                .isInstanceOf(IllegalArgumentException.class)
+                .hasMessageContaining("expected: >= 0.0 and <= 1.0");
+    }
+
+    @Test
     void defaultTcpUserTimeoutApplied() {
         assumeThat(Flags.transportType()).isEqualTo(TransportType.EPOLL);
 
@@ -900,5 +936,29 @@ class ServerBuilderTest {
         })
                 .isInstanceOf(NullPointerException.class)
                 .hasMessageContaining("bossGroupFactory");
+    }
+
+    @Test
+    void bossGroupFactoryGracefulShutdown() {
+        try (Server server = Server
+                .builder()
+                .http(0)
+                .service("/", (ctx, req) -> HttpResponse.of(HttpStatus.OK))
+                .bossGroupFactory(threadName -> EventLoopGroups
+                        .builder()
+                        .numThreads(1)
+                        .threadFactory(ThreadFactories.newThreadFactory(threadName, false))
+                        .gracefulShutdown(Duration.ZERO, Duration.ZERO)
+                        .build())
+                .build()) {
+            server.start().join();
+
+            final long startTimeNanos = System.nanoTime();
+            server.stop().join();
+            final Duration elapsed = Duration.ofNanos(System.nanoTime() - startTimeNanos);
+
+            // Netty's default graceful shutdown quiet period is 2 seconds.
+            assertThat(elapsed).isLessThan(Duration.ofSeconds(1));
+        }
     }
 }

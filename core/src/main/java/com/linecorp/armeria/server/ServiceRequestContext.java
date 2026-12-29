@@ -27,6 +27,7 @@ import java.net.URI;
 import java.time.Duration;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.TimeUnit;
 import java.util.function.Consumer;
@@ -265,7 +266,7 @@ public interface ServiceRequestContext extends RequestContext {
     ServiceConfig config();
 
     /**
-     * Finds the {@link HttpService} of the specified {@link Class} within the decorators or the service
+     * Finds the service of the specified {@link Class} within the decorators or the service
      * handling the current {@link Request}. This method is particularly useful when attempting to finding a
      * dynamic decorator set using {@link ServerBuilder#decorator(DecoratingHttpServiceFunction)} or
      * {@link ServerBuilder#decorator(Route, DecoratingHttpServiceFunction)}.
@@ -275,7 +276,16 @@ public interface ServiceRequestContext extends RequestContext {
      */
     @UnstableApi
     @Nullable
-    <T extends HttpService> T findService(Class<? extends T> serviceClass);
+    <T> T findService(Class<? extends T> serviceClass);
+
+    /**
+     * Returns the {@link Set} of {@link TransientServiceOption}s that are enabled for the current
+     * {@link Request}, i.e. the {@link TransientServiceOption}s of the {@link TransientService} found by
+     * {@link #findService(Class)}. If no {@link TransientService} is found,
+     * {@link TransientServiceOption#allOf()} is returned.
+     */
+    @UnstableApi
+    Set<TransientServiceOption> transientServiceOptions();
 
     /**
      * Returns the {@link RoutingContext} used to find the {@link Service}.

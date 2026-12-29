@@ -17,13 +17,13 @@
 package com.linecorp.armeria.client.endpoint;
 
 import java.util.List;
+import java.util.concurrent.locks.Lock;
 
 import com.linecorp.armeria.client.ClientRequestContext;
 import com.linecorp.armeria.client.Endpoint;
 import com.linecorp.armeria.common.annotation.Nullable;
 import com.linecorp.armeria.common.loadbalancer.LoadBalancer;
 import com.linecorp.armeria.common.util.ListenableAsyncCloseable;
-import com.linecorp.armeria.internal.common.util.ReentrantShortLock;
 
 final class DefaultEndpointSelector<T extends LoadBalancer<Endpoint, ClientRequestContext>>
         extends AbstractEndpointSelector {
@@ -32,7 +32,6 @@ final class DefaultEndpointSelector<T extends LoadBalancer<Endpoint, ClientReque
     @Nullable
     private volatile T loadBalancer;
     private boolean closed;
-    private final ReentrantShortLock lock = new ReentrantShortLock();
 
     DefaultEndpointSelector(EndpointGroup endpointGroup,
                             LoadBalancerFactory<T> loadBalancerFactory) {
@@ -40,6 +39,7 @@ final class DefaultEndpointSelector<T extends LoadBalancer<Endpoint, ClientReque
         this.loadBalancerFactory = loadBalancerFactory;
         if (endpointGroup instanceof ListenableAsyncCloseable) {
             ((ListenableAsyncCloseable) endpointGroup).whenClosed().thenAccept(unused -> {
+                final Lock lock = endpointUpdateLock();
                 lock.lock();
                 try {
                     closed = true;
@@ -57,14 +57,8 @@ final class DefaultEndpointSelector<T extends LoadBalancer<Endpoint, ClientReque
 
     @Override
     protected void updateNewEndpoints(List<Endpoint> endpoints) {
-        lock.lock();
-        try {
-            if (closed) {
-                return;
-            }
+        if (!closed) {
             loadBalancer = loadBalancerFactory.newLoadBalancer(loadBalancer, endpoints);
-        } finally {
-            lock.unlock();
         }
     }
 

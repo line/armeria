@@ -51,6 +51,7 @@ import com.linecorp.armeria.common.outlier.OutlierRule;
 import com.linecorp.armeria.common.stream.CancelledSubscriptionException;
 import com.linecorp.armeria.common.stream.SubscriptionOption;
 import com.linecorp.armeria.common.util.SafeCloseable;
+import com.linecorp.armeria.common.util.UnmodifiableFuture;
 import com.linecorp.armeria.internal.client.DecodedHttpResponse;
 import com.linecorp.armeria.internal.client.HttpSession;
 import com.linecorp.armeria.internal.client.PooledChannel;
@@ -289,6 +290,40 @@ final class HttpSessionHandler extends ChannelDuplexHandler implements HttpSessi
 
     private boolean isWebSocket() {
         return serializationFormat == SerializationFormat.WS;
+    }
+
+    /**
+     * Returns whether the connection of the specified {@link Channel} can stay open until its replacement is
+     * established when it retires.
+     */
+    static boolean canBeReplaced(Channel channel) {
+        final HttpSessionHandler sessionHandler = channel.pipeline().get(HttpSessionHandler.class);
+        // A WebSocket connection is never shared, so its replacement would never be used.
+        return sessionHandler != null && sessionHandler.sessionPromise.isSuccess() &&
+               Boolean.TRUE.equals(sessionHandler.isAcquirable) &&
+               !sessionHandler.isWebSocket();
+    }
+
+    /**
+     * Opens a new connection to the same endpoint as the specified {@link Channel}, so that requests move to
+     * it before this connection retires.
+     */
+    static CompletableFuture<Void> connectReplacement(Channel channel) {
+        assert channel.eventLoop().inEventLoop();
+        final HttpSessionHandler sessionHandler = channel.pipeline().get(HttpSessionHandler.class);
+        if (sessionHandler == null || !sessionHandler.sessionPromise.isSuccess() ||
+            !sessionHandler.isAcquirable()) {
+            return UnmodifiableFuture.exceptionallyCompletedFuture(ClosedSessionException.get());
+        }
+        return sessionHandler.channelPool.connectReplacement(sessionHandler.desiredProtocol,
+                                                             sessionHandler.serializationFormat,
+                                                             sessionHandler.poolKey);
+    }
+
+    @Override
+    public void decrementNumUnfinishedResponses() {
+        assert responseDecoder != null;
+        responseDecoder.decrementUnfinishedResponses();
     }
 
     @Override
