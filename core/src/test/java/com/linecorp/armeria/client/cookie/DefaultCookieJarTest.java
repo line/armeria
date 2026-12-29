@@ -22,6 +22,8 @@ import static org.awaitility.Awaitility.await;
 import java.net.URI;
 
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.CsvSource;
 
 import com.linecorp.armeria.common.Cookie;
 import com.linecorp.armeria.common.CookieBuilder;
@@ -165,6 +167,35 @@ class DefaultCookieJarTest {
         assertThat(cookieJar.get(foo)).hasSize(1);
         cookieJar.set(foo, Cookies.of(Cookie.secureBuilder("name", "value").maxAge(-1).build()));
         assertThat(cookieJar.get(foo)).isEmpty();
+    }
+
+    // The jar does not iterate cookies in insertion order, so each cookie takes both roles.
+    @ParameterizedTest
+    @CsvSource({ "name1, name2", "name2, name1" })
+    void expiredCookieDoesNotHideOthers(String expiredName, String validName) {
+        final URI foo = URI.create("https://foo.com");
+        final CookieJar cookieJar = new DefaultCookieJar();
+
+        cookieJar.set(foo, Cookies.of(Cookie.secureBuilder(expiredName, "value").maxAge(1).build(),
+                                      Cookie.ofSecure(validName, "value")),
+                      System.currentTimeMillis() - 10_000);
+
+        assertThat(cookieJar.get(foo)).containsExactly(
+                Cookie.secureBuilder(validName, "value").domain("foo.com").path("/").build());
+    }
+
+    @ParameterizedTest
+    @CsvSource({ "name1, name2", "name2, name1" })
+    void removedCookieDoesNotHideOthers(String removedName, String validName) {
+        final URI foo = URI.create("https://foo.com");
+        final CookieJar cookieJar = new DefaultCookieJar();
+
+        cookieJar.set(foo, Cookies.of(Cookie.ofSecure(removedName, "value"),
+                                      Cookie.ofSecure(validName, "value")));
+        cookieJar.set(foo, Cookies.of(Cookie.secureBuilder(removedName, "value").maxAge(0).build()));
+
+        assertThat(cookieJar.get(foo)).containsExactly(
+                Cookie.secureBuilder(validName, "value").domain("foo.com").path("/").build());
     }
 
     @Test
