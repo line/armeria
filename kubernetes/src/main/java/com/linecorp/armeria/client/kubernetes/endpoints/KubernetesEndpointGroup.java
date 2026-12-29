@@ -25,13 +25,13 @@ import java.util.List;
 import java.util.Map;
 import java.util.Objects;
 import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.ScheduledExecutorService;
 import java.util.concurrent.ScheduledFuture;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicIntegerFieldUpdater;
 import java.util.function.Function;
 
-import org.jctools.maps.NonBlockingHashMap;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
@@ -256,13 +256,13 @@ public final class KubernetesEndpointGroup extends DynamicEndpointGroup {
     private final KubernetesEndpointMode mode;
 
     // NODE_PORT mode maps
-    private final Map<String, Pod> podMap = new NonBlockingHashMap<>();
-    private final Map<String, NodeAndIp> nodeMap = new NonBlockingHashMap<>();
+    private final Map<String, Pod> podMap = new ConcurrentHashMap<>();
+    private final Map<String, NodeAndIp> nodeMap = new ConcurrentHashMap<>();
     @Nullable
     private volatile Integer nodePort;
 
     // POD mode map
-    private final Map<String, Endpoint> podToEndpoint = new NonBlockingHashMap<>();
+    private final Map<String, Endpoint> podToEndpoint = new ConcurrentHashMap<>();
 
     @Nullable
     private volatile Service service;
