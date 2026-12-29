@@ -44,7 +44,6 @@ import com.google.common.base.Strings;
 
 import com.linecorp.armeria.client.WebClient;
 import com.linecorp.armeria.common.AggregatedHttpResponse;
-import com.linecorp.armeria.common.ByteBufAccessMode;
 import com.linecorp.armeria.common.HttpData;
 import com.linecorp.armeria.common.HttpHeaders;
 import com.linecorp.armeria.common.HttpResponse;
@@ -59,8 +58,7 @@ import io.netty.buffer.ByteBuf;
 import io.netty.buffer.ByteBufAllocator;
 
 /**
- * Makes sure the pooled buffer of a {@link FileService} cache entry outlives the responses that are still
- * serving it, and is released once they are done.
+ * Verifies that cached content stays readable across concurrent cache and service replacements.
  */
 class FileServiceCacheRaceTest {
 
@@ -82,8 +80,7 @@ class FileServiceCacheRaceTest {
 
     /**
      * When many requests hit the same path while the entry cache is still empty, they all miss the cache and
-     * each of them stores its own aggregated file. Every store but the last one is evicted as a replacement,
-     * and an evicted buffer must not be released while a response is still about to read it.
+     * each of them stores its own aggregated file. Responses must survive concurrent replacements.
      */
     @RepeatedTest(4)
     void concurrentColdCacheMissesAreServedIntact() {
@@ -93,13 +90,9 @@ class FileServiceCacheRaceTest {
         vfs.gateAggregations(CONCURRENCY);
         try (TestServer server = TestServer.of(FileService.of(vfs))) {
             assertAllServedIntact(server.client(), "/foo.html", FOO_CONTENT);
-            // Every request aggregated its own file, so every store but the last was a replacement.
-            assertThat(vfs.aggregatedBufs).hasSize(CONCURRENCY);
-            // Keeping the replaced entries alive must not turn into a leak: only the entry that is still
-            // mapped survives, and every buffer it replaced is released.
-            await().untilAsserted(() -> assertThat(vfs.aggregatedBufs)
-                    .filteredOn(buf -> buf.refCnt() == 0)
-                    .hasSize(CONCURRENCY - 1));
+            // A subsequent hit must reuse the last entry.
+            assertServedIntact(server.client().get("/foo.html").aggregate().join(), FOO_CONTENT);
+            assertThat(vfs.contents).hasSize(CONCURRENCY).noneMatch(HttpData::isPooled);
         }
     }
 
@@ -116,7 +109,6 @@ class FileServiceCacheRaceTest {
                                                           .build())) {
             final WebClient client = server.client();
             assertServedIntact(client.get("/foo.html").aggregate().join(), FOO_CONTENT);
-            final ByteBuf oldBuf = vfs.aggregatedBufs.get(0);
 
             final BlockingPoint blockingPoint = vfs.blockNextToHttpFile();
             final CompletableFuture<AggregatedHttpResponse> oldResponse =
@@ -124,20 +116,17 @@ class FileServiceCacheRaceTest {
             blockingPoint.awaitEntered();
             try {
                 assertServedIntact(client.get("/bar.html").aggregate().join(), BAR_CONTENT);
-                final int aggregationsBeforeEviction = vfs.aggregatedBufs.size();
+                final int aggregationsBeforeEviction = vfs.contents.size();
                 // Caffeine evicts on its own maintenance thread, so wait until '/foo.html' really left the
                 // cache: it is gone once a fresh request has to aggregate the file again.
                 await().untilAsserted(() -> {
                     client.get("/foo.html").aggregate().join();
-                    assertThat(vfs.aggregatedBufs).hasSizeGreaterThan(aggregationsBeforeEviction);
+                    assertThat(vfs.contents).hasSizeGreaterThan(aggregationsBeforeEviction);
                 });
-                // Eviction released the cache ownership, but oldResponse still owns the old content.
-                assertThat(oldBuf.refCnt()).isPositive();
             } finally {
                 blockingPoint.resume();
             }
             assertServedIntact(oldResponse.join(), FOO_CONTENT);
-            await().untilAsserted(() -> assertThat(oldBuf.refCnt()).isZero());
         }
     }
 
@@ -151,7 +140,6 @@ class FileServiceCacheRaceTest {
         try (TestServer server = TestServer.of(FileService.builder(vfs).build())) {
             final WebClient client = server.client();
             assertServedIntact(client.get("/foo.html").aggregate().join(), FOO_CONTENT);
-            final ByteBuf oldBuf = vfs.aggregatedBufs.get(0);
 
             final BlockingPoint blockingPoint = vfs.blockNextToHttpFile();
             final CompletableFuture<AggregatedHttpResponse> oldResponse =
@@ -164,37 +152,59 @@ class FileServiceCacheRaceTest {
                 Files.setLastModifiedTime(fooPath, FileTime.fromMillis(oldLastModifiedMillis + 5000));
 
                 assertServedIntact(client.get("/foo.html").aggregate().join(), BAR_CONTENT);
-                // Invalidation released the cache ownership, but oldResponse still owns the old content.
-                assertThat(oldBuf.refCnt()).isPositive();
             } finally {
                 blockingPoint.resume();
             }
             assertServedIntact(oldResponse.join(), FOO_CONTENT);
-            await().untilAsserted(() -> assertThat(oldBuf.refCnt()).isZero());
         }
     }
 
-    /**
-     * Keeping an evicted entry alive must not turn into a leak: once nothing is serving it any more, its
-     * pooled buffer has to be released.
-     */
     @Test
-    void evictedCacheEntryIsReleased() {
+    void replacingServiceDoesNotLeavePooledContentOrInterruptPendingReads() {
         final RecordingHttpVfs vfs = new RecordingHttpVfs(HttpVfs.of(tmpDir));
-        try (TestServer server = TestServer.of(FileService.builder(vfs)
-                                                          .entryCacheSpec("maximumSize=1")
-                                                          .build())) {
+        try (TestServer server = TestServer.of(FileService.of(vfs))) {
             final WebClient client = server.client();
-            assertThat(client.get("/foo.html").aggregate().join().contentUtf8()).isEqualTo(FOO_CONTENT);
-            assertThat(vfs.aggregatedBufs).hasSize(1);
-            final ByteBuf fooBuf = vfs.aggregatedBufs.get(0);
-            // The cache owns the buffer as long as the entry is mapped.
-            assertThat(fooBuf.refCnt()).isPositive();
-
-            // Evict 'foo.html' by caching 'bar.html'.
-            assertThat(client.get("/bar.html").aggregate().join().contentUtf8()).isEqualTo(BAR_CONTENT);
-            await().untilAsserted(() -> assertThat(fooBuf.refCnt()).isZero());
+            assertServedIntact(client.get("/foo.html").aggregate().join(), FOO_CONTENT);
+            final BlockingPoint point = vfs.blockNextToHttpFile();
+            final CompletableFuture<AggregatedHttpResponse> pending = client.get("/foo.html").aggregate();
+            point.awaitEntered();
+            try {
+                server.server.reconfigure(sb -> sb.serviceUnder("/", FileService.of(tmpDir)));
+                assertServedIntact(client.get("/bar.html").aggregate().join(), BAR_CONTENT);
+                assertThat(vfs.contents).hasSize(1).noneMatch(HttpData::isPooled);
+            } finally {
+                point.resume();
+            }
+            assertServedIntact(pending.join(), FOO_CONTENT);
         }
+    }
+
+    @Test
+    void sharedPooledFileRemainsOwnedByTheVfs() {
+        final ByteBuf buf = ByteBufAllocator.DEFAULT.buffer().writeBytes(FOO_CONTENT.getBytes(UTF_8));
+        try (HttpData content = HttpData.wrap(buf)) {
+            final HttpFile file = HttpFile.of(content);
+            final HttpVfs vfs = new AbstractHttpVfs() {
+                @Deprecated
+                @Override
+                public HttpFile get(Executor fileReadExecutor, String path, Clock clock,
+                                    @Nullable String contentEncoding, HttpHeaders additionalHeaders) {
+                    return file;
+                }
+
+                @Override
+                public String meterTag() {
+                    return "shared";
+                }
+            };
+            try (TestServer server = TestServer.of(FileService.of(vfs))) {
+                final WebClient client = server.client();
+                assertServedIntact(client.get("/foo.html").aggregate().join(), FOO_CONTENT);
+                assertServedIntact(client.get("/foo.html").aggregate().join(), FOO_CONTENT);
+            }
+            assertThat(buf.refCnt()).isOne();
+        }
+        assertThat(buf.refCnt()).isZero();
     }
 
     /**
@@ -239,14 +249,10 @@ class FileServiceCacheRaceTest {
         }
     }
 
-    /**
-     * Remembers the pooled buffer of every file it aggregated, so that a test can tell whether the buffer
-     * was released.
-     */
     private static final class RecordingHttpVfs implements HttpVfs {
 
         private final HttpVfs delegate;
-        final List<ByteBuf> aggregatedBufs = new CopyOnWriteArrayList<>();
+        final List<HttpData> contents = new CopyOnWriteArrayList<>();
         private final AtomicReference<BlockingPoint> nextToHttpFile = new AtomicReference<>();
         private final AtomicReference<Gate> aggregationGate = new AtomicReference<>();
 
@@ -322,17 +328,10 @@ class FileServiceCacheRaceTest {
 
             @Override
             public CompletableFuture<AggregatedHttpFile> aggregate(Executor fileReadExecutor) {
-                return delegate.aggregate(fileReadExecutor);
-            }
-
-            @Override
-            public CompletableFuture<AggregatedHttpFile> aggregateWithPooledObjects(
-                    Executor fileReadExecutor, ByteBufAllocator alloc) {
-                return delegate.aggregateWithPooledObjects(fileReadExecutor, alloc).thenCompose(agg -> {
+                return delegate.aggregate(fileReadExecutor).thenCompose(agg -> {
                     final HttpData content = agg.content();
-                    if (content != null && content.isPooled()) {
-                        // A duplicate shares the reference count with the original buffer.
-                        aggregatedBufs.add(content.byteBuf(ByteBufAccessMode.DUPLICATE));
+                    if (content != null) {
+                        contents.add(content);
                     }
                     final AggregatedHttpFile file = new BlockingAggregatedHttpFile(agg);
                     final Gate gate = aggregationGate.get();
@@ -343,6 +342,12 @@ class FileServiceCacheRaceTest {
                     // instead of serially on whichever thread opened the gate.
                     return gate.arrive().thenApplyAsync(unused -> file, fileReadExecutor);
                 });
+            }
+
+            @Override
+            public CompletableFuture<AggregatedHttpFile> aggregateWithPooledObjects(
+                    Executor fileReadExecutor, ByteBufAllocator alloc) {
+                throw new AssertionError("FileService must not cache pooled content");
             }
 
             @Override

@@ -36,8 +36,6 @@ import org.slf4j.LoggerFactory;
 
 import com.github.benmanes.caffeine.cache.Cache;
 import com.github.benmanes.caffeine.cache.Caffeine;
-import com.github.benmanes.caffeine.cache.RemovalListener;
-import com.google.common.base.MoreObjects;
 import com.google.common.base.Splitter;
 import com.google.common.collect.Sets;
 
@@ -46,7 +44,6 @@ import com.linecorp.armeria.common.HttpHeaderNames;
 import com.linecorp.armeria.common.HttpRequest;
 import com.linecorp.armeria.common.HttpResponse;
 import com.linecorp.armeria.common.MediaType;
-import com.linecorp.armeria.common.ResponseHeaders;
 import com.linecorp.armeria.common.annotation.Nullable;
 import com.linecorp.armeria.common.encoding.StreamDecoder;
 import com.linecorp.armeria.common.encoding.StreamDecoderFactory;
@@ -61,6 +58,7 @@ import com.linecorp.armeria.server.Route;
 import com.linecorp.armeria.server.ServiceConfig;
 import com.linecorp.armeria.server.ServiceRequestContext;
 import com.linecorp.armeria.server.encoding.EncodingService;
+import com.linecorp.armeria.unsafe.PooledObjects;
 
 import io.micrometer.core.instrument.MeterRegistry;
 import io.netty.buffer.ByteBufAllocator;
@@ -137,28 +135,12 @@ public final class FileService extends AbstractHttpService {
     private final FileServiceConfig config;
 
     @Nullable
-    private final Cache<PathAndEncoding, CachedHttpFile> cache;
+    private final Cache<PathAndEncoding, AggregatedHttpFile> cache;
 
     FileService(FileServiceConfig config) {
         this.config = requireNonNull(config, "config");
         final String cacheSpec = config.entryCacheSpec();
-        if (cacheSpec != null) {
-            cache = newCache(cacheSpec);
-        } else {
-            cache = null;
-        }
-    }
-
-    private static Cache<PathAndEncoding, CachedHttpFile> newCache(String cacheSpec) {
-        final Caffeine<Object, Object> b = Caffeine.from(cacheSpec);
-        b.recordStats()
-         .removalListener((RemovalListener<PathAndEncoding, CachedHttpFile>) (key, value, cause) -> {
-             if (value != null) {
-                 // The cache is no longer an owner. A request still serving the entry keeps it alive.
-                 value.release();
-             }
-         });
-        return b.build();
+        cache = cacheSpec != null ? Caffeine.from(cacheSpec).recordStats().build() : null;
     }
 
     @Override
@@ -358,16 +340,6 @@ public final class FileService extends AbstractHttpService {
                     logger.warn("{} Failed to cache a file: {}", ctx, uncachedFile, Exceptions.peel(cause));
                     return uncachedFile;
                 }
-                if (file instanceof CachedHttpFile) {
-                    // Give up the ownership 'getOrCache()' handed to this request.
-                    ctx.log().whenComplete().thenRun(((CachedHttpFile) file)::release);
-                } else {
-                    // A decompressed file that grew beyond the cache limit is owned only by this request.
-                    final HttpData content = file.content();
-                    if (content != null) {
-                        ctx.log().whenComplete().thenRun(content::close);
-                    }
-                }
                 return file.toHttpFile();
             });
         });
@@ -380,19 +352,17 @@ public final class FileService extends AbstractHttpService {
                                                              PathAndEncoding pathAndEncoding,
                                                              HttpFile uncachedFile) {
         assert cache != null;
-        final CachedHttpFile cachedFile = cache.getIfPresent(pathAndEncoding);
+        final AggregatedHttpFile cachedFile = cache.getIfPresent(pathAndEncoding);
         if (cachedFile != null) {
             final HttpFileAttributes cachedAttrs = cachedFile.attributes();
             assert cachedAttrs != null;
             if (!cachedAttrs.equals(uncachedAttrs)) {
                 // Cache hit, but the cached file is out of date. Replace the old entry from the cache.
                 cache.invalidate(pathAndEncoding);
-            } else if (cachedFile.tryRetain()) {
+            } else {
                 // Cache hit, and the cached file is up-to-date.
                 return UnmodifiableFuture.completedFuture(cachedFile);
             }
-            // Otherwise the entry was evicted and released after the lookup above, which
-            // means it is gone from the cache already.
         }
 
         // Cache miss. Add a new entry to the cache.
@@ -468,31 +438,25 @@ public final class FileService extends AbstractHttpService {
             @Nullable ContentEncoding encoding, boolean decompress) {
 
         assert cache != null;
-        final Executor executor = ctx.blockingTaskExecutor();
-        final ByteBufAllocator alloc = ctx.alloc();
-
-        return uncachedFile.aggregateWithPooledObjects(executor, alloc).thenApply(aggregated -> {
+        // Discarding a FileService does not trigger removal notifications for its cache entries.
+        return uncachedFile.aggregate(ctx.blockingTaskExecutor()).thenApply(aggregated -> {
             if (decompress && encoding != null) {
                 assert aggregated instanceof HttpDataFile;
-                aggregated = decompress((HttpDataFile) aggregated, encoding, alloc);
-                final HttpFileAttributes attrs = aggregated.attributes();
-                assert attrs != null;
-                if (attrs.length() > config.maxCacheEntrySizeBytes()) {
-                    // Invalidate the cache just in case the file was small previously.
-                    cache.invalidate(pathAndEncoding);
-                    return aggregated;
-                }
+                aggregated = decompress(ctx, (HttpDataFile) aggregated, encoding);
             }
 
-            // Owned by the cache it is published into and by the request it is returned to.
-            final CachedHttpFile cachedHttpFile = new CachedHttpFile(aggregated);
-            cache.put(pathAndEncoding, cachedHttpFile);
-            return cachedHttpFile;
+            final HttpData content = aggregated.content();
+            if (content != null && !content.isPooled() && content.length() <= config.maxCacheEntrySizeBytes()) {
+                cache.put(pathAndEncoding, aggregated);
+            } else {
+                cache.invalidate(pathAndEncoding);
+            }
+            return aggregated;
         });
     }
 
-    private static HttpDataFile decompress(HttpDataFile compressed, ContentEncoding encoding,
-                                           ByteBufAllocator alloc) {
+    private HttpDataFile decompress(ServiceRequestContext ctx, HttpDataFile compressed,
+                                    ContentEncoding encoding) {
 
         @Nullable
         final HttpData content = compressed.content();
@@ -500,14 +464,42 @@ public final class FileService extends AbstractHttpService {
             return compressed;
         }
 
+        final ByteBufAllocator alloc = ctx.alloc();
         final StreamDecoder decoder = encoding.decoderFactory.newDecoder(alloc);
-        final HttpData decoded = aggregateData(decoder.decode(content), decoder.finish(), alloc);
+        final HttpData first;
+        try {
+            // The decoder consumes its input, but the VFS may reuse the compressed file.
+            first = decoder.decode(HttpData.wrap(content.array()));
+        } catch (Throwable cause) {
+            try {
+                decoder.finish().close();
+            } catch (Throwable suppressed) {
+                cause.addSuppressed(suppressed);
+            }
+            throw cause;
+        }
+        final HttpData last;
+        try {
+            last = decoder.finish();
+        } catch (Throwable cause) {
+            first.close();
+            throw cause;
+        }
+        final HttpData decoded = aggregateData(first, last, alloc);
+        final HttpData data;
+        if (decoded.length() <= config.maxCacheEntrySizeBytes()) {
+            data = PooledObjects.copyAndClose(decoded);
+        } else {
+            // Only this request owns the oversized decompressed content.
+            ctx.log().whenComplete().thenRun(decoded::close);
+            data = decoded;
+        }
 
         final HttpFileAttributes attributes = compressed.attributes();
 
         // Rebuild an AggregatedHttpFile with a decompressed content.
         final AggregatedHttpFileBuilder builder =
-                AggregatedHttpFile.builder(decoded, attributes.lastModifiedMillis());
+                AggregatedHttpFile.builder(data, attributes.lastModifiedMillis());
         builder.clock(compressed.clock());
         builder.date(compressed.isDateEnabled());
         builder.lastModified(compressed.isLastModifiedEnabled());
@@ -634,74 +626,6 @@ public final class FileService extends AbstractHttpService {
         @Override
         public int hashCode() {
             return path.hashCode() * 31 + Objects.hashCode(contentEncoding);
-        }
-    }
-
-    private static final class CachedHttpFile implements AggregatedHttpFile {
-
-        private final AggregatedHttpFile delegate;
-        // The number of owners that still need the content, each of which calls 'release()' once:
-        //  - the cache, when the entry is evicted or replaced (see the removal listener)
-        //  - every request serving the entry, when its request log completes
-        // A new entry starts at 2 because 'cache()' publishes it and serves it at the same time.
-        // Reaching 0 closes the content for good, as 'tryRetain()' never raises the count back up.
-        private long refCnt = 2;
-
-        private CachedHttpFile(AggregatedHttpFile delegate) {
-            this.delegate = delegate;
-        }
-
-        // Returns false if the content was closed between the cache lookup and this call, in which
-        // case the caller has to fall back to a fresh entry.
-        synchronized boolean tryRetain() {
-            if (refCnt == 0) {
-                return false;
-            }
-            refCnt++;
-            return true;
-        }
-
-        synchronized void release() {
-            if (refCnt == 0) {
-                throw new IllegalStateException("released already");
-            }
-            if (--refCnt == 0) {
-                final HttpData content = delegate.content();
-                if (content != null) {
-                    content.close();
-                }
-            }
-        }
-
-        @Nullable
-        @Override
-        public HttpFileAttributes attributes() {
-            return delegate.attributes();
-        }
-
-        @Nullable
-        @Override
-        public ResponseHeaders headers() {
-            return delegate.headers();
-        }
-
-        @Nullable
-        @Override
-        public HttpData content() {
-            return delegate.content();
-        }
-
-        @Override
-        public HttpFile toHttpFile() {
-            return delegate.toHttpFile();
-        }
-
-        @Override
-        public synchronized String toString() {
-            return MoreObjects.toStringHelper(this)
-                              .add("delegate", delegate)
-                              .add("refCnt", refCnt)
-                              .toString();
         }
     }
 }
