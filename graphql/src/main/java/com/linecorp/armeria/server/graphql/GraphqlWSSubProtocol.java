@@ -20,10 +20,10 @@ import static com.linecorp.armeria.internal.common.websocket.WebSocketUtil.maybe
 import static java.util.Collections.emptyList;
 
 import java.util.Collections;
-import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.ConcurrentHashMap;
 import java.util.function.Function;
 import java.util.stream.Collectors;
 
@@ -59,7 +59,8 @@ class GraphqlWSSubProtocol {
     private static final Logger logger = LoggerFactory.getLogger(GraphqlWSSubProtocol.class);
     private static final ObjectMapper mapper = new ObjectMapper();
 
-    private Map<String, ExecutionResultSubscriber> graphqlSubscriptions = new HashMap<>();
+    private final Map<String, ExecutionResultSubscriber> graphqlSubscriptions = new ConcurrentHashMap<>();
+    private boolean cancelling;
 
     private static final TypeReference<Map<String, Object>> JSON_MAP =
             new TypeReference<Map<String, Object>>() {};
@@ -280,15 +281,19 @@ class GraphqlWSSubProtocol {
     }
 
     void cancel() {
-        if (graphqlSubscriptions.isEmpty()) {
+        // Cancelling one subscription can synchronously complete another and re-enter cancel().
+        if (cancelling || graphqlSubscriptions.isEmpty()) {
             return;
         }
 
-        // Cancelling one subscription can synchronously complete another and re-enter cancel().
-        final Map<String, ExecutionResultSubscriber> subscriptions = graphqlSubscriptions;
-        graphqlSubscriptions = new HashMap<>();
-        for (ExecutionResultSubscriber subscriber : subscriptions.values()) {
-            subscriber.setCompleted();
+        cancelling = true;
+        try {
+            for (ExecutionResultSubscriber subscriber : graphqlSubscriptions.values()) {
+                subscriber.setCompleted();
+            }
+            graphqlSubscriptions.clear();
+        } finally {
+            cancelling = false;
         }
     }
 

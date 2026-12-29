@@ -98,11 +98,10 @@ final class ExecutionResultSubscriber implements Subscriber<ExecutionResult> {
     }
 
     public void setCompleted() {
-        final Subscription current = subscription;
-        subscription = NoopSubscription.get();
-        if (current != null) {
-            current.cancel();
+        if (subscription == null) {
+            subscription = NoopSubscription.get();
         }
+        subscription.cancel();
     }
 
     private void requestMore() {

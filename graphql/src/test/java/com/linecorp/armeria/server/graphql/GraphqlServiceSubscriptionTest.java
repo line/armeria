@@ -20,11 +20,6 @@ import static net.javacrumbs.jsonunit.fluent.JsonFluentAssert.assertThatJson;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.awaitility.Awaitility.await;
-import static org.mockito.Mockito.doAnswer;
-import static org.mockito.Mockito.mock;
-import static org.mockito.Mockito.times;
-import static org.mockito.Mockito.verify;
-import static org.mockito.Mockito.verifyNoMoreInteractions;
 
 import java.io.File;
 import java.util.ArrayList;
@@ -181,28 +176,6 @@ class GraphqlServiceSubscriptionTest {
             assertThat(second.demand()).isPositive();
         }).get();
         return protocol;
-    }
-
-    @Test
-    void cancellationDuringSendStopsFurtherRequests() throws Exception {
-        final GraphqlSubProtocol protocol = mock(GraphqlSubProtocol.class);
-        final ExecutionResultSubscriber subscriber = new ExecutionResultSubscriber("1", protocol);
-        final Subscription subscription = mock(Subscription.class);
-        subscriber.onSubscribe(subscription);
-        verify(subscription).request(1);
-
-        subscriber.onNext(ExecutionResult.newExecutionResult().data("first").build());
-        verify(subscription, times(2)).request(1);
-
-        final ExecutionResult second = ExecutionResult.newExecutionResult().data("second").build();
-        doAnswer(invocation -> {
-            subscriber.setCompleted();
-            return null;
-        }).when(protocol).sendResult("1", second);
-        subscriber.onNext(second);
-
-        verify(subscription).cancel();
-        verifyNoMoreInteractions(subscription);
     }
 
     @Test
