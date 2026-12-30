@@ -37,6 +37,7 @@ public enum KubernetesEndpointMode {
     /**
      * Uses {@code podIP:containerPort} for endpoints. This mode enables true client-side load balancing
      * by connecting directly to pod IPs, bypassing kube-proxy.
+     * The Kubernetes service must have a non-empty {@code spec.selector}.
      *
      * <p>This mode is intended for Armeria clients running inside the Kubernetes cluster and requires
      * RBAC permissions for {@code pods} and {@code services} only (no {@code nodes} permission needed).
