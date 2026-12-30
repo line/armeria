@@ -136,7 +136,7 @@ public abstract class AbstractServerCall<I, O> extends ServerCall<I, O> {
     private volatile boolean clientStreamClosed;
     private volatile boolean listenerClosed;
     private volatile boolean requestMessageProcessingFailed;
-    private boolean closeCalled;
+    private volatile boolean closeCalled;
 
     protected AbstractServerCall(HttpRequest req,
                                  MethodDescriptor<I, O> method,
@@ -210,6 +210,9 @@ public abstract class AbstractServerCall<I, O> extends ServerCall<I, O> {
 
     @Override
     public final void close(Status status, Metadata metadata) {
+        if (closeCalled) {
+            return;
+        }
         final Throwable cause = status.getCause();
         if (cause == null) {
             close(new ServerStatusAndMetadata(status, metadata));
@@ -229,6 +232,9 @@ public abstract class AbstractServerCall<I, O> extends ServerCall<I, O> {
     }
 
     protected final void close(Throwable exception, boolean cancelled) {
+        if (closeCalled) {
+            return;
+        }
         exceptionHandler.handle(ctx, exception).thenAccept(statusAndMetadata -> {
             close(new ServerStatusAndMetadata(statusAndMetadata.status(), statusAndMetadata.metadata(),
                                               cancelled), exception);
@@ -240,6 +246,9 @@ public abstract class AbstractServerCall<I, O> extends ServerCall<I, O> {
     }
 
     private void close(ServerStatusAndMetadata statusAndMetadata, @Nullable Throwable exception) {
+        if (closeCalled) {
+            return;
+        }
         if (ctx.eventLoop().inEventLoop()) {
             doClose(statusAndMetadata, exception);
         } else {
@@ -250,6 +259,11 @@ public abstract class AbstractServerCall<I, O> extends ServerCall<I, O> {
     }
 
     private void doClose(ServerStatusAndMetadata statusAndMetadata, @Nullable Throwable exception) {
+        if (closeCalled) {
+            // Concurrent close() calls from off-event-loop threads or async callbacks may race;
+            // ignore subsequent attempts once the call has already been closed.
+            return;
+        }
         maybeLogFailedRequestContent(exception);
         Status status = statusAndMetadata.status();
         final Metadata metadata = statusAndMetadata.metadata();
@@ -266,8 +280,6 @@ public abstract class AbstractServerCall<I, O> extends ServerCall<I, O> {
             return;
         }
 
-        checkState(!closeCalled, "call already closed. status: %s, exception: %s",
-                   status, exception);
         closeCalled = true;
 
         if (status.isOk() && method.getType().serverSendsOneMessage() && firstResponse() == null) {
