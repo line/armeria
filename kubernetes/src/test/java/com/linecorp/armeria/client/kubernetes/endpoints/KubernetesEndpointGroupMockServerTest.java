@@ -22,10 +22,13 @@ import static org.awaitility.Awaitility.await;
 
 import java.util.List;
 import java.util.Map;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicBoolean;
 
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.CsvSource;
+import org.junit.jupiter.params.provider.ValueSource;
 
 import com.google.common.collect.ImmutableList;
 import com.google.common.collect.ImmutableMap;
@@ -49,6 +52,7 @@ import io.fabric8.kubernetes.api.model.ObjectMeta;
 import io.fabric8.kubernetes.api.model.ObjectMetaBuilder;
 import io.fabric8.kubernetes.api.model.Pod;
 import io.fabric8.kubernetes.api.model.PodBuilder;
+import io.fabric8.kubernetes.api.model.PodConditionBuilder;
 import io.fabric8.kubernetes.api.model.PodSpec;
 import io.fabric8.kubernetes.api.model.PodSpecBuilder;
 import io.fabric8.kubernetes.api.model.PodStatus;
@@ -66,6 +70,7 @@ import io.fabric8.kubernetes.api.model.apps.DeploymentBuilder;
 import io.fabric8.kubernetes.api.model.apps.DeploymentSpec;
 import io.fabric8.kubernetes.api.model.apps.DeploymentSpecBuilder;
 import io.fabric8.kubernetes.client.KubernetesClient;
+import io.fabric8.kubernetes.client.dsl.Resource;
 import io.fabric8.kubernetes.client.server.mock.EnableKubernetesMockClient;
 
 @EnableKubernetesMockClient(crud = true)
@@ -429,6 +434,99 @@ class KubernetesEndpointGroupMockServerTest {
     }
 
     @Test
+    void podModePublishesUnreadyPodWhenRequestedByService() throws Exception {
+        final Service service = newService(null);
+        service.getSpec().setType("ClusterIP");
+        service.getSpec().setPublishNotReadyAddresses(true);
+        client.services().resource(service).create();
+
+        final Pod pod = withPodReadiness(newPodWithIp(newPodTemplate("nginx"), "initially-unready", "10.0.0.1"),
+                                         "False");
+        client.pods().resource(pod).create();
+
+        try (KubernetesEndpointGroup endpointGroup =
+                     KubernetesEndpointGroup.builder(client, false)
+                                            .serviceName("nginx-service")
+                                            .mode(KubernetesEndpointMode.POD)
+                                            .build()) {
+            final Endpoint endpoint = Endpoint.of("10.0.0.1", 8080);
+            assertThat(endpointGroup.whenReady().get(10, TimeUnit.SECONDS)).containsExactly(endpoint);
+
+            final Pod updatedPod = client.pods().resource(pod).editStatus(p -> withPodReadiness(p, "Unknown"));
+            await().untilAsserted(() -> {
+                assertThat(endpointGroup.endpoints()).containsExactly(endpoint);
+                assertThat(KubernetesResourceAccess.pod(endpointGroup.endpoints().get(0)))
+                        .isEqualTo(updatedPod);
+            });
+        }
+    }
+
+    @ParameterizedTest
+    @ValueSource(booleans = { true, false })
+    void podModeTracksPodReadiness(boolean allowEmptyEndpoints) throws Exception {
+        final Service service = newService(null);
+        service.getSpec().setType("ClusterIP");
+        client.services().resource(service).create();
+
+        final PodTemplateSpec template = newPodTemplate("nginx");
+        final Pod readyPod = newPodWithIp(template, "initially-ready", "10.0.0.1");
+        final Pod unreadyPod = withPodReadiness(newPodWithIp(template, "initially-unready", "10.0.0.2"),
+                                                "False");
+        final Pod podWithoutReadiness = newPodWithIp(template, "without-readiness", "10.0.0.3");
+        podWithoutReadiness.getStatus().getConditions().clear();
+        client.pods().resource(readyPod).create();
+        client.pods().resource(unreadyPod).create();
+        client.pods().resource(podWithoutReadiness).create();
+        final Resource<Pod> readyPodResource = client.pods().withName(readyPod.getMetadata().getName());
+        final Resource<Pod> unreadyPodResource = client.pods().withName(unreadyPod.getMetadata().getName());
+
+        try (KubernetesEndpointGroup endpointGroup =
+                     KubernetesEndpointGroup.builder(client, false)
+                                            .serviceName("nginx-service")
+                                            .mode(KubernetesEndpointMode.POD)
+                                            .allowEmptyEndpoints(allowEmptyEndpoints)
+                                            .build()) {
+            final Endpoint initiallyReadyEndpoint = Endpoint.of("10.0.0.1", 8080);
+            final Endpoint initiallyUnreadyEndpoint = Endpoint.of("10.0.0.2", 8080);
+            assertThat(endpointGroup.whenReady().get(10, TimeUnit.SECONDS))
+                    .containsExactly(initiallyReadyEndpoint);
+
+            // Confirm the Pod watch is receiving updates before changing readiness.
+            final Pod updatedReadyPod = readyPodResource.edit(pod -> pod.toBuilder()
+                                                                       .editMetadata()
+                                                                       .addToAnnotations("watch-ready", "true")
+                                                                       .endMetadata()
+                                                                       .build());
+            await().untilAsserted(() -> {
+                final Endpoint endpoint = endpointGroup.endpoints().get(0);
+                assertThat(KubernetesResourceAccess.pod(endpoint)).isEqualTo(updatedReadyPod);
+            });
+
+            unreadyPodResource.editStatus(pod -> withPodReadiness(pod, "True"));
+            await().untilAsserted(() -> assertThat(endpointGroup.endpoints())
+                    .containsExactlyInAnyOrder(initiallyReadyEndpoint, initiallyUnreadyEndpoint));
+
+            unreadyPodResource.editStatus(pod -> withPodReadiness(pod, "False"));
+            await().untilAsserted(() -> assertThat(endpointGroup.endpoints())
+                    .containsExactly(initiallyReadyEndpoint));
+
+            final AtomicBoolean publishedEmpty = new AtomicBoolean();
+            endpointGroup.addListener(endpoints -> {
+                if (endpoints.isEmpty()) {
+                    publishedEmpty.set(true);
+                }
+            });
+            readyPodResource.editStatus(pod -> withPodReadiness(pod, "False"));
+            // Use the next watch event to observe whether the group published an empty list.
+            unreadyPodResource.editStatus(pod -> withPodReadiness(pod, "True"));
+
+            await().untilAsserted(() -> assertThat(endpointGroup.endpoints())
+                    .containsExactly(initiallyUnreadyEndpoint));
+            assertThat(publishedEmpty.get()).isEqualTo(allowEmptyEndpoints);
+        }
+    }
+
+    @Test
     void podModeWithPortName() {
         // In POD mode, portName matches ContainerPort.name.
         final PodTemplateSpec template = newPodTemplateWithNamedPorts("nginx");
@@ -482,7 +580,7 @@ class KubernetesEndpointGroupMockServerTest {
 
         final Pod podWithIp = newPodWithIp(deployment.getSpec().getTemplate(), "pod-ready", "10.0.0.1");
         // Pod without podIP (pending state)
-        final Pod podWithoutIp = newPod(deployment.getSpec().getTemplate(), "node-1");
+        final Pod podWithoutIp = newPodWithIp(deployment.getSpec().getTemplate(), "pod-without-ip", null);
 
         client.pods().resource(podWithIp).create();
         client.pods().resource(podWithoutIp).create();
@@ -593,7 +691,7 @@ class KubernetesEndpointGroupMockServerTest {
         assertThat(KubernetesResourceAccess.node(endpoint)).isNull();
     }
 
-    private static Pod newPodWithIp(PodTemplateSpec template, String podName, String podIp) {
+    private static Pod newPodWithIp(PodTemplateSpec template, String podName, @Nullable String podIp) {
         final PodSpec spec = template.getSpec()
                                      .toBuilder()
                                      .withNodeName("dummy-node")
@@ -605,11 +703,21 @@ class KubernetesEndpointGroupMockServerTest {
         final PodStatus status = new PodStatusBuilder()
                 .withPodIP(podIp)
                 .build();
-        return new PodBuilder()
+        return withPodReadiness(new PodBuilder()
                 .withMetadata(metadata)
                 .withSpec(spec)
                 .withStatus(status)
-                .build();
+                .build(), "True");
+    }
+
+    private static Pod withPodReadiness(Pod pod, String readinessStatus) {
+        final PodConditionBuilder condition = new PodConditionBuilder().withType("Ready")
+                                                                      .withStatus(readinessStatus);
+        return pod.toBuilder()
+                  .editStatus()
+                  .withConditions(condition.build())
+                  .endStatus()
+                  .build();
     }
 
     private static PodTemplateSpec newPodTemplateWithNamedPorts(String selectorName) {
@@ -639,23 +747,7 @@ class KubernetesEndpointGroupMockServerTest {
     }
 
     private static Pod newPodWithIpAndNamedPorts(String podName, String podIp, String selectorName) {
-        final PodTemplateSpec template = newPodTemplateWithNamedPorts(selectorName);
-        final PodSpec spec = template.getSpec()
-                                     .toBuilder()
-                                     .withNodeName("dummy-node")
-                                     .build();
-        final ObjectMeta metadata = template.getMetadata()
-                                            .toBuilder()
-                                            .withName(podName)
-                                            .build();
-        final PodStatus status = new PodStatusBuilder()
-                .withPodIP(podIp)
-                .build();
-        return new PodBuilder()
-                .withMetadata(metadata)
-                .withSpec(spec)
-                .withStatus(status)
-                .build();
+        return newPodWithIp(newPodTemplateWithNamedPorts(selectorName), podName, podIp);
     }
 
     private static Node newNode(String ip, String type) {

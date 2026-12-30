@@ -63,6 +63,7 @@ import io.fabric8.kubernetes.client.Watch;
 import io.fabric8.kubernetes.client.Watcher;
 import io.fabric8.kubernetes.client.Watcher.Action;
 import io.fabric8.kubernetes.client.WatcherException;
+import io.fabric8.kubernetes.client.readiness.Readiness;
 
 /**
  * A {@link DynamicEndpointGroup} that discovers endpoints from Kubernetes pods.
@@ -503,7 +504,7 @@ public final class KubernetesEndpointGroup extends DynamicEndpointGroup {
         this.service = service;
 
         if (mode == KubernetesEndpointMode.POD) {
-            // In POD mode, we only need the service for its selector. No nodePort needed.
+            // POD mode does not require a node port.
             return true;
         }
 
@@ -662,6 +663,12 @@ public final class KubernetesEndpointGroup extends DynamicEndpointGroup {
         final String podIp = pod.getStatus() != null ? pod.getStatus().getPodIP() : null;
         if (podIp == null) {
             // Pod is likely in a pending state. This is expected and not an error.
+            return null;
+        }
+        final Service service = this.service;
+        assert service != null;
+        if (!Boolean.TRUE.equals(service.getSpec().getPublishNotReadyAddresses()) &&
+            !Readiness.isPodReady(pod)) {
             return null;
         }
         final Integer containerPort = findContainerPort(pod);
