@@ -225,8 +225,8 @@ includeWithFlags ':thrift0.25',                          'java11', 'publish', 'r
 project(':thrift0.25').projectDir = file('thrift/thrift0.25')
 includeWithFlags ':tomcat8',                             'java', 'publish', 'relocate', 'no_aggregation'
 includeWithFlags ':tomcat9',                             'java', 'publish', 'relocate', 'no_aggregation'
-includeWithFlags ':tomcat10',                            'java11', 'publish', 'relocate'
-includeWithFlags ':tomcat11',                            'java17', 'publish', 'relocate', 'no_aggregation'
+includeWithFlags ':tomcat10',                            'java11', 'publish', 'relocate', 'no_aggregation'
+includeWithFlags ':tomcat11',                            'java17', 'publish', 'relocate'
 includeWithFlags ':xds',                                 'java', 'publish', 'relocate'
 includeWithFlags ':xds-athenz',                          'java11', 'publish', 'relocate'
 includeWithFlags ':xds-kubernetes',                      'java11', 'publish', 'relocate'
