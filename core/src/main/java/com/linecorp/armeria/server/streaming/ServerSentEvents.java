@@ -344,22 +344,23 @@ public final class ServerSentEvents {
         // Write a comment first because a user might want to explain his or her event at first line.
         final String comment = sse.comment();
         if (comment != null) {
-            appendField(sb, "", comment, false);
+            appendField(sb, "", comment, false, true);
         }
 
+        // Drop the trailing line feeds of 'id' and 'event' because the last line wins on the receiver side.
         final String id = sse.id();
         if (id != null) {
-            appendField(sb, "id", id, true);
+            appendField(sb, "id", id, true, false);
         }
 
         final String event = sse.event();
         if (event != null) {
-            appendField(sb, "event", event, true);
+            appendField(sb, "event", event, true, false);
         }
 
         final String data = sse.data();
         if (data != null) {
-            appendField(sb, "data", data, true);
+            appendField(sb, "data", data, true, true);
         }
 
         final Duration retry = sse.retry();
@@ -379,27 +380,21 @@ public final class ServerSentEvents {
     }
 
     private static void appendField(StringBuilder sb, String name, String value,
-                                    boolean emitFieldForEmptyValue) {
+                                    boolean emitFieldForEmptyValue, boolean keepTrailingLineFeeds) {
         if (value.isEmpty()) {
             if (emitFieldForEmptyValue) {
                 // Emit name only if the value is an empty string.
                 sb.append(name).append(LINE_FEED);
             }
         } else {
-            sb.append(name).append(':');
-
-            final String[] values = value.split("\n");
-            assert values.length > 0;
-            if (values.length == 1) {
-                sb.append(value);
-            } else {
-                final int len = values.length - 1;
-                for (int i = 0; i < len; i++) {
-                    sb.append(values[i]).append(LINE_FEED).append(name).append(':');
+            for (String line : value.split("\n", keepTrailingLineFeeds ? -1 : 0)) {
+                sb.append(name).append(':');
+                if (line.startsWith(" ")) {
+                    // A receiver strips the first space after the colon.
+                    sb.append(' ');
                 }
-                sb.append(values[len]);
+                sb.append(line).append(LINE_FEED);
             }
-            sb.append(LINE_FEED);
         }
     }
 
