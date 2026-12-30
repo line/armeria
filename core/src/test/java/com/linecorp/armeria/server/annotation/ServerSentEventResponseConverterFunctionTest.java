@@ -21,7 +21,8 @@ import static org.mockito.Mockito.mock;
 import java.time.Duration;
 import java.util.function.Function;
 
-import org.junit.Test;
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.Timeout;
 
 import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.databind.ObjectMapper;
@@ -100,7 +101,8 @@ public class ServerSentEventResponseConverterFunctionTest {
                     .verify();
     }
 
-    @Test(timeout = 10000)
+    @Test
+    @Timeout(10)
     public void preserveLineFeedsInData() throws Exception {
         final HttpResponse response = doConvert(
                 Flux.just(ServerSentEvent.ofData("\n"),
@@ -115,7 +117,8 @@ public class ServerSentEventResponseConverterFunctionTest {
                     .verify();
     }
 
-    @Test(timeout = 10000)
+    @Test
+    @Timeout(10)
     public void preserveLeadingSpace() throws Exception {
         final HttpResponse response = doConvert(
                 Flux.just(ServerSentEvent.ofData(" foo"),
@@ -128,7 +131,8 @@ public class ServerSentEventResponseConverterFunctionTest {
                     .verify();
     }
 
-    @Test(timeout = 10000)
+    @Test
+    @Timeout(10)
     public void ignoreTrailingLineFeedsInIdAndEvent() throws Exception {
         final HttpResponse response = doConvert(
                 Flux.just(ServerSentEvent.builder().id("1\n").event("add\n").build(),
@@ -141,11 +145,12 @@ public class ServerSentEventResponseConverterFunctionTest {
                     .verify();
     }
 
-    @Test(timeout = 10000)
+    @Test
+    @Timeout(10)
     public void decodeEncodedData() throws Exception {
         for (String data : ImmutableList.of("\n", "foo\n", "\nfoo", "foo\n\n", " ", " foo", "foo\n bar")) {
             final HttpResponse response = doConvert(Mono.just(ServerSentEvent.ofData(data)));
-            assertThat(response.decode(ServerSentEvent.newDecoder()).collect().join())
+            assertThat(response.decode(ServerSentEvent.newDecoder()).collect().get())
                     .containsExactly(ServerSentEvent.ofData(data));
         }
     }
