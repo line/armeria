@@ -15,6 +15,7 @@
  */
 package com.linecorp.armeria.server.file;
 
+import static com.linecorp.armeria.server.file.FileServiceTest.baseResourceDir;
 import static java.nio.charset.StandardCharsets.UTF_8;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.awaitility.Awaitility.await;
@@ -41,6 +42,7 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 
 import com.google.common.base.Strings;
+import com.google.common.io.Resources;
 
 import com.linecorp.armeria.client.WebClient;
 import com.linecorp.armeria.common.AggregatedHttpResponse;
@@ -205,6 +207,28 @@ class FileServiceCacheRaceTest {
             assertThat(buf.refCnt()).isOne();
         }
         assertThat(buf.refCnt()).isZero();
+    }
+
+    @Test
+    void failedDecompressionDoesNotCacheCorruptContent() throws IOException {
+        final byte[] gzip = Resources.toByteArray(Resources.getResource(baseResourceDir + "foo/foo.txt.gz"));
+        final byte[] corrupt = gzip.clone();
+        corrupt[0] = 0; // Break the gzip magic number without changing the file size.
+        final Path path = Files.write(tmpDir.resolve("foo.txt.gz"), corrupt);
+        final FileTime lastModified = Files.getLastModifiedTime(path);
+
+        try (TestServer server = TestServer.of(FileService.builder(tmpDir)
+                                                          .serveCompressedFiles(true)
+                                                          .autoDecompress(true)
+                                                          .build())) {
+            final WebClient client = server.client();
+            client.get("/foo.txt").aggregate().join();
+
+            // Keep the file attributes unchanged so a stale cache entry would still be used.
+            Files.write(path, gzip);
+            Files.setLastModifiedTime(path, lastModified);
+            assertServedIntact(client.get("/foo.txt").aggregate().join(), "foo");
+        }
     }
 
     /**
