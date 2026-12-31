@@ -64,11 +64,12 @@ server.addListener(listener);
 - `whenStopping()` runs before the server waits for the quiet period. Requests may still be in progress.
   A single HTTP/2 connection can carry multiple requests, so the connection count alone cannot tell
   you how many requests remain.
-- `whenStopped()` runs after the server stops serving requests and before the future returned by
-  `server.stop()` completes. If the timeout expired, the server may have aborted unfinished requests.
+- `whenStopped()` runs at the end of the shutdown attempt, even if it fails. If the timeout
+  expired, the server may have aborted unfinished requests.
 
-Keep both callbacks short. Waiting for `server.stop()` to complete inside either callback can
-prevent shutdown from finishing.
+Keep both callbacks short. The future returned by `server.stop()` completes after `whenStopped()`
+returns. Check the future outside the callbacks to find out whether shutdown succeeded.
+Waiting for it inside either callback can prevent shutdown from finishing.
 
 ## Advanced configuration
 
