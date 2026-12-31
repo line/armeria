@@ -146,6 +146,15 @@ final class QuotaCheckedService {
 }
 ```
 
+:::warning
+
+This example assumes that the service and downstream interceptors do not block.
+It runs `next.startCall()` on the event loop. gRPC Java invokes client-streaming and
+bidirectional-streaming methods inside `startCall()`, so their initial invocation runs on
+the event loop even with `@Blocking` or `useBlockingTaskExecutor(true)`.
+
+:::
+
 The future returned by `asyncInterceptCall()` supplies the listener for the RPC. Armeria queues
 callbacks until the listener is ready. When the check succeeds, `next.startCall()` passes the call
 to the next interceptor or the service and returns its listener. The executor preserves the gRPC
