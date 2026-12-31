@@ -61,7 +61,7 @@ class ArmeriaSpringActuatorControllerEndpointManagementPortTest {
     Server server;
 
     @Test
-    void linksExcludeControllerEndpointsOnManagementPort() throws Exception {
+    void controllerEndpointsOnManagementPort() throws Exception {
         final List<Integer> managementPorts =
                 server.activePorts().values().stream()
                       .map(p -> p.localAddress().getPort())
@@ -73,9 +73,15 @@ class ArmeriaSpringActuatorControllerEndpointManagementPortTest {
         final AggregatedHttpResponse res = client.get("/internal/actuator");
         assertThat(res.status()).isEqualTo(HttpStatus.OK);
         final Map<String, Object> values = OBJECT_MAPPER.readValue(res.content().array(), JSON_MAP);
-        // Controller endpoints are not served on the management port.
-        assertThat(values).extractingByKey("_links", as(MAP))
-                          .containsKey("health")
-                          .doesNotContainKey("custom");
+        assertThat(values).extractingByKey("_links", as(MAP)).containsKeys("health", "custom");
+
+        final AggregatedHttpResponse custom = client.get("/internal/actuator/custom");
+        assertThat(custom.status()).isEqualTo(HttpStatus.OK);
+        assertThat(custom.contentUtf8()).isEqualTo("custom");
+
+        // Not served on the main port.
+        assertThat(WebClient.of("http://127.0.0.1:" + port).blocking()
+                            .get("/internal/actuator/custom").status())
+                .isEqualTo(HttpStatus.NOT_FOUND);
     }
 }

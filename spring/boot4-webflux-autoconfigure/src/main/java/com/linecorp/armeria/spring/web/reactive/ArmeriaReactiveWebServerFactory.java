@@ -50,17 +50,22 @@ import com.google.common.primitives.Ints;
 import com.linecorp.armeria.common.DependencyInjector;
 import com.linecorp.armeria.common.Flags;
 import com.linecorp.armeria.common.HttpMethod;
+import com.linecorp.armeria.common.HttpRequest;
 import com.linecorp.armeria.common.HttpResponse;
+import com.linecorp.armeria.common.HttpStatus;
 import com.linecorp.armeria.common.SessionProtocol;
 import com.linecorp.armeria.common.annotation.Nullable;
 import com.linecorp.armeria.common.metric.MeterIdPrefixFunction;
+import com.linecorp.armeria.server.HttpService;
 import com.linecorp.armeria.server.Route;
 import com.linecorp.armeria.server.Server;
 import com.linecorp.armeria.server.ServerBuilder;
 import com.linecorp.armeria.server.ServerErrorHandler;
 import com.linecorp.armeria.server.ServerPort;
+import com.linecorp.armeria.server.ServiceRequestContext;
 import com.linecorp.armeria.spring.ArmeriaServerConfigurator;
 import com.linecorp.armeria.spring.ArmeriaSettings;
+import com.linecorp.armeria.spring.ArmeriaSettings.Port;
 import com.linecorp.armeria.spring.InternalServices;
 import com.linecorp.armeria.spring.MetricCollectingServiceConfigurator;
 import com.linecorp.armeria.spring.internal.common.DataBufferFactoryWrapper;
@@ -148,6 +153,12 @@ public class ArmeriaReactiveWebServerFactory extends VersionSpecificReactiveWebS
     public WebServer getWebServer(HttpHandler httpHandler) {
         final ArmeriaWebServer armeriaWebServerBean = findBean(ArmeriaWebServer.class);
         if (armeriaWebServerBean != null) {
+            // Called again for the management child context when 'management.server.port' is different.
+            final ManagementService managementService = findBean(ManagementService.class);
+            if (managementService != null) {
+                managementService.delegate = newWebFluxService(httpHandler, dataBufferFactoryWrapper(),
+                                                               getServerHeader());
+            }
             return armeriaWebServerBean;
         }
 
@@ -262,10 +273,32 @@ public class ArmeriaReactiveWebServerFactory extends VersionSpecificReactiveWebS
             primarySessionProtocol = armeriaFirstPort.hasTls() ? SessionProtocol.HTTPS : SessionProtocol.HTTP;
         }
 
-        final DataBufferFactoryWrapper<?> factoryWrapper =
-                firstNonNull(findBean(DataBufferFactoryWrapper.class), DataBufferFactoryWrapper.DEFAULT);
+        final ManagementService managementService;
+        final InternalServices internalServices = findBean(InternalServices.class);
+        final Port managementPort = internalServices != null ? internalServices.managementServerPort() : null;
+        if (managementPort != null && !isManagementPortEqualsToServerPort()) {
+            // Spring Boot serves controller endpoints, such as springdoc's OpenAPI, from the management
+            // child context, which is created after this server is built.
+            // Route only the Actuator base path so that other paths still reach the main WebFlux handler.
+            final String basePath =
+                    cleanBasePath(environment.getProperty("management.server.base-path", "")) +
+                    cleanBasePath(environment.getProperty("management.endpoints.web.base-path", "/actuator"));
+            managementService = new ManagementService();
+            sb.virtualHost(managementPort.getPort())
+              .route()
+              .addRoute(Route.builder().glob(basePath + "/**").build())
+              .defaultServiceName("SpringWebFluxManagement")
+              .build(managementService);
+        } else {
+            managementService = null;
+        }
 
-        final Server server = configureService(sb, httpHandler, factoryWrapper, getServerHeader()).build();
+        final Server server = sb.route()
+                                .addRoute(Route.ofCatchAll())
+                                .defaultServiceName("SpringWebFlux")
+                                .build(newWebFluxService(httpHandler, dataBufferFactoryWrapper(),
+                                                         getServerHeader()))
+                                .build();
         final ArmeriaWebServer armeriaWebServer = new ArmeriaWebServer(server, primarySessionProtocol,
                                                                        primaryAddress,
                                                                        primaryLocalPort, beanFactory);
@@ -273,9 +306,27 @@ public class ArmeriaReactiveWebServerFactory extends VersionSpecificReactiveWebS
             // The management port is set to the Server in ArmeriaSpringActuatorAutoConfiguration.
             // Since this method will be called twice, need to reuse ArmeriaWebServer.
             beanFactory.registerSingleton("armeriaWebServer", armeriaWebServer);
+            if (managementService != null) {
+                beanFactory.registerSingleton("armeriaManagementService", managementService);
+            }
         }
 
         return armeriaWebServer;
+    }
+
+    /**
+     * Normalizes a base path in the same way as Spring Boot's {@code ManagementServerProperties} and
+     * {@code WebEndpointProperties}, which this module cannot depend on.
+     */
+    private static String cleanBasePath(String basePath) {
+        String path = basePath.trim();
+        if (path.endsWith("/")) {
+            path = path.substring(0, path.length() - 1);
+        }
+        if (!path.isEmpty() && path.charAt(0) != '/') {
+            path = '/' + path;
+        }
+        return path;
     }
 
     private static List<ServerPort> armeriaPorts(ServerBuilder sb) {
@@ -331,29 +382,30 @@ public class ArmeriaReactiveWebServerFactory extends VersionSpecificReactiveWebS
                (ensuredManagementPort != 0 && ensuredManagementPort.equals(serverPort));
     }
 
-    private static ServerBuilder configureService(ServerBuilder sb, HttpHandler httpHandler,
-                                                  DataBufferFactoryWrapper<?> factoryWrapper,
-                                                  @Nullable String serverHeader) {
+    private DataBufferFactoryWrapper<?> dataBufferFactoryWrapper() {
+        return firstNonNull(findBean(DataBufferFactoryWrapper.class), DataBufferFactoryWrapper.DEFAULT);
+    }
+
+    private static HttpService newWebFluxService(HttpHandler httpHandler,
+                                                 DataBufferFactoryWrapper<?> factoryWrapper,
+                                                 @Nullable String serverHeader) {
         final ArmeriaHttpHandlerAdapter handler =
                 new ArmeriaHttpHandlerAdapter(httpHandler, factoryWrapper);
-        return sb.route()
-                 .addRoute(Route.ofCatchAll())
-                 .defaultServiceName("SpringWebFlux")
-                 .build((ctx, req) -> {
-                     final CompletableFuture<HttpResponse> future = new CompletableFuture<>();
-                     final HttpResponse response = HttpResponse.of(future);
-                     final Disposable disposable = handler.handle(ctx, req, future, serverHeader).subscribe();
-                     response.whenComplete().handle((unused, cause) -> {
-                         if (cause != null) {
-                             if (ctx.method() != HttpMethod.HEAD) {
-                                 logger.debug("{} Response stream has been cancelled.", ctx, cause);
-                             }
-                             disposable.dispose();
-                         }
-                         return null;
-                     });
-                     return response;
-                 });
+        return (ctx, req) -> {
+            final CompletableFuture<HttpResponse> future = new CompletableFuture<>();
+            final HttpResponse response = HttpResponse.of(future);
+            final Disposable disposable = handler.handle(ctx, req, future, serverHeader).subscribe();
+            response.whenComplete().handle((unused, cause) -> {
+                if (cause != null) {
+                    if (ctx.method() != HttpMethod.HEAD) {
+                        logger.debug("{} Response stream has been cancelled.", ctx, cause);
+                    }
+                    disposable.dispose();
+                }
+                return null;
+            });
+            return response;
+        };
     }
 
     @Nullable
@@ -393,5 +445,23 @@ public class ArmeriaReactiveWebServerFactory extends VersionSpecificReactiveWebS
         checkArgument(port >= 0 && port <= 65535,
                       "port: %s (expected: 0[arbitrary port] or 1-65535)", port);
         return port;
+    }
+
+    /**
+     * Serves the management child context once Spring Boot creates it.
+     */
+    private static final class ManagementService implements HttpService {
+
+        @Nullable
+        volatile HttpService delegate;
+
+        @Override
+        public HttpResponse serve(ServiceRequestContext ctx, HttpRequest req) throws Exception {
+            final HttpService delegate = this.delegate;
+            if (delegate == null) {
+                return HttpResponse.of(HttpStatus.NOT_FOUND);
+            }
+            return delegate.serve(ctx, req);
+        }
     }
 }
