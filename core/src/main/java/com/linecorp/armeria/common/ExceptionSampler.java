@@ -18,9 +18,8 @@ package com.linecorp.armeria.common;
 import static java.util.Objects.requireNonNull;
 
 import java.util.Map;
+import java.util.concurrent.ConcurrentHashMap;
 import java.util.function.Function;
-
-import org.jctools.maps.NonBlockingHashMap;
 
 import com.google.common.base.MoreObjects;
 
@@ -29,7 +28,7 @@ import com.linecorp.armeria.common.util.Sampler;
 final class ExceptionSampler implements Sampler<Class<? extends Throwable>> {
 
     private final Map<Class<? extends Throwable>, Sampler<Class<? extends Throwable>>> samplers =
-            new NonBlockingHashMap<>();
+            new ConcurrentHashMap<>();
     private final Function<? super Class<? extends Throwable>,
             ? extends Sampler<Class<? extends Throwable>>> samplerFactory;
     private final String spec;

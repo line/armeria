@@ -255,9 +255,6 @@ configure(projectsWithFlags('java')) {
         // JSR305
         implementation libs.findbugs
 
-        // JCTools
-        implementation libs.jctools
-
         // Jetty ALPN support
         compileOnly libs.jetty.alpn.api
 

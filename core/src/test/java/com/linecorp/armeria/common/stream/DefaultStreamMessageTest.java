@@ -21,6 +21,8 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.awaitility.Awaitility.await;
 import static org.junit.jupiter.api.Assertions.fail;
 
+import java.util.ArrayList;
+import java.util.List;
 import java.util.concurrent.BlockingQueue;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.LinkedBlockingQueue;
@@ -51,6 +53,20 @@ class DefaultStreamMessageTest {
 
     @RegisterExtension
     static final EventLoopExtension eventLoop = new EventLoopExtension();
+
+    @Test
+    void preservesWriteOrderAcrossQueueChunks() {
+        final StreamWriter<Integer> stream = StreamMessage.streaming();
+        final List<Integer> expected = new ArrayList<>();
+        for (int i = 0; i < 128; i++) {
+            expected.add(i);
+            stream.write(i);
+        }
+        stream.close();
+
+        assertThat(stream.collect(ImmediateEventExecutor.INSTANCE).join())
+                .containsExactlyElementsOf(expected);
+    }
 
     /**
      * Makes sure {@link Subscriber#onComplete()} is always invoked after

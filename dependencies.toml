@@ -67,7 +67,6 @@ javax-jsr311 = "1.1.1"
 javax-validation = "2.0.1.Final"
 # Keep in sync with the Jazzer version used by OSS-Fuzz's base-builder-jvm image.
 jazzer = "0.26.0"
-jctools = "4.0.7"
 # Find the latest version of the major 10 https://central.sonatype.com/artifact/org.eclipse.jetty/jetty-server/
 jetty10 = "10.0.26"
 # Find the latest version of the major 10 https://central.sonatype.com/artifact/org.eclipse.jetty/apache-jstl/
@@ -686,11 +685,6 @@ version.ref = "javassist"
 [libraries.jazzer-api]
 module = "com.code-intelligence:jazzer-api"
 version.ref = "jazzer"
-
-[libraries.jctools]
-module = "org.jctools:jctools-core"
-version.ref = "jctools"
-relocations = { from = "org.jctools", to = "com.linecorp.armeria.internal.shaded.jctools" }
 
 [libraries.jetty10-annotations]
 module = "org.eclipse.jetty:jetty-annotations"
