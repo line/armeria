@@ -15,12 +15,16 @@
  */
 package com.linecorp.armeria.server.throttling;
 
+import static com.google.common.base.Preconditions.checkArgument;
+
 import java.util.concurrent.CompletionStage;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.function.BiFunction;
 
 import com.linecorp.armeria.common.Request;
 import com.linecorp.armeria.common.annotation.Nullable;
+import com.linecorp.armeria.common.annotation.UnstableApi;
+import com.linecorp.armeria.common.util.BlockingTaskExecutor;
 import com.linecorp.armeria.common.util.UnmodifiableFuture;
 import com.linecorp.armeria.server.ServiceRequestContext;
 
@@ -111,6 +115,34 @@ public abstract class ThrottlingStrategy<T extends Request> {
     public static <T extends Request> ThrottlingStrategy<T> rateLimiting(
             double requestsPerSecond, String name) {
         return new RateLimitingThrottlingStrategy<>(requestsPerSecond, name);
+    }
+
+    /**
+     * Returns a new {@link ThrottlingStrategy} that provides a throttling strategy based on the
+     * number of pending tasks queued in the specified {@link BlockingTaskExecutor}.
+     *
+     * @param blockingTaskExecutor the {@link BlockingTaskExecutor} whose queue size is monitored
+     * @param limit the maximum number of pending tasks this {@link ThrottlingStrategy} accepts
+     */
+    @UnstableApi
+    public static <T extends Request> ThrottlingStrategy<T> blockingTaskLimiting(
+            BlockingTaskExecutor blockingTaskExecutor, int limit) {
+        return blockingTaskLimiting(blockingTaskExecutor, limit, null);
+    }
+
+    /**
+     * Returns a new {@link ThrottlingStrategy} that provides a throttling strategy based on the
+     * number of pending tasks queued in the specified {@link BlockingTaskExecutor}.
+     *
+     * @param blockingTaskExecutor the {@link BlockingTaskExecutor} whose queue size is monitored
+     * @param limit the maximum number of pending tasks this {@link ThrottlingStrategy} accepts
+     * @param name the name of the {@link ThrottlingStrategy}
+     */
+    @UnstableApi
+    public static <T extends Request> ThrottlingStrategy<T> blockingTaskLimiting(
+            BlockingTaskExecutor blockingTaskExecutor, int limit, @Nullable String name) {
+        checkArgument(limit > 0, "limit: %s (expected: > 0)", limit);
+        return new BlockingTaskLimitingThrottlingStrategy<>(blockingTaskExecutor, limit, name);
     }
 
     private final String name;

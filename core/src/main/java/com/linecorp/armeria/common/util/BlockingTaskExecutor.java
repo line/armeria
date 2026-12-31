@@ -25,7 +25,7 @@ import com.linecorp.armeria.common.CommonPools;
 /**
  * Provides an executor interface which is used for potentially long-running tasks which may block I/O threads.
  */
-public interface BlockingTaskExecutor extends ScheduledExecutorService {
+public interface BlockingTaskExecutor extends ScheduledExecutorService, Unwrappable {
 
     /**
      * Returns the default {@link BlockingTaskExecutor} with a 60s timeout and unbounded work
@@ -54,13 +54,5 @@ public interface BlockingTaskExecutor extends ScheduledExecutorService {
      */
     static BlockingTaskExecutorBuilder builder() {
         return new BlockingTaskExecutorBuilder();
-    }
-
-    /**
-     * Unwraps this {@link BlockingTaskExecutor} and returns the
-     * {@link ScheduledExecutorService} being decorated.
-     */
-    default ScheduledExecutorService unwrap() {
-        return this;
     }
 }
