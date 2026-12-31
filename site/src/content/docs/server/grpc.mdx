@@ -101,6 +101,58 @@ using [GrpcServiceBuilder#supportedSerializationFormats(Iterable)](type).
 
 :::
 
+## Intercepting gRPC calls asynchronously
+
+Use an [AsyncServerInterceptor](type) to check a caller's quota before starting an RPC without blocking
+the event loop. Register it with `intercept()` on the [GrpcServiceBuilder](type).
+
+In this example, pass `new MyHelloService()` and your quota check to `withQuotaCheck()`. The check takes
+the request headers and should return a `CompletableFuture<Void>` immediately. Complete the future
+normally to allow the call or exceptionally to reject it.
+
+```java
+import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.Executor;
+import java.util.function.Function;
+
+import com.linecorp.armeria.server.ServiceRequestContext;
+import com.linecorp.armeria.server.grpc.AsyncServerInterceptor;
+import com.linecorp.armeria.server.grpc.GrpcService;
+
+import io.grpc.BindableService;
+import io.grpc.Context;
+import io.grpc.Metadata;
+import io.grpc.ServerCall;
+import io.grpc.ServerCallHandler;
+
+final class QuotaCheckedService {
+    static GrpcService withQuotaCheck(BindableService service,
+                                      Function<Metadata, CompletableFuture<Void>> checkQuota) {
+        AsyncServerInterceptor interceptor = new AsyncServerInterceptor() {
+            @Override
+            public <I, O> CompletableFuture<ServerCall.Listener<I>> asyncInterceptCall(
+                    ServerCall<I, O> call, Metadata headers, ServerCallHandler<I, O> next) {
+                Executor executor = Context.current().fixedContextExecutor(
+                        ServiceRequestContext.current().eventLoop());
+                return checkQuota.apply(headers).thenApplyAsync(
+                        unused -> next.startCall(call, headers), executor);
+            }
+        };
+        return GrpcService.builder()
+                          .addService(service)
+                          .intercept(interceptor)
+                          .build();
+    }
+}
+```
+
+The future returned by `asyncInterceptCall()` supplies the listener for the RPC. Armeria queues
+callbacks until the listener is ready. When the check succeeds, `next.startCall()` passes the call
+to the next interceptor or the service and returns its listener. The executor preserves the gRPC
+context on the request's event loop even if the check completes on another thread.
+
+If the quota check fails, Armeria closes the call without invoking `next`.
+
 ## Decorating a `GrpcService`
 
 Unlike a usual Armeria service, [GrpcService](type) implements a special interface called
