@@ -181,12 +181,12 @@ final class DefaultCookieJar implements CookieJar {
                     if (createdTimeMillis == Long.MIN_VALUE) {
                         // the cookie has been removed from the main store so remove it from filter also
                         it.remove();
-                        break;
+                        continue;
                     }
                     if (isExpired(cookie, createdTimeMillis, currentTimeMillis)) {
                         it.remove();
                         store.removeLong(cookie);
-                        break;
+                        continue;
                     }
                     if (cookieMatches(cookie, host, path, secure)) {
                         cookies.add(cookie);
