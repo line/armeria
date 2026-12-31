@@ -52,6 +52,7 @@ import com.linecorp.armeria.common.ResponseHeaders;
 import com.linecorp.armeria.common.SessionProtocol;
 import com.linecorp.armeria.common.annotation.Nullable;
 import com.linecorp.armeria.common.logging.RequestLog;
+import com.linecorp.armeria.common.logging.RequestLogAccess;
 import com.linecorp.armeria.internal.testing.MockAddressResolverGroup;
 import com.linecorp.armeria.server.ServerBuilder;
 import com.linecorp.armeria.server.ServerPort;
@@ -115,6 +116,15 @@ class RedirectingClientTest {
               .service("/removeDotSegments/bar", (ctx, req) -> HttpResponse.of(200))
               .service("/removeDoubleDotSegments/foo",
                        (ctx, req) -> HttpResponse.ofRedirect("../removeDotSegments/bar"));
+
+            sb.service("/queryOnlyLocation/foo", (ctx, req) -> {
+                if (ctx.query() == null) {
+                    return HttpResponse.ofRedirect("?page=2");
+                }
+                return HttpResponse.of(ctx.query());
+            });
+            sb.service("/queryOnlyLocation/bar", (ctx, req) -> HttpResponse.ofRedirect("baz?path=a/./b"))
+              .service("/queryOnlyLocation/baz", (ctx, req) -> HttpResponse.of(ctx.query()));
 
             sb.service("/completeLoop1", (ctx, req) -> HttpResponse.ofRedirect("completeLoop2"))
               .service("/completeLoop2", (ctx, req) -> HttpResponse.ofRedirect("completeLoop3"))
@@ -315,6 +325,38 @@ class RedirectingClientTest {
         assertThat(res1.status()).isSameAs(HttpStatus.OK);
         final AggregatedHttpResponse res2 = client.get("/removeDoubleDotSegments/foo").aggregate().join();
         assertThat(res2.status()).isSameAs(HttpStatus.OK);
+    }
+
+    @Test
+    void queryInRelativeLocation() {
+        // ?page=2 keeps the current path, and dot segments in the query are not removed.
+        // See https://datatracker.ietf.org/doc/html/rfc3986#section-5.2.2
+        final WebClient client = WebClient.builder(server.httpUri())
+                                          .followRedirects()
+                                          .build();
+
+        final ClientRequestContext ctx1;
+        try (ClientRequestContextCaptor captor = Clients.newContextCaptor()) {
+            final AggregatedHttpResponse res = client.get("/queryOnlyLocation/foo").aggregate().join();
+            assertThat(res.status()).isSameAs(HttpStatus.OK);
+            assertThat(res.contentUtf8()).isEqualTo("page=2");
+            ctx1 = captor.get();
+        }
+        assertThat(lastRequestPath(ctx1)).isEqualTo("/queryOnlyLocation/foo?page=2");
+
+        final ClientRequestContext ctx2;
+        try (ClientRequestContextCaptor captor = Clients.newContextCaptor()) {
+            final AggregatedHttpResponse res = client.get("/queryOnlyLocation/bar").aggregate().join();
+            assertThat(res.status()).isSameAs(HttpStatus.OK);
+            assertThat(res.contentUtf8()).isEqualTo("path=a/./b");
+            ctx2 = captor.get();
+        }
+        assertThat(lastRequestPath(ctx2)).isEqualTo("/queryOnlyLocation/baz?path=a/./b");
+    }
+
+    private static String lastRequestPath(ClientRequestContext ctx) {
+        final List<RequestLogAccess> children = ctx.log().whenComplete().join().children();
+        return children.get(children.size() - 1).whenComplete().join().requestHeaders().path();
     }
 
     @ParameterizedTest
