@@ -105,10 +105,32 @@ class RedirectingClientTest {
 
             sb.service("/anotherDomain", (ctx, req) -> HttpResponse.ofRedirect(
                     "http://foo.com:" + server.httpPort() + "/anotherDomainRedirect"));
+            sb.service("/anotherDomainThenRelative", (ctx, req) -> HttpResponse.ofRedirect(
+                    "http://foo.com:" + server.httpPort() + "/relative/redirect1"));
             sb.virtualHost("foo.com")
               .service("/anotherDomainRedirect", (ctx, req) -> {
                 assertThat(req.authority()).isEqualTo("foo.com:" + server.server().activeLocalPort());
                 return HttpResponse.of(200);
+              })
+              .service("/relative/redirect1", (ctx, req) -> HttpResponse.ofRedirect("/relative/redirect2"))
+              .service("/relative/redirect2", (ctx, req) -> HttpResponse.ofRedirect("redirect3"))
+              .service("/relative/redirect3", (ctx, req) -> HttpResponse.of(200));
+
+            sb.service("/pathChangeThenRelative",
+                       (ctx, req) -> HttpResponse.ofRedirect("/pathChangeThenRelative/a/"))
+              .service("/pathChangeThenRelative/a/", (ctx, req) -> HttpResponse.ofRedirect("b"))
+              .service("/pathChangeThenRelative/a/b", (ctx, req) -> HttpResponse.of(200));
+
+            sb.service("/protocolChangeThenRelative", (ctx, req) -> {
+                if (ctx.sessionProtocol().isTls()) {
+                    return HttpResponse.ofRedirect("/protocolChangeThenRelative/end");
+                }
+                return HttpResponse.ofRedirect(
+                        "https://127.0.0.1:" + server.httpsPort() + "/protocolChangeThenRelative");
+            });
+            sb.service("/protocolChangeThenRelative/end", (ctx, req) -> {
+                // The relative location must be resolved against the HTTPS URI that returned it.
+                return HttpResponse.of(ctx.sessionProtocol().isTls() ? HttpStatus.OK : HttpStatus.BAD_REQUEST);
             });
 
             sb.service("/removeDotSegments/foo", (ctx, req) -> HttpResponse.ofRedirect("./bar"))
@@ -301,6 +323,61 @@ class RedirectingClientTest {
                                                      .join();
             assertThat(res.status()).isSameAs(HttpStatus.OK);
         }
+    }
+
+    @Test
+    void relativeLocationAfterPathChange() {
+        final WebClient client = WebClient.builder(server.httpUri())
+                                          .followRedirects()
+                                          .build();
+        try (ClientRequestContextCaptor captor = Clients.newContextCaptor()) {
+            final AggregatedHttpResponse res = client.get("/pathChangeThenRelative").aggregate().join();
+            assertThat(res.status()).isSameAs(HttpStatus.OK);
+            assertThat(requestedPaths(captor.get())).containsExactly(
+                    "/pathChangeThenRelative", "/pathChangeThenRelative/a/", "/pathChangeThenRelative/a/b");
+        }
+    }
+
+    @Test
+    void relativeLocationAfterDomainChange() {
+        try (ClientFactory factory = localhostAccessingClientFactory()) {
+            final WebClient client = WebClient.builder(server.httpUri())
+                                              .factory(factory)
+                                              .followRedirects(
+                                                      RedirectConfig.builder().allowDomains("foo.com").build())
+                                              .build();
+            try (ClientRequestContextCaptor captor = Clients.newContextCaptor()) {
+                final AggregatedHttpResponse res =
+                        client.get("/anotherDomainThenRelative").aggregate().join();
+                assertThat(res.status()).isSameAs(HttpStatus.OK);
+                final List<String> authorities =
+                        captor.get().log().whenComplete().join().children().stream()
+                              .map(log -> log.whenComplete().join().requestHeaders().authority())
+                              .collect(toImmutableList());
+                assertThat(authorities).hasSize(4);
+                assertThat(authorities.subList(1, 4)).allSatisfy(
+                        authority -> assertThat(authority).isEqualTo("foo.com:" + server.httpPort()));
+                assertThat(requestedPaths(captor.get())).containsExactly(
+                        "/anotherDomainThenRelative", "/relative/redirect1", "/relative/redirect2",
+                        "/relative/redirect3");
+            }
+        }
+    }
+
+    @Test
+    void relativeLocationAfterProtocolChange() {
+        final WebClient client = WebClient.builder(server.httpUri())
+                                          .factory(ClientFactory.insecure())
+                                          .followRedirects()
+                                          .build();
+        final AggregatedHttpResponse res = client.get("/protocolChangeThenRelative").aggregate().join();
+        assertThat(res.status()).isSameAs(HttpStatus.OK);
+    }
+
+    private static List<String> requestedPaths(ClientRequestContext ctx) {
+        return ctx.log().whenComplete().join().children().stream()
+                  .map(log -> log.whenComplete().join().requestHeaders().path())
+                  .collect(toImmutableList());
     }
 
     @Test

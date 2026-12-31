@@ -225,8 +225,9 @@ final class RedirectingClient extends SimpleDecoratingHttpClient {
 
             final RequestHeaders requestHeaders = log.requestHeaders();
 
-            // Resolve the actual redirect location.
-            final RequestTarget nextReqTarget = resolveLocation(ctx, location);
+            // Resolve the actual redirect location against the URI of the request that received
+            // the redirect response, which is not the original URI after the first redirect.
+            final RequestTarget nextReqTarget = resolveLocation(derivedCtx, location);
             if (nextReqTarget == null) {
                 handleException(ctx, derivedCtx, reqDuplicator, responseFuture, response,
                                 new IllegalArgumentException("Invalid redirect location: " + location));
