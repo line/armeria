@@ -346,8 +346,14 @@ final class Http2RequestDecoder extends Http2EventAdapter {
             abortLargeRequest(decodedReq, false);
         } else if (decodedReq.isOpen()) {
             try {
-                // The decodedReq will be automatically closed if endOfStream is true.
-                written = decodedReq.tryWrite(HttpData.wrap(data.retain()).withEndOfStream(endOfStream));
+                // END_STREAM is not set on the HttpData handed to the application. HttpObject documents the
+                // flag as meaningful only to writers, and a service that writes this data into its response
+                // would otherwise finish the response early. The request is closed explicitly instead, the
+                // same way Http1RequestDecoder does.
+                written = decodedReq.tryWrite(HttpData.wrap(data.retain()));
+                if (endOfStream) {
+                    decodedReq.close();
+                }
             } catch (Throwable t) {
                 decodedReq.close(t);
                 throw Http2Exception.streamError(streamId, INTERNAL_ERROR, t,

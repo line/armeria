@@ -279,7 +279,11 @@ final class Http2ResponseDecoder extends AbstractHttpResponseDecoder implements 
                     writtenBytes, dataLength, maxContentLength, streamId);
         }
 
-        if (!res.tryWriteData(HttpData.wrap(data.retain()).withEndOfStream(endOfStream))) {
+        // END_STREAM is not set on the HttpData handed to the application, for the same reason as in
+        // Http2RequestDecoder: a service that streams this response into its own response would otherwise
+        // finish it early and drop later trailers or an abort. The response is closed explicitly below,
+        // the same way Http1ResponseDecoder does.
+        if (!res.tryWriteData(HttpData.wrap(data.retain()))) {
             throw streamError(streamId, INTERNAL_ERROR, newClosedSessionException(ctx),
                               "failed to consume a DATA frame");
         }
