@@ -94,7 +94,8 @@ public interface ServerErrorHandler {
 
     /**
      * Returns an {@link HttpResponse} for the given {@link Throwable} raised by a service.
-     * This method is invoked once for each request failed with a service-level exception.
+     * This method may be invoked again for the same request if an error response produced by
+     * {@link ErrorHandlingService} fails or an outer decorator raises another exception.
      *
      * @param ctx the {@link ServiceRequestContext} of the current request.
      * @param cause the {@link Throwable} raised by the service that handled the current request.

@@ -29,8 +29,7 @@ import com.linecorp.armeria.common.annotation.Nullable;
 final class ServerErrorHandlerDecorators {
 
     private static final List<DecoratingServerErrorHandlerFunction> decoratorFunctions =
-            ImmutableList.of(new CorsServerErrorHandler(),
-                             new ContentPreviewServerErrorHandler());
+            ImmutableList.of(new CorsServerErrorHandler());
 
     private ServerErrorHandlerDecorators() {}
 
