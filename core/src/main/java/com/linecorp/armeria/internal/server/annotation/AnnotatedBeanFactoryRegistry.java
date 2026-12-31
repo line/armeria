@@ -51,14 +51,14 @@ import com.linecorp.armeria.common.DependencyInjector;
 import com.linecorp.armeria.common.annotation.Nullable;
 import com.linecorp.armeria.internal.common.util.ReentrantShortLock;
 import com.linecorp.armeria.internal.server.annotation.AnnotatedValueResolver.NoAnnotatedParameterException;
-import com.linecorp.armeria.internal.server.annotation.AnnotatedValueResolver.RequestObjectResolver;
+import com.linecorp.armeria.internal.server.annotation.AnnotatedValueResolver.RequestObjectResolvers;
 import com.linecorp.armeria.server.annotation.RequestConverter;
 
 import it.unimi.dsi.fastutil.objects.Object2ObjectOpenHashMap;
 
 /**
  * A singleton class which manages factories for creating a bean.
- * {@link #register(Class, Set, List, DependencyInjector)} should be called first to let
+ * {@link #register(Class, Set, RequestObjectResolvers, DependencyInjector)} should be called first to let
  * {@link AnnotatedBeanFactoryRegistry} create a factory for a bean.
  */
 final class AnnotatedBeanFactoryRegistry {
@@ -90,7 +90,7 @@ final class AnnotatedBeanFactoryRegistry {
      * factory from the factory cache later.
      */
     static BeanFactoryId register(Class<?> clazz, Set<String> pathParams,
-                                  List<RequestObjectResolver> objectResolvers,
+                                  RequestObjectResolvers objectResolvers,
                                   DependencyInjector dependencyInjector) {
         lock.lock();
         try {
@@ -166,7 +166,7 @@ final class AnnotatedBeanFactoryRegistry {
 
     @Nullable
     private static <T> AnnotatedBeanFactory<T> createFactory(BeanFactoryId beanFactoryId,
-                                                             List<RequestObjectResolver> objectResolvers,
+                                                             RequestObjectResolvers objectResolvers,
                                                              DependencyInjector dependencyInjector) {
         requireNonNull(beanFactoryId, "beanFactoryId");
         requireNonNull(objectResolvers, "objectResolvers");
@@ -186,7 +186,7 @@ final class AnnotatedBeanFactoryRegistry {
         //     BeanA a;
         //     ...
         // }
-        final List<RequestObjectResolver> resolvers = addToFirstIfExists(
+        final RequestObjectResolvers resolvers = addToFirstIfExists(
                 objectResolvers, AnnotationUtil.findDeclared(beanFactoryId.type, RequestConverter.class),
                 dependencyInjector);
 
@@ -224,7 +224,7 @@ final class AnnotatedBeanFactoryRegistry {
     @Nullable
     @SuppressWarnings({ "unchecked", "rawtypes" })
     private static <T> Entry<Constructor<T>, List<AnnotatedValueResolver>> findConstructor(
-            BeanFactoryId beanFactoryId, List<RequestObjectResolver> objectResolvers,
+            BeanFactoryId beanFactoryId, RequestObjectResolvers objectResolvers,
             DependencyInjector dependencyInjector) {
 
         Entry<Constructor<T>, List<AnnotatedValueResolver>> candidate = null;
@@ -264,7 +264,7 @@ final class AnnotatedBeanFactoryRegistry {
 
     private static Map<Method, List<AnnotatedValueResolver>> findMethods(
             List<AnnotatedValueResolver> constructorAnnotatedResolvers,
-            BeanFactoryId beanFactoryId, List<RequestObjectResolver> objectResolvers,
+            BeanFactoryId beanFactoryId, RequestObjectResolvers objectResolvers,
             DependencyInjector dependencyInjector) {
         final Set<AnnotatedValueResolver> uniques = uniqueResolverSet();
         uniques.addAll(constructorAnnotatedResolvers);
@@ -308,7 +308,7 @@ final class AnnotatedBeanFactoryRegistry {
     private static Map<Field, AnnotatedValueResolver> findFields(
             List<AnnotatedValueResolver> constructorAnnotatedResolvers,
             Map<Method, List<AnnotatedValueResolver>> methods,
-            BeanFactoryId beanFactoryId, List<RequestObjectResolver> objectResolvers,
+            BeanFactoryId beanFactoryId, RequestObjectResolvers objectResolvers,
             DependencyInjector dependencyInjector) {
         final Set<AnnotatedValueResolver> uniques = uniqueResolverSet();
         uniques.addAll(constructorAnnotatedResolvers);

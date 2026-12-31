@@ -69,7 +69,7 @@ import com.linecorp.armeria.common.RequestHeaders;
 import com.linecorp.armeria.common.RequestHeadersBuilder;
 import com.linecorp.armeria.internal.server.annotation.AnnotatedValueResolver.AggregatedResult;
 import com.linecorp.armeria.internal.server.annotation.AnnotatedValueResolver.NoAnnotatedParameterException;
-import com.linecorp.armeria.internal.server.annotation.AnnotatedValueResolver.RequestObjectResolver;
+import com.linecorp.armeria.internal.server.annotation.AnnotatedValueResolver.RequestObjectResolvers;
 import com.linecorp.armeria.internal.server.annotation.AnnotatedValueResolver.ResolverContext;
 import com.linecorp.armeria.server.RoutingResult;
 import com.linecorp.armeria.server.RoutingResultBuilder;
@@ -88,7 +88,7 @@ class AnnotatedValueResolverTest {
 
     private static final Logger logger = LoggerFactory.getLogger(AnnotatedValueResolverTest.class);
 
-    static final List<RequestObjectResolver> objectResolvers =
+    static final RequestObjectResolvers objectResolvers =
             toRequestObjectResolvers(ImmutableList.of(), AnnotatedValueResolverTest.class.getMethods()[0]);
 
     // A string which is the same as the parameter will be returned.

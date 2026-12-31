@@ -18,6 +18,7 @@ package com.linecorp.armeria.internal.server.annotation;
 
 import static com.google.common.base.Preconditions.checkArgument;
 import static com.google.common.collect.ImmutableSet.toImmutableSet;
+import static com.linecorp.armeria.internal.server.annotation.AggregationPlan.AggregationRequirement.MULTIPART_FORM;
 import static com.linecorp.armeria.internal.server.annotation.ResponseConverterFunctionUtil.newResponseConverter;
 import static java.util.Objects.requireNonNull;
 
@@ -59,9 +60,8 @@ import com.linecorp.armeria.common.util.Exceptions;
 import com.linecorp.armeria.common.util.SafeCloseable;
 import com.linecorp.armeria.common.util.UnmodifiableFuture;
 import com.linecorp.armeria.internal.server.FileAggregatedMultipart;
+import com.linecorp.armeria.internal.server.annotation.AggregationPlan.AggregationType;
 import com.linecorp.armeria.internal.server.annotation.AnnotatedValueResolver.AggregatedResult;
-import com.linecorp.armeria.internal.server.annotation.AnnotatedValueResolver.AggregationStrategy;
-import com.linecorp.armeria.internal.server.annotation.AnnotatedValueResolver.AggregationType;
 import com.linecorp.armeria.internal.server.annotation.AnnotatedValueResolver.ResolverContext;
 import com.linecorp.armeria.server.HttpService;
 import com.linecorp.armeria.server.Route;
@@ -103,7 +103,8 @@ final class DefaultAnnotatedService implements AnnotatedService {
     private final boolean isKotlinSuspendingMethod;
     private final List<AnnotatedValueResolver> resolvers;
 
-    private final AggregationStrategy aggregationStrategy;
+    private final AggregationPlan aggregationPlan;
+    private final Set<String> fileParamNames;
     @Nullable
     private final ExceptionHandlerFunction exceptionHandler;
     private final ResponseConverterFunction responseConverter;
@@ -114,7 +115,6 @@ final class DefaultAnnotatedService implements AnnotatedService {
     private final HttpHeaders defaultHttpHeaders;
     private final HttpHeaders defaultHttpTrailers;
 
-    private final Set<String> fileParamNames;
     private final ResponseType responseType;
     private final boolean useBlockingTaskExecutor;
     @Nullable
@@ -155,11 +155,13 @@ final class DefaultAnnotatedService implements AnnotatedService {
         actualReturnType = getActualReturnType(method);
         responseConverter = newResponseConverter(
                 actualReturnType, requireNonNull(responseConverters, "responseConverters"));
-        aggregationStrategy = AggregationStrategy.from(resolvers);
-        fileParamNames = resolvers.stream()
-                .filter(r -> AnnotatedValueResolver.isFileType(r.elementType()))
-                .map(AnnotatedValueResolver::httpElementName)
-                .collect(toImmutableSet());
+        final List<AnnotatedValueResolver> allResolvers = AnnotatedValueResolver.collectAll(resolvers);
+        aggregationPlan = AggregationPlan.from(allResolvers);
+        fileParamNames = allResolvers.stream()
+                                     .filter(r -> r.aggregationRequirements().contains(MULTIPART_FORM) &&
+                                                  AnnotatedValueResolver.isFileType(r.elementType()))
+                                     .map(AnnotatedValueResolver::httpElementName)
+                                     .collect(toImmutableSet());
         this.route = requireNonNull(route, "route");
 
         this.defaultStatus = requireNonNull(defaultStatus, "defaultStatus");
@@ -343,8 +345,11 @@ final class DefaultAnnotatedService implements AnnotatedService {
     }
 
     private HttpResponse serve0(ServiceRequestContext ctx, HttpRequest req) {
-        final AggregationType aggregationType =
-                AnnotatedValueResolver.aggregationType(aggregationStrategy, req.headers());
+        final AggregationType aggregationType = aggregationPlan.aggregationType(req.headers());
+        if (aggregationType == AggregationType.CONFLICT) {
+            return HttpResponse.ofFailure(new IllegalArgumentException(
+                    "Incompatible request body requirements for multipart/form-data."));
+        }
 
         if (aggregationType == AggregationType.NONE && !useBlockingTaskExecutor) {
             // Fast-path: No aggregation required and blocking task executor is not used.
@@ -389,7 +394,7 @@ final class DefaultAnnotatedService implements AnnotatedService {
                 f = FileAggregatedMultipart.aggregateMultipart(ctx, req, fileParamNames)
                                            .thenApply(AggregatedResult::new);
                 break;
-            case ALL:
+            case AGGREGATE:
                 f = req.aggregate().thenApply(AggregatedResult::new);
                 break;
             case NONE:
@@ -563,8 +568,7 @@ final class DefaultAnnotatedService implements AnnotatedService {
     @Override
     public ExchangeType exchangeType(RoutingContext routingContext) {
         final boolean isRequestStreaming =
-                AnnotatedValueResolver.aggregationType(aggregationStrategy,
-                                                       routingContext.headers()) != AggregationType.ALL;
+                aggregationPlan.aggregationType(routingContext.headers()) != AggregationType.AGGREGATE;
         Boolean isResponseStreaming =
                 responseConverter.isResponseStreaming(
                         actualReturnType, routingContext.result().routingResult()
