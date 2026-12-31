@@ -1204,7 +1204,7 @@ version.ref = "proguard"
 [libraries.retrofit2]
 module = "com.squareup.retrofit2:retrofit"
 version.ref = "retrofit2"
-javadocs = "https://square.github.io/retrofit/2.x/retrofit/"
+javadocs = "https://lysine.dev/retrofit/2.x/retrofit/"
 [libraries.retrofit2-converter-jackson]
 module = "com.squareup.retrofit2:converter-jackson"
 version.ref = "retrofit2"

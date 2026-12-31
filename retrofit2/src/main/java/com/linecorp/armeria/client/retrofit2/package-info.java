@@ -15,7 +15,7 @@
  */
 
 /**
- * <a href="https://square.github.io/retrofit/">Retrofit2</a> adapter for Armeria.
+ * <a href="https://lysine.dev/retrofit/">Retrofit2</a> adapter for Armeria.
  */
 @NonNullByDefault
 package com.linecorp.armeria.client.retrofit2;

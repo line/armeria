@@ -17,7 +17,7 @@ Visit [the official web site](https://armeria.dev/) for more information.
 _Armeria_ is your go-to microservice framework for any situation. You can build any type of
 microservice leveraging your favorite technologies, including [gRPC](https://grpc.io/),
 [Thrift](https://thrift.apache.org/), [Kotlin](https://kotlinlang.org/),
-[Retrofit](https://square.github.io/retrofit/), [Reactive Streams](https://www.reactive-streams.org/),
+[Retrofit](https://lysine.dev/retrofit/), [Reactive Streams](https://www.reactive-streams.org/),
 [Spring Boot](https://spring.io/projects/spring-boot) and [Dropwizard](https://www.dropwizard.io/).
 
 It is open-sourced by the creator of [Netty](https://netty.io/) and his colleagues at
