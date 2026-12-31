@@ -614,6 +614,10 @@ class ArmeriaReactiveWebServerFactoryTest {
             classes = ArmeriaReactiveWebServerFactoryWithManagementServerPortTestConfiguration.class,
             properties = {
                     "management.server.port=0",
+                    // A separate main listener, so @LocalServerPort does not resolve to
+                    // the management port (the only port otherwise).
+                    "armeria.ports[0].port=0",
+                    "armeria.ports[0].protocols[0]=HTTP",
                     "armeria.graceful-shutdown-quiet-period-millis=0"
             })
     @EnableAutoConfiguration
@@ -647,9 +651,15 @@ class ArmeriaReactiveWebServerFactoryTest {
 
         @Test
         void testManagementPort() throws JsonProcessingException {
+            // @LocalManagementPort must be the management port, not the main server port.
+            assertThat(managementPort).isNotEqualTo(serverPort);
             final WebClient client = WebClient.builder("http://127.0.0.1:" + managementPort)
                                               .factory(clientFactory)
                                               .build();
+            final AggregatedHttpResponse actuatorRes = client.get("/actuator/health")
+                                                             .aggregate()
+                                                             .join();
+            assertThat(actuatorRes.status()).isEqualTo(com.linecorp.armeria.common.HttpStatus.OK);
             final AggregatedHttpResponse res = client.get("/internal/docs/specification.json")
                                                      .aggregate()
                                                      .join();
