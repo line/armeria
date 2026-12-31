@@ -385,7 +385,11 @@ public final class KubernetesEndpointGroup extends DynamicEndpointGroup {
                     watchPod(updateId, pods.getMetadata().getResourceVersion());
                     break;
                 case POD:
-                    // POD mode: skip node fetch/watch
+                    if (selector == null || selector.isEmpty()) {
+                        throw new IllegalStateException(
+                                String.format("[%s/%s] POD mode requires a non-empty Service spec.selector.",
+                                              namespace, serviceName));
+                    }
                     logger.info("[{}/{}] Fetching the pods with the selector: {}",
                                 namespace, serviceName, selector);
                     if (namespace == null) {

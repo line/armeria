@@ -17,15 +17,18 @@
 package com.linecorp.armeria.client.kubernetes.endpoints;
 
 import static com.google.common.collect.ImmutableList.toImmutableList;
+import static java.util.concurrent.TimeUnit.SECONDS;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.awaitility.Awaitility.await;
 
 import java.util.List;
 import java.util.Map;
+import java.util.concurrent.ExecutionException;
 
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.CsvSource;
+import org.junit.jupiter.params.provider.ValueSource;
 
 import com.google.common.collect.ImmutableList;
 import com.google.common.collect.ImmutableMap;
@@ -67,6 +70,8 @@ import io.fabric8.kubernetes.api.model.apps.DeploymentSpec;
 import io.fabric8.kubernetes.api.model.apps.DeploymentSpecBuilder;
 import io.fabric8.kubernetes.client.KubernetesClient;
 import io.fabric8.kubernetes.client.server.mock.EnableKubernetesMockClient;
+import io.fabric8.kubernetes.client.server.mock.KubernetesMockServer;
+import io.fabric8.mockwebserver.http.RecordedRequest;
 
 @EnableKubernetesMockClient(crud = true)
 class KubernetesEndpointGroupMockServerTest {
@@ -74,6 +79,7 @@ class KubernetesEndpointGroupMockServerTest {
     private static final String NON_DEFAULT_NAMESPACE = "non-default-namespace";
 
     private KubernetesClient client;
+    private KubernetesMockServer mockServer;
 
     @CsvSource({ "true", "false" })
     @ParameterizedTest
@@ -425,6 +431,74 @@ class KubernetesEndpointGroupMockServerTest {
                         Endpoint.of("10.0.0.2", 8080),
                         Endpoint.of("10.0.0.3", 8080));
             });
+        }
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = { "{}", "null" })
+    void podModeRejectsInvalidSelectorOnStartup(String selectorJson) {
+        mockServer.expect().get()
+                  .withPath("/api/v1/namespaces/" + client.getNamespace() + "/services/nginx-service")
+                  .andReturn(200, "{\"apiVersion\":\"v1\",\"kind\":\"Service\"," +
+                                  "\"metadata\":{\"name\":\"nginx-service\"}," +
+                                  "\"spec\":{\"selector\":" + selectorJson + ",\"ports\":[{\"port\":80}]}}")
+                  .once();
+        client.pods().resource(newPodWithIpAndNamedPorts("unrelated-pod", "10.0.0.1", "unrelated")).create();
+        final int requestCount = mockServer.getRequestCount();
+
+        try (KubernetesEndpointGroup endpointGroup =
+                     KubernetesEndpointGroup.builder(client)
+                                            .serviceName("nginx-service")
+                                            .mode(KubernetesEndpointMode.POD)
+                                            .build()) {
+            assertThat(endpointGroup.whenReady()).failsWithin(10, SECONDS)
+                                                .withThrowableOfType(ExecutionException.class)
+                                                .withCauseInstanceOf(IllegalStateException.class)
+                                                .withMessageContaining("spec.selector");
+            assertThat(mockServer.getRequestCount()).isEqualTo(requestCount + 1);
+        }
+    }
+
+    @Test
+    void podModeRejectsSelectorRemoval() throws Exception {
+        final Service service = newService(null);
+        service.getSpec().setType("ClusterIP");
+        final Service createdService = client.services().resource(service).create();
+        client.pods().resource(newPodWithIpAndNamedPorts("matching-pod", "10.0.0.1", "nginx")).create();
+        client.pods().resource(newPodWithIpAndNamedPorts("unrelated-pod", "10.0.0.2", "unrelated")).create();
+
+        try (KubernetesEndpointGroup endpointGroup =
+                     KubernetesEndpointGroup.builder(client)
+                                            .serviceName("nginx-service")
+                                            .mode(KubernetesEndpointMode.POD)
+                                            .build()) {
+            assertThat(endpointGroup.whenReady().get(10, SECONDS))
+                    .containsExactly(Endpoint.of("10.0.0.1", 8080));
+            final String servicePath = "/api/v1/namespaces/" + client.getNamespace() +
+                                       "/services/nginx-service";
+            for (int i = 0; i < 3; i++) {
+                assertThat(mockServer.takeRequest(10, SECONDS)).extracting(RecordedRequest::getMethod)
+                                                              .isEqualTo("POST");
+            }
+            assertThat(mockServer.takeRequest(10, SECONDS)).extracting(RecordedRequest::getPath)
+                                                          .isEqualTo(servicePath);
+            assertThat(mockServer.takeRequest(10, SECONDS)).extracting(RecordedRequest::getPath)
+                                                          .asString().contains("/pods?", "labelSelector=");
+            assertThat(mockServer.takeRequest(10, SECONDS)).extracting(RecordedRequest::getPath)
+                                                          .asString().contains("/services?", "watch=true");
+            assertThat(mockServer.takeRequest(10, SECONDS)).extracting(RecordedRequest::getPath)
+                                                          .asString().contains("/pods?", "labelSelector=",
+                                                                               "watch=true");
+
+            createdService.getSpec().setSelector(null);
+            client.services().resource(createdService).update();
+            assertThat(mockServer.takeRequest(10, SECONDS)).extracting(RecordedRequest::getMethod)
+                                                          .isEqualTo("PUT");
+            assertThat(mockServer.takeRequest(10, SECONDS)).extracting(RecordedRequest::getPath)
+                                                          .isEqualTo(servicePath);
+            // After rejecting the updated Service, the next request must retry the Service GET.
+            assertThat(mockServer.takeRequest(10, SECONDS)).extracting(RecordedRequest::getPath)
+                                                          .isEqualTo(servicePath);
         }
     }
 
