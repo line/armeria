@@ -45,6 +45,35 @@ Server server = sb.http(8080)
 By default, graceful shutdown is disabled (`GracefulShutdown.disabled()`). You must explicitly
 configure it to enable.
 
+## Observing shutdown
+
+Use [ServerListenerBuilder](type) to register callbacks for the start and end of shutdown.
+Add the [ServerListener](type) to the `server` from the previous example before calling `server.stop()`.
+
+```java
+import com.linecorp.armeria.server.ServerListener;
+
+ServerListener listener =
+    ServerListener.builder()
+                  .whenStopping(s -> System.out.println("Open connections: " + s.numConnections()))
+                  .whenStopped(s -> System.out.println("Server stopped"))
+                  .build();
+server.addListener(listener);
+```
+
+- `whenStopping()` runs before the server waits for the quiet period. Requests may still be in progress.
+  A single HTTP/2 connection can carry multiple requests, so the connection count alone cannot tell
+  you how many requests remain.
+- `whenStopped()` signals the end of a shutdown attempt and can run even on failure.
+  When invoked, it returns before the future from `server.stop()` completes.
+  If the timeout expired, the server may have aborted unfinished requests.
+
+If the configured start/stop executor rejects the initial shutdown task, neither callback runs
+and the future completes exceptionally.
+
+Check the future outside the callbacks to see whether shutdown succeeded. Waiting for it inside
+either callback can prevent shutdown from finishing.
+
 ## Advanced configuration
 
 For more control, use [GracefulShutdown.builder()](type://GracefulShutdown#builder()):
