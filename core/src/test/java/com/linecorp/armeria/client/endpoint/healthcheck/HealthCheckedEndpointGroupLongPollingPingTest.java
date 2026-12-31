@@ -16,6 +16,7 @@
 package com.linecorp.armeria.client.endpoint.healthcheck;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.awaitility.Awaitility.await;
 
 import java.time.Duration;
 import java.util.Queue;
@@ -119,10 +120,10 @@ class HealthCheckedEndpointGroupLongPollingPingTest {
             final BlockingQueue<ResponseHeaders> receivedInformationals =
                     longPollingRequestLog.context().attr(RECEIVED_INFORMATIONALS);
             assertThat(receivedInformationals).isNotNull();
+            await().untilAsserted(() -> assertThat(receivedInformationals).hasSizeGreaterThanOrEqualTo(2));
             for (ResponseHeaders headers : receivedInformationals) {
                 assertThat(headers.status()).isEqualTo(HttpStatus.PROCESSING);
             }
-            assertThat(receivedInformationals).hasSizeGreaterThanOrEqualTo(2);
 
             // There must be no other requests sent, because the second request is not finished yet.
             assertThat(healthCheckRequestLogs).isEmpty();
