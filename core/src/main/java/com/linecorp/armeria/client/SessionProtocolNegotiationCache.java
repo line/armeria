@@ -16,8 +16,10 @@
 
 package com.linecorp.armeria.client;
 
+import static com.google.common.base.MoreObjects.firstNonNull;
 import static java.util.Objects.requireNonNull;
 
+import java.net.InetAddress;
 import java.net.InetSocketAddress;
 import java.net.SocketAddress;
 import java.util.Map;
@@ -229,9 +231,9 @@ public final class SessionProtocolNegotiationCache {
     static String key(Endpoint endpoint, SessionProtocol protocol) {
         if (endpoint.isDomainSocket()) {
             return endpoint.host();
-        } else {
-            return endpoint.host() + '|' + endpoint.port(protocol.defaultPort());
         }
+        final String ipAddr = firstNonNull(endpoint.ipAddr(), "");
+        return endpoint.host() + '|' + ipAddr + '|' + endpoint.port(protocol.defaultPort());
     }
 
     @VisibleForTesting
@@ -242,13 +244,15 @@ public final class SessionProtocolNegotiationCache {
 
         if (remoteAddress instanceof InetSocketAddress) {
             final InetSocketAddress raddr = (InetSocketAddress) remoteAddress;
-            final String hostOrIpAddr = raddr.getHostString();
-            final String normalizedIpAddr = IpAddrUtil.normalize(hostOrIpAddr);
-            if (normalizedIpAddr != null) {
-                return normalizedIpAddr + '|' + raddr.getPort();
-            } else {
-                return hostOrIpAddr + '|' + raddr.getPort();
+            String host = raddr.getHostString();
+            final String normalizedHost = IpAddrUtil.normalize(host);
+            if (normalizedHost != null) {
+                host = normalizedHost;
             }
+            final InetAddress addr = raddr.getAddress();
+            String ipAddr = addr != null ? IpAddrUtil.normalize(addr.getHostAddress()) : "";
+            ipAddr = firstNonNull(ipAddr, "");
+            return host + '|' + ipAddr + '|' + raddr.getPort();
         }
 
         if (remoteAddress instanceof io.netty.channel.unix.DomainSocketAddress) {

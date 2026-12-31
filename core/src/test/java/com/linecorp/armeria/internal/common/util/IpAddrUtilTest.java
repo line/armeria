@@ -53,4 +53,16 @@ class IpAddrUtilTest {
         inetSocketAddress = new InetSocketAddress(inetAddress, 8080);
         assertThat(IpAddrUtil.isCreatedWithIpAddressOnly(inetSocketAddress)).isFalse();
     }
+
+    @Test
+    void testNormalize() {
+        assertThat(IpAddrUtil.normalize(null)).isNull();
+        assertThat(IpAddrUtil.normalize("foo.com")).isNull();
+        assertThat(IpAddrUtil.normalize("127.0.0.1")).isEqualTo("127.0.0.1");
+        assertThat(IpAddrUtil.normalize("0:0:0:0:0:0:0:1")).isEqualTo("::1");
+        assertThat(IpAddrUtil.normalize("::ffff:127.0.0.1")).isEqualTo("127.0.0.1");
+        assertThat(IpAddrUtil.normalize("0:0:0:0:0:ffff:7f00:1")).isEqualTo("127.0.0.1");
+        assertThat(IpAddrUtil.normalize("1:0:0:0:0:ffff:7f00:1")).isEqualTo("1::ffff:7f00:1");
+        assertThat(IpAddrUtil.normalize("::fffe:7f00:1")).isEqualTo("::fffe:7f00:1");
+    }
 }
