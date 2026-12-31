@@ -380,6 +380,31 @@ armeria:
     include: actuator
 ```
 
+## Transient services
+
+A [TransientService](type) such as [HealthCheckService](type) is not logged, traced or collected into metrics
+unless the corresponding [TransientServiceOption](type) is enabled.
+However, [LoggingService](type) still logs a request that fails or ends with a `5xx` response.
+Use `armeria.transient-services` to serve the services whose path matches `path-pattern` as
+[TransientService](type)s with the specified `transient-service-options`.
+
+```yaml title="application.yml"
+armeria:
+  transient-services:
+    - path-pattern: prefix:/actuator
+      transient-service-options: with-metric-collection
+```
+
+- `path-pattern` is required. It accepts the same [path patterns](/docs/server/basics#path-patterns) as
+  services and decorators.
+- `transient-service-options` is a list of `with-metric-collection`, `with-service-logging`,
+  `with-access-logging` and `with-tracing`. If omitted, none of them is enabled.
+
+An entry also applies to a service which is already a [TransientService](type), and its
+`transient-service-options` take precedence over the ones of the service.
+If more than one entry matches a request, the last one in the list is used. A transient decorator added in an
+[ArmeriaServerConfigurator](type) is added after these entries, so it is used over them.
+
 ## Other bean configurations
 
 We will provide an explanation of some additional bean configurations that can be helpful to know.

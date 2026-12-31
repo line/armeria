@@ -19,6 +19,7 @@ package com.linecorp.armeria.internal.spring;
 import static com.google.common.base.Preconditions.checkArgument;
 import static com.linecorp.armeria.internal.spring.ArmeriaConfigurationUtil.parseDataSize;
 
+import java.util.List;
 import java.util.function.Consumer;
 
 import com.google.common.primitives.Ints;
@@ -26,8 +27,10 @@ import com.google.common.primitives.Ints;
 import com.linecorp.armeria.common.annotation.Nullable;
 import com.linecorp.armeria.server.Server;
 import com.linecorp.armeria.server.ServerBuilder;
+import com.linecorp.armeria.server.TransientHttpService;
 import com.linecorp.armeria.server.logging.AccessLogWriter;
 import com.linecorp.armeria.spring.ArmeriaSettings;
+import com.linecorp.armeria.spring.ArmeriaSettings.TransientServiceProperties;
 
 /**
  * A utility class which is used to configure a {@link Server} about {@link ArmeriaSettings}.
@@ -79,6 +82,8 @@ public final class ArmeriaConfigurationSettingsUtil {
         configureIfNonNull(settings.getMaxRequestLength(),
                            maxRequestLength -> server.maxRequestLength(parseDataSize(maxRequestLength)));
         configureIfNonNull(settings.getVerboseResponses(), server::verboseResponses);
+
+        configureTransientServices(server, settings.getTransientServices());
     }
 
     private ArmeriaConfigurationSettingsUtil() {}
@@ -86,6 +91,17 @@ public final class ArmeriaConfigurationSettingsUtil {
     private static <T> void configureIfNonNull(@Nullable T nullable, Consumer<T> block) {
         if (nullable != null) {
             block.accept(nullable);
+        }
+    }
+
+    private static void configureTransientServices(ServerBuilder server,
+                                                   List<TransientServiceProperties> transientServices) {
+        for (int i = 0; i < transientServices.size(); i++) {
+            final TransientServiceProperties transientService = transientServices.get(i);
+            final String pathPattern = transientService.getPathPattern();
+            checkArgument(pathPattern != null, "armeria.transient-services[%s].path-pattern must be set", i);
+            server.decorator(pathPattern,
+                             TransientHttpService.newDecorator(transientService.getTransientServiceOptions()));
         }
     }
 

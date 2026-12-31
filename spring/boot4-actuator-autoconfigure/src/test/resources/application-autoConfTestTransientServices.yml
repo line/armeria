@@ -1,0 +1,7 @@
+armeria:
+  internal-services:
+    include: actuator
+    port: 0
+  transient-services:
+    - path-pattern: prefix:/internal/actuator
+      transient-service-options: with-metric-collection
