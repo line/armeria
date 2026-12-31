@@ -44,6 +44,7 @@ import javax.net.ssl.SSLSession;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
+import com.google.common.base.Throwables;
 import com.google.common.collect.ImmutableList;
 
 import com.linecorp.armeria.common.Flags;
@@ -705,7 +706,8 @@ final class HttpServerPipelineConfigurator extends ChannelInitializer<Channel> {
             final Channel ch = ctx.channel();
             incrementHandshakeCounter(ch, null, false);
 
-            logger.warn("{} TLS handshake failed: {}", ch, cause.getMessage());
+            final String rootCauseMessage = Throwables.getRootCause(cause).getMessage();
+            logger.warn("{} TLS handshake failed: {} (cause: {})", ch, cause.getMessage(), rootCauseMessage);
             if (logger.isDebugEnabled()) {
                 // Print the stack trace only at DEBUG level because it can be noisy.
                 logger.debug("{} Stack trace for the TLS handshake failure:", ch, cause);
