@@ -8,11 +8,11 @@ dependencies {
     testImplementation libs.tomcat9.jasper
 }
 
-def tomcat10ProjectDir = "${rootProject.projectDir}/tomcat10"
+def tomcat11ProjectDir = "${rootProject.projectDir}/tomcat11"
 
-// Copy the sources from ':tomcat10'.
+// Copy the sources from ':tomcat11'.
 task generateSources(type: Copy) {
-    from("${tomcat10ProjectDir}/src/main/java")
+    from("${tomcat11ProjectDir}/src/main/java")
     into("${project.ext.genSrcDir}/main/java")
 
     exclude '**/ArmeriaProcessor.java'
@@ -20,10 +20,10 @@ task generateSources(type: Copy) {
 
 tasks.compileJava.dependsOn(generateSources)
 
-tasks.compileTestJava.source "${tomcat10ProjectDir}/src/test/java"
-tasks.processTestResources.from "${tomcat10ProjectDir}/src/test/resources"
+tasks.compileTestJava.source "${tomcat11ProjectDir}/src/test/java"
+tasks.processTestResources.from "${tomcat11ProjectDir}/src/test/resources"
 
-// Disable checkstyle because it's checked by ':tomcat10'.
+// Disable checkstyle because it's checked by ':tomcat11'.
 tasks.withType(Checkstyle) {
     onlyIf { false }
 }

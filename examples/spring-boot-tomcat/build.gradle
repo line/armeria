@@ -5,7 +5,7 @@ plugins {
 dependencies {
     implementation project(':core')
     implementation project(':spring:boot4-starter')
-    implementation project(':tomcat10')
+    implementation project(':tomcat11')
 
     implementation libs.spring.boot4.starter.webmvc
     annotationProcessor libs.spring.boot4.configuration.processor

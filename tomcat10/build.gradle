@@ -7,3 +7,21 @@ dependencies {
 
     testImplementation libs.tomcat10.jasper
 }
+
+def tomcat11ProjectDir = "${rootProject.projectDir}/tomcat11"
+
+// Copy the sources from ':tomcat11'.
+task generateSources(type: Copy) {
+    from("${tomcat11ProjectDir}/src/main/java")
+    into("${project.ext.genSrcDir}/main/java")
+}
+
+tasks.compileJava.dependsOn(generateSources)
+
+tasks.compileTestJava.source "${tomcat11ProjectDir}/src/test/java"
+tasks.processTestResources.from "${tomcat11ProjectDir}/src/test/resources"
+
+// Disable checkstyle because it's checked by ':tomcat11'.
+tasks.withType(Checkstyle) {
+    onlyIf { false }
+}
