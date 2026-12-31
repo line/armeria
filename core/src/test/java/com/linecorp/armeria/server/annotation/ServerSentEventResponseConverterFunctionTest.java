@@ -15,12 +15,14 @@
  */
 package com.linecorp.armeria.server.annotation;
 
+import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.Mockito.mock;
 
 import java.time.Duration;
 import java.util.function.Function;
 
-import org.junit.Test;
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.Timeout;
 
 import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.databind.ObjectMapper;
@@ -97,6 +99,60 @@ public class ServerSentEventResponseConverterFunctionTest {
                                                 "event:add\nevent:add\ndata:foo\ndata:bar\n\n"))
                     .expectComplete()
                     .verify();
+    }
+
+    @Test
+    @Timeout(10)
+    public void preserveLineFeedsInData() throws Exception {
+        final HttpResponse response = doConvert(
+                Flux.just(ServerSentEvent.ofData("\n"),
+                          ServerSentEvent.ofData("foo\n"),
+                          ServerSentEvent.ofData("foo\n\nbar\n\n")));
+        StepVerifier.create(response)
+                    .expectNext(EVENT_STREAM_HEADER)
+                    .expectNext(HttpData.ofUtf8("data:\ndata:\n\n"))
+                    .expectNext(HttpData.ofUtf8("data:foo\ndata:\n\n"))
+                    .expectNext(HttpData.ofUtf8("data:foo\ndata:\ndata:bar\ndata:\ndata:\n\n"))
+                    .expectComplete()
+                    .verify();
+    }
+
+    @Test
+    @Timeout(10)
+    public void preserveLeadingSpace() throws Exception {
+        final HttpResponse response = doConvert(
+                Flux.just(ServerSentEvent.ofData(" foo"),
+                          ServerSentEvent.ofData("foo\n  bar")));
+        StepVerifier.create(response)
+                    .expectNext(EVENT_STREAM_HEADER)
+                    .expectNext(HttpData.ofUtf8("data:  foo\n\n"))
+                    .expectNext(HttpData.ofUtf8("data:foo\ndata:   bar\n\n"))
+                    .expectComplete()
+                    .verify();
+    }
+
+    @Test
+    @Timeout(10)
+    public void ignoreTrailingLineFeedsInIdAndEvent() throws Exception {
+        final HttpResponse response = doConvert(
+                Flux.just(ServerSentEvent.builder().id("1\n").event("add\n").build(),
+                          ServerSentEvent.builder().id("\n").data("foo").build()));
+        StepVerifier.create(response)
+                    .expectNext(EVENT_STREAM_HEADER)
+                    .expectNext(HttpData.ofUtf8("id:1\nevent:add\n\n"))
+                    .expectNext(HttpData.ofUtf8("data:foo\n\n"))
+                    .expectComplete()
+                    .verify();
+    }
+
+    @Test
+    @Timeout(10)
+    public void decodeEncodedData() throws Exception {
+        for (String data : ImmutableList.of("\n", "foo\n", "\nfoo", "foo\n\n", " ", " foo", "foo\n bar")) {
+            final HttpResponse response = doConvert(Mono.just(ServerSentEvent.ofData(data)));
+            assertThat(response.decode(ServerSentEvent.newDecoder()).collect().get())
+                    .containsExactly(ServerSentEvent.ofData(data));
+        }
     }
 
     @Test
