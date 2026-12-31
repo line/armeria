@@ -20,10 +20,10 @@ import static com.linecorp.armeria.internal.common.websocket.WebSocketUtil.maybe
 import static java.util.Collections.emptyList;
 
 import java.util.Collections;
-import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.ConcurrentHashMap;
 import java.util.function.Function;
 import java.util.stream.Collectors;
 
@@ -59,7 +59,8 @@ class GraphqlWSSubProtocol {
     private static final Logger logger = LoggerFactory.getLogger(GraphqlWSSubProtocol.class);
     private static final ObjectMapper mapper = new ObjectMapper();
 
-    private final HashMap<String, ExecutionResultSubscriber> graphqlSubscriptions = new HashMap<>();
+    private final Map<String, ExecutionResultSubscriber> graphqlSubscriptions = new ConcurrentHashMap<>();
+    private boolean cancelling;
 
     private static final TypeReference<Map<String, Object>> JSON_MAP =
             new TypeReference<Map<String, Object>>() {};
@@ -233,6 +234,11 @@ class GraphqlWSSubProtocol {
 
         final Publisher<ExecutionResult> publisher = executionResult.getData();
         final StreamMessage<ExecutionResult> streamMessage = StreamMessage.of(publisher);
+        if (!out.isOpen()) {
+            // The writer may have closed while GraphQL execution was in progress.
+            streamMessage.abort();
+            return;
+        }
 
         final ExecutionResultSubscriber executionResultSubscriber =
                 new ExecutionResultSubscriber(id, new GraphqlSubProtocol() {
@@ -275,10 +281,20 @@ class GraphqlWSSubProtocol {
     }
 
     void cancel() {
-        for (ExecutionResultSubscriber subscriber : graphqlSubscriptions.values()) {
-            subscriber.setCompleted();
+        // Cancelling one subscription can synchronously complete another and re-enter cancel().
+        if (cancelling || graphqlSubscriptions.isEmpty()) {
+            return;
         }
-        graphqlSubscriptions.clear();
+
+        cancelling = true;
+        try {
+            for (ExecutionResultSubscriber subscriber : graphqlSubscriptions.values()) {
+                subscriber.setCompleted();
+            }
+            graphqlSubscriptions.clear();
+        } finally {
+            cancelling = false;
+        }
     }
 
     private void ensureInitiated() throws Exception {
@@ -336,15 +352,22 @@ class GraphqlWSSubProtocol {
         }
     }
 
-    private static void writePong(WebSocketWriter out) {
-        out.tryWrite("{\"type\":\"pong\"}");
+    private void write(WebSocketWriter out, String event) {
+        if (!out.tryWrite(event)) {
+            // All operations on this connection share the same writer.
+            cancel();
+        }
     }
 
-    private static void writeConnectionAck(WebSocketWriter out) {
-        out.tryWrite("{\"type\":\"connection_ack\"}");
+    private void writePong(WebSocketWriter out) {
+        write(out, "{\"type\":\"pong\"}");
     }
 
-    private static void writeNext(WebSocketWriter out, String operationId, ExecutionResult executionResult)
+    private void writeConnectionAck(WebSocketWriter out) {
+        write(out, "{\"type\":\"connection_ack\"}");
+    }
+
+    private void writeNext(WebSocketWriter out, String operationId, ExecutionResult executionResult)
             throws JsonProcessingException {
         final Map<String, Object> response = ImmutableMap.of(
                 "id", operationId,
@@ -352,10 +375,10 @@ class GraphqlWSSubProtocol {
                 "payload", executionResult.toSpecification());
         final String event = serializeToJson(response);
         logger.trace("NEXT: {}", event);
-        out.tryWrite(event);
+        write(out, event);
     }
 
-    private static void writeError(WebSocketWriter out, String operationId, List<GraphQLError> errors)
+    private void writeError(WebSocketWriter out, String operationId, List<GraphQLError> errors)
             throws JsonProcessingException {
         final List<Map<String, Object>> errorSpecifications =
                 errors.stream().map(GraphQLError::toSpecification).collect(Collectors.toList());
@@ -365,10 +388,10 @@ class GraphqlWSSubProtocol {
                 "payload", errorSpecifications);
         final String event = serializeToJson(errorResponse);
         logger.trace("ERROR: {}", event);
-        out.tryWrite(event);
+        write(out, event);
     }
 
-    private static void writeError(WebSocketWriter out, String operationId, Throwable t) {
+    private void writeError(WebSocketWriter out, String operationId, Throwable t) {
         final Map<String, Object> errorResponse = ImmutableMap.of(
                 "type", "error",
                 "id", operationId,
@@ -395,17 +418,17 @@ class GraphqlWSSubProtocol {
         try {
             final String event = serializeToJson(errorResponse);
             logger.trace("ERROR: {}", event);
-            out.tryWrite(event);
+            write(out, event);
         } catch (JsonProcessingException e) {
             logger.warn("Error serializing error event", e);
             out.close(e);
         }
     }
 
-    private static void writeComplete(WebSocketWriter out, String operationId) {
+    private void writeComplete(WebSocketWriter out, String operationId) {
         try {
             final String json = serializeToJson(ImmutableMap.of("type", "complete", "id", operationId));
-            out.tryWrite(json);
+            write(out, json);
         } catch (JsonProcessingException e) {
             logger.warn("Unexpected exception while serializing complete event. operationId: {}",
                         operationId, e);
