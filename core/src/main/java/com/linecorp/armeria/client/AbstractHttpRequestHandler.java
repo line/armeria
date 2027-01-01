@@ -382,6 +382,8 @@ abstract class AbstractHttpRequestHandler implements ChannelFutureListener {
         if (id() >= 0) {
             failAndReset(cause);
         } else {
+            // The response reserved when acquiring the channel will never be added.
+            responseDecoder.decrementUnfinishedResponses();
             // No need to send RST because we didn't send any packet.
             fail(UnprocessedRequestException.of(cause));
         }

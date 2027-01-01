@@ -17,6 +17,7 @@
 package com.linecorp.armeria.client;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 import java.util.concurrent.BlockingQueue;
 import java.util.concurrent.LinkedBlockingQueue;
@@ -34,16 +35,20 @@ import org.junit.jupiter.api.extension.RegisterExtension;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.CsvSource;
 
+import com.linecorp.armeria.common.ExchangeType;
 import com.linecorp.armeria.common.HttpMethod;
 import com.linecorp.armeria.common.HttpRequest;
 import com.linecorp.armeria.common.HttpResponse;
 import com.linecorp.armeria.common.HttpStatus;
 import com.linecorp.armeria.common.MediaType;
+import com.linecorp.armeria.common.RequestHeaders;
 import com.linecorp.armeria.common.SessionProtocol;
 import com.linecorp.armeria.common.TlsPeerVerifierFactory;
 import com.linecorp.armeria.common.logging.ClientConnectionTimings;
 import com.linecorp.armeria.common.logging.RequestOnlyLog;
+import com.linecorp.armeria.common.stream.StreamMessage;
 import com.linecorp.armeria.common.util.EventLoopGroups;
+import com.linecorp.armeria.internal.testing.AnticipatedException;
 import com.linecorp.armeria.internal.testing.BlockingUtils;
 import com.linecorp.armeria.server.AbstractHttpService;
 import com.linecorp.armeria.server.ServerBuilder;
@@ -310,6 +315,33 @@ class HttpClientPipeliningTest {
 
             assertSameConnection(responses[0], responses[1], false);
             assertSameConnection(responses[0], responses[2], true);
+        }
+    }
+
+    @Test
+    void reuseConnectionAfterRequestBodyFailure() throws Exception {
+        try (ClientFactory factory = ClientFactory.builder()
+                                                  .workerGroup(eventLoopGroup.get(), false)
+                                                  .useHttp1Pipelining(true)
+                                                  .build()) {
+            final WebClient client = WebClient.builder("h1c://127.0.0.1:" + server.httpPort())
+                                              .factory(factory)
+                                              .build();
+            semaphore.release(2);
+
+            final HttpResponse res1 = client.execute(HttpRequest.of(HttpMethod.GET, "/methods"));
+            final String remoteAddress1 = res1.aggregate().get(10, TimeUnit.SECONDS).contentUtf8();
+
+            // The body fails before the request headers are written.
+            final HttpRequest failingReq = HttpRequest.of(
+                    RequestHeaders.of(HttpMethod.PUT, "/methods"),
+                    StreamMessage.aborted(new AnticipatedException()));
+            final RequestOptions unary = RequestOptions.builder().exchangeType(ExchangeType.UNARY).build();
+            assertThatThrownBy(() -> client.execute(failingReq, unary).aggregate().get(10, TimeUnit.SECONDS))
+                    .hasRootCauseInstanceOf(AnticipatedException.class);
+
+            final HttpResponse res2 = client.execute(HttpRequest.of(HttpMethod.POST, "/methods"));
+            assertThat(res2.aggregate().get(10, TimeUnit.SECONDS).contentUtf8()).isEqualTo(remoteAddress1);
         }
     }
 
