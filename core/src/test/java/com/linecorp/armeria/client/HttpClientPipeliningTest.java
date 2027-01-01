@@ -225,7 +225,6 @@ class HttpClientPipeliningTest {
                                           .build();
 
         final HttpResponse res1 = client.execute(HttpRequest.of(first, "/methods"));
-        // The first request has been fully sent, but its response is held by the server.
         assertThat(receivedRequests.poll(10, TimeUnit.SECONDS)).isEqualTo(first.name());
         // Let the event loop finish the task that sent the first request.
         eventLoopGroup.get().submit(() -> {}).get(10, TimeUnit.SECONDS);
@@ -277,11 +276,9 @@ class HttpClientPipeliningTest {
                     return captor.get();
                 }
             }).get(10, TimeUnit.SECONDS);
-            // Both requests have to be received before any response is sent.
             assertThat(receivedRequests.poll(10, TimeUnit.SECONDS)).isNotNull();
             assertThat(receivedRequests.poll(10, TimeUnit.SECONDS)).isNotNull();
 
-            // Make sure the second request waited for the connection attempt and used HTTP/1.1.
             final RequestOnlyLog log = ctx2.log().whenRequestComplete().get(10, TimeUnit.SECONDS);
             assertThat(log.sessionProtocol()).isSameAs(SessionProtocol.H1);
             final ClientConnectionTimings timings = log.connectionTimings();
@@ -308,7 +305,6 @@ class HttpClientPipeliningTest {
             for (int i = 0; i < methods.length; i++) {
                 responses[i] = client.execute(HttpRequest.of(methods[i], "/methods"));
                 assertThat(receivedRequests.poll(10, TimeUnit.SECONDS)).isEqualTo(methods[i].name());
-                // Let the event loop finish the task that sent the request.
                 eventLoopGroup.get().submit(() -> {}).get(10, TimeUnit.SECONDS);
             }
             semaphore.release(methods.length);

@@ -257,9 +257,8 @@ final class HttpSessionHandler extends ChannelDuplexHandler implements HttpSessi
         if (!protocol.isMultiplex() && !serializationFormat.requiresNewConnection(protocol)) {
             // When HTTP/1.1 is used and the serialization format does not require
             // a new connection (w.g. WebSocket):
-            // If pipelining is enabled and the method is idempotent,
-            // return as soon as the request is fully sent.
-            // Otherwise,
+            // If pipelining is enabled, return as soon as the request is fully sent.
+            // If pipelining is disabled or the method is not idempotent,
             // return after the response is fully received and the request is fully sent.
             final boolean useHttp1Pipelining = clientFactory.useHttp1Pipelining() &&
                                                HttpMethod.idempotentMethods().contains(req.method());
