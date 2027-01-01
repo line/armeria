@@ -226,11 +226,9 @@ class HttpClientPipeliningTest {
 
         final HttpResponse res1 = client.execute(HttpRequest.of(first, "/methods"));
         assertThat(receivedRequests.poll(10, TimeUnit.SECONDS)).isEqualTo(first.name());
-        // Let the event loop finish the task that sent the first request.
         eventLoopGroup.get().submit(() -> {}).get(10, TimeUnit.SECONDS);
 
         final HttpResponse res2 = client.execute(HttpRequest.of(second, "/methods"));
-        // Both requests have to be received before any response is sent.
         assertThat(receivedRequests.poll(10, TimeUnit.SECONDS)).isEqualTo(second.name());
         semaphore.release(2);
 
@@ -246,7 +244,6 @@ class HttpClientPipeliningTest {
     })
     void pipelineOnlyIdempotentRequestsAfterPendingAcquisition(HttpMethod first, HttpMethod second,
                                                                boolean pipelined) throws Exception {
-        // Use a new factory so that no connection is available in the pool.
         try (ClientFactory factory = ClientFactory.builder()
                                                   .workerGroup(eventLoopGroup.get(), false)
                                                   .useHttp1Pipelining(true)
@@ -255,8 +252,6 @@ class HttpClientPipeliningTest {
                                               .factory(factory)
                                               .build();
 
-            // Negotiate HTTP/1.1 while using 'https', because an explicit HTTP/1 request never waits for
-            // another connection attempt.
             final RequestOptions options =
                     RequestOptions.builder()
                                   .clientTlsSpec(ClientTlsSpec.builder()
@@ -266,8 +261,6 @@ class HttpClientPipeliningTest {
                                                               .build())
                                   .build();
 
-            // Send both requests in one event loop task so that the second one waits for
-            // the connection attempt of the first one.
             final HttpResponse[] responses = new HttpResponse[2];
             final ClientRequestContext ctx2 = eventLoopGroup.get().submit(() -> {
                 responses[0] = client.execute(HttpRequest.of(first, "/methods"), options);
@@ -328,7 +321,6 @@ class HttpClientPipeliningTest {
             final HttpResponse res1 = client.execute(HttpRequest.of(HttpMethod.GET, "/methods"));
             final String remoteAddress1 = res1.aggregate().get(10, TimeUnit.SECONDS).contentUtf8();
 
-            // The body fails before the request headers are written.
             final HttpRequest failingReq = HttpRequest.of(
                     RequestHeaders.of(HttpMethod.PUT, "/methods"),
                     StreamMessage.aborted(new AnticipatedException()));

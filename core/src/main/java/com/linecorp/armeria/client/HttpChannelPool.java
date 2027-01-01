@@ -283,8 +283,6 @@ final class HttpChannelPool implements AsyncCloseable {
             final boolean busy = needsIdleHttp1Connection && !protocol.isMultiplex() &&
                                  session.hasUnfinishedResponses();
             if (busy || !session.incrementNumUnfinishedResponses()) {
-                // The channel is full of streams so we cannot create a new one,
-                // or the request must not be pipelined behind an unfinished response.
                 // Move the channel to the beginning of the queue so it has low priority.
                 queue.removeLast();
                 queue.addFirst(pooledChannel);
