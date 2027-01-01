@@ -58,6 +58,7 @@ import com.linecorp.armeria.client.proxy.ProxyConfigSelector;
 import com.linecorp.armeria.common.CommonPools;
 import com.linecorp.armeria.common.Flags;
 import com.linecorp.armeria.common.Http1HeaderNaming;
+import com.linecorp.armeria.common.HttpMethod;
 import com.linecorp.armeria.common.Request;
 import com.linecorp.armeria.common.SessionProtocol;
 import com.linecorp.armeria.common.TlsKeyPair;
@@ -958,7 +959,8 @@ public final class ClientFactoryBuilder implements TlsSetters {
 
     /**
      * Sets whether to use <a href="https://en.wikipedia.org/wiki/HTTP_pipelining">HTTP pipelining</a> for
-     * HTTP/1 connections. This does not affect HTTP/2 connections. This option is disabled by default.
+     * HTTP/1 connections. Only the requests with {@linkplain HttpMethod#idempotentMethods() idempotent methods}
+     * are pipelined. This does not affect HTTP/2 connections. This option is disabled by default.
      */
     public ClientFactoryBuilder useHttp1Pipelining(boolean useHttp1Pipelining) {
         option(ClientFactoryOptions.USE_HTTP1_PIPELINING, useHttp1Pipelining);

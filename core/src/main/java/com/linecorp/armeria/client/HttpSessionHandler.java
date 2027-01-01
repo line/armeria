@@ -38,6 +38,7 @@ import com.linecorp.armeria.client.proxy.ProxyType;
 import com.linecorp.armeria.common.AggregationOptions;
 import com.linecorp.armeria.common.ClosedSessionException;
 import com.linecorp.armeria.common.ContextAwareEventLoop;
+import com.linecorp.armeria.common.HttpMethod;
 import com.linecorp.armeria.common.HttpRequest;
 import com.linecorp.armeria.common.RequestContext;
 import com.linecorp.armeria.common.SerializationFormat;
@@ -256,10 +257,12 @@ final class HttpSessionHandler extends ChannelDuplexHandler implements HttpSessi
         if (!protocol.isMultiplex() && !serializationFormat.requiresNewConnection(protocol)) {
             // When HTTP/1.1 is used and the serialization format does not require
             // a new connection (w.g. WebSocket):
-            // If pipelining is enabled, return as soon as the request is fully sent.
-            // If pipelining is disabled,
+            // If pipelining is enabled and the method is idempotent,
+            // return as soon as the request is fully sent.
+            // Otherwise,
             // return after the response is fully received and the request is fully sent.
-            final boolean useHttp1Pipelining = clientFactory.useHttp1Pipelining();
+            final boolean useHttp1Pipelining = clientFactory.useHttp1Pipelining() &&
+                                               HttpMethod.idempotentMethods().contains(req.method());
             final CompletableFuture<Void> completionFuture =
                     useHttp1Pipelining ? req.whenComplete()
                                        : CompletableFuture.allOf(req.whenComplete(), res.whenComplete());

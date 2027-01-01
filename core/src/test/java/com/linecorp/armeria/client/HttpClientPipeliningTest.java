@@ -18,7 +18,10 @@ package com.linecorp.armeria.client;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
+import java.util.concurrent.BlockingQueue;
+import java.util.concurrent.LinkedBlockingQueue;
 import java.util.concurrent.Semaphore;
+import java.util.concurrent.TimeUnit;
 import java.util.concurrent.locks.Condition;
 import java.util.concurrent.locks.Lock;
 import java.util.concurrent.locks.ReentrantLock;
@@ -28,11 +31,18 @@ import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.RegisterExtension;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.CsvSource;
 
+import com.linecorp.armeria.common.HttpMethod;
 import com.linecorp.armeria.common.HttpRequest;
 import com.linecorp.armeria.common.HttpResponse;
 import com.linecorp.armeria.common.HttpStatus;
 import com.linecorp.armeria.common.MediaType;
+import com.linecorp.armeria.common.SessionProtocol;
+import com.linecorp.armeria.common.TlsPeerVerifierFactory;
+import com.linecorp.armeria.common.logging.ClientConnectionTimings;
+import com.linecorp.armeria.common.logging.RequestOnlyLog;
 import com.linecorp.armeria.common.util.EventLoopGroups;
 import com.linecorp.armeria.internal.testing.BlockingUtils;
 import com.linecorp.armeria.server.AbstractHttpService;
@@ -50,11 +60,15 @@ class HttpClientPipeliningTest {
     private static final Lock lock = new ReentrantLock();
     private static final Condition condition = lock.newCondition();
     private static volatile boolean connectionReturnedToPool;
+    private static final BlockingQueue<String> receivedRequests = new LinkedBlockingQueue<>();
 
     @RegisterExtension
     static final ServerExtension server = new ServerExtension() {
         @Override
         protected void configure(ServerBuilder sb) throws Exception {
+            sb.http(0);
+            sb.https(0);
+            sb.tlsSelfSigned();
             // Bind a service that returns the remote address of the connection to determine
             // if the same connection was used to handle more than one request.
             sb.service("/", new AbstractHttpService() {
@@ -83,8 +97,18 @@ class HttpClientPipeliningTest {
                     }));
                 }
             });
+            sb.service("/methods", HttpClientPipeliningTest::respondWhenPermitted);
         }
     };
+
+    private static HttpResponse respondWhenPermitted(ServiceRequestContext ctx, HttpRequest req) {
+        return HttpResponse.of(req.aggregate().thenApplyAsync(unused -> {
+            receivedRequests.add(req.method().name());
+            semaphore.acquireUninterruptibly();
+            return HttpResponse.of(HttpStatus.OK, MediaType.PLAIN_TEXT_UTF_8,
+                                   String.valueOf(ctx.remoteAddress()));
+        }, ctx.blockingTaskExecutor()));
+    }
 
     // Client-side configuration
     @RegisterExtension
@@ -119,6 +143,7 @@ class HttpClientPipeliningTest {
     void resetState() {
         semaphore.drainPermits();
         connectionReturnedToPool = false;
+        receivedRequests.clear();
     }
 
     @Test
@@ -176,5 +201,125 @@ class HttpClientPipeliningTest {
         final String remoteAddress1 = res1.aggregate(aggregateExecutors.next()).get().contentUtf8();
         final String remoteAddress2 = res2.aggregate(aggregateExecutors.next()).get().contentUtf8();
         assertThat(remoteAddress1).isEqualTo(remoteAddress2);
+    }
+
+    @ParameterizedTest
+    @CsvSource({
+            "GET,   GET,   true",
+            "PUT,   GET,   true",
+            "GET,   POST,  false",
+            "GET,   PATCH, false",
+            "POST,  GET,   false",
+            "PATCH, GET,   false",
+            "POST,  POST,  false",
+    })
+    void pipelineOnlyIdempotentRequests(HttpMethod first, HttpMethod second,
+                                        boolean pipelined) throws Exception {
+        final WebClient client = WebClient.builder("h1c://127.0.0.1:" + server.httpPort())
+                                          .factory(factoryWithPipelining)
+                                          .build();
+
+        final HttpResponse res1 = client.execute(HttpRequest.of(first, "/methods"));
+        // The first request has been fully sent, but its response is held by the server.
+        assertThat(receivedRequests.poll(10, TimeUnit.SECONDS)).isEqualTo(first.name());
+        // Let the event loop finish the task that sent the first request.
+        eventLoopGroup.get().submit(() -> {}).get(10, TimeUnit.SECONDS);
+
+        final HttpResponse res2 = client.execute(HttpRequest.of(second, "/methods"));
+        // Both requests have to be received before any response is sent.
+        assertThat(receivedRequests.poll(10, TimeUnit.SECONDS)).isEqualTo(second.name());
+        semaphore.release(2);
+
+        assertSameConnection(res1, res2, pipelined);
+    }
+
+    @ParameterizedTest
+    @CsvSource({
+            "GET,  GET,  true",
+            "GET,  POST, false",
+            "POST, GET,  false",
+            "POST, POST, false",
+    })
+    void pipelineOnlyIdempotentRequestsAfterPendingAcquisition(HttpMethod first, HttpMethod second,
+                                                               boolean pipelined) throws Exception {
+        // Use a new factory so that no connection is available in the pool.
+        try (ClientFactory factory = ClientFactory.builder()
+                                                  .workerGroup(eventLoopGroup.get(), false)
+                                                  .useHttp1Pipelining(true)
+                                                  .build()) {
+            final WebClient client = WebClient.builder("https://127.0.0.1:" + server.httpsPort())
+                                              .factory(factory)
+                                              .build();
+
+            // Negotiate HTTP/1.1 while using 'https', because an explicit HTTP/1 request never waits for
+            // another connection attempt.
+            final RequestOptions options =
+                    RequestOptions.builder()
+                                  .clientTlsSpec(ClientTlsSpec.builder()
+                                                              .alpnProtocols(SessionProtocol.H1)
+                                                              .verifierFactories(
+                                                                      TlsPeerVerifierFactory.noVerify())
+                                                              .build())
+                                  .build();
+
+            // Send both requests in one event loop task so that the second one waits for
+            // the connection attempt of the first one.
+            final HttpResponse[] responses = new HttpResponse[2];
+            final ClientRequestContext ctx2 = eventLoopGroup.get().submit(() -> {
+                responses[0] = client.execute(HttpRequest.of(first, "/methods"), options);
+                try (ClientRequestContextCaptor captor = Clients.newContextCaptor()) {
+                    responses[1] = client.execute(HttpRequest.of(second, "/methods"), options);
+                    return captor.get();
+                }
+            }).get(10, TimeUnit.SECONDS);
+            // Both requests have to be received before any response is sent.
+            assertThat(receivedRequests.poll(10, TimeUnit.SECONDS)).isNotNull();
+            assertThat(receivedRequests.poll(10, TimeUnit.SECONDS)).isNotNull();
+
+            // Make sure the second request waited for the connection attempt and used HTTP/1.1.
+            final RequestOnlyLog log = ctx2.log().whenRequestComplete().get(10, TimeUnit.SECONDS);
+            assertThat(log.sessionProtocol()).isSameAs(SessionProtocol.H1);
+            final ClientConnectionTimings timings = log.connectionTimings();
+            assertThat(timings).isNotNull();
+            assertThat(timings.pendingAcquisitionDurationNanos()).isNotNegative();
+
+            semaphore.release(2);
+            assertSameConnection(responses[0], responses[1], pipelined);
+        }
+    }
+
+    @Test
+    void busyConnectionStaysInPoolAfterNonIdempotentRequest() throws Exception {
+        try (ClientFactory factory = ClientFactory.builder()
+                                                  .workerGroup(eventLoopGroup.get(), false)
+                                                  .useHttp1Pipelining(true)
+                                                  .build()) {
+            final WebClient client = WebClient.builder("h1c://127.0.0.1:" + server.httpPort())
+                                              .factory(factory)
+                                              .build();
+
+            final HttpMethod[] methods = { HttpMethod.GET, HttpMethod.POST, HttpMethod.GET };
+            final HttpResponse[] responses = new HttpResponse[methods.length];
+            for (int i = 0; i < methods.length; i++) {
+                responses[i] = client.execute(HttpRequest.of(methods[i], "/methods"));
+                assertThat(receivedRequests.poll(10, TimeUnit.SECONDS)).isEqualTo(methods[i].name());
+                // Let the event loop finish the task that sent the request.
+                eventLoopGroup.get().submit(() -> {}).get(10, TimeUnit.SECONDS);
+            }
+            semaphore.release(methods.length);
+
+            assertSameConnection(responses[0], responses[1], false);
+            assertSameConnection(responses[0], responses[2], true);
+        }
+    }
+
+    private void assertSameConnection(HttpResponse res1, HttpResponse res2, boolean expected) throws Exception {
+        final String remoteAddress1 = res1.aggregate(aggregateExecutors.next())
+                                          .get(10, TimeUnit.SECONDS).contentUtf8();
+        final String remoteAddress2 = res2.aggregate(aggregateExecutors.next())
+                                          .get(10, TimeUnit.SECONDS).contentUtf8();
+        assertThat(remoteAddress1.equals(remoteAddress2))
+                .as("first request used %s, second request used %s", remoteAddress1, remoteAddress2)
+                .isEqualTo(expected);
     }
 }

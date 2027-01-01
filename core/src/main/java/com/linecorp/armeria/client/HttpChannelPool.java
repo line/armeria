@@ -227,35 +227,41 @@ final class HttpChannelPool implements AsyncCloseable {
      *
      * @return {@code null} is there's no match left in the pool and thus a new connection has to be
      *         requested via {@link #acquireLater(SessionProtocol, SerializationFormat,
-     *         PoolKey, ClientConnectionTimingsBuilder)}.
+     *         PoolKey, ClientConnectionTimingsBuilder, boolean)}.
      */
     @Nullable
     @SuppressWarnings("checkstyle:FallThrough")
     PooledChannel acquireNow(SessionProtocol desiredProtocol, SerializationFormat serializationFormat,
-                             PoolKey key) {
+                             PoolKey key, boolean needsIdleHttp1Connection) {
         PooledChannel ch;
         switch (desiredProtocol) {
             case HTTP:
-                ch = acquireNowExact(key, SessionProtocol.H2C, serializationFormat);
+                ch = acquireNowExact(key, SessionProtocol.H2C, serializationFormat,
+                                     needsIdleHttp1Connection);
                 if (ch == null) {
-                    ch = acquireNowExact(key, SessionProtocol.H1C, serializationFormat);
+                    ch = acquireNowExact(key, SessionProtocol.H1C, serializationFormat,
+                                         needsIdleHttp1Connection);
                 }
                 break;
             case HTTPS:
-                ch = acquireNowExact(key, SessionProtocol.H2, serializationFormat);
+                ch = acquireNowExact(key, SessionProtocol.H2, serializationFormat,
+                                     needsIdleHttp1Connection);
                 if (ch == null) {
-                    ch = acquireNowExact(key, SessionProtocol.H1, serializationFormat);
+                    ch = acquireNowExact(key, SessionProtocol.H1, serializationFormat,
+                                         needsIdleHttp1Connection);
                 }
                 break;
             default:
-                ch = acquireNowExact(key, desiredProtocol, serializationFormat);
+                ch = acquireNowExact(key, desiredProtocol, serializationFormat,
+                                     needsIdleHttp1Connection);
         }
         return ch;
     }
 
     @Nullable
     private PooledChannel acquireNowExact(PoolKey key, SessionProtocol protocol,
-                                          SerializationFormat serializationFormat) {
+                                          SerializationFormat serializationFormat,
+                                          boolean needsIdleHttp1Connection) {
         if (serializationFormat.requiresNewConnection(protocol)) {
             return null;
         }
@@ -274,8 +280,11 @@ final class HttpChannelPool implements AsyncCloseable {
             }
 
             final HttpSession session = HttpSession.get(pooledChannel.get());
-            if (!session.incrementNumUnfinishedResponses()) {
-                // The channel is full of streams so we cannot create a new one.
+            final boolean busy = needsIdleHttp1Connection && !protocol.isMultiplex() &&
+                                 session.hasUnfinishedResponses();
+            if (busy || !session.incrementNumUnfinishedResponses()) {
+                // The channel is full of streams so we cannot create a new one,
+                // or the request must not be pipelined behind an unfinished response.
                 // Move the channel to the beginning of the queue so it has low priority.
                 queue.removeLast();
                 queue.addFirst(pooledChannel);
@@ -314,9 +323,11 @@ final class HttpChannelPool implements AsyncCloseable {
     CompletableFuture<PooledChannel> acquireLater(SessionProtocol desiredProtocol,
                                                   SerializationFormat serializationFormat,
                                                   PoolKey key,
-                                                  ClientConnectionTimingsBuilder timingsBuilder) {
+                                                  ClientConnectionTimingsBuilder timingsBuilder,
+                                                  boolean needsIdleHttp1Connection) {
         final ChannelAcquisitionFuture promise = new ChannelAcquisitionFuture();
-        if (!usePendingAcquisition(desiredProtocol, serializationFormat, key, promise, timingsBuilder)) {
+        if (!usePendingAcquisition(desiredProtocol, serializationFormat, key, promise, timingsBuilder,
+                                   needsIdleHttp1Connection)) {
             connect(desiredProtocol, serializationFormat, key, promise, timingsBuilder);
         }
         return promise;
@@ -334,7 +345,7 @@ final class HttpChannelPool implements AsyncCloseable {
             return UnmodifiableFuture.exceptionallyCompletedFuture(ShuttingDownException.get());
         }
 
-        return acquireLater(desiredProtocol, serializationFormat, key, ClientConnectionTimings.builder())
+        return acquireLater(desiredProtocol, serializationFormat, key, ClientConnectionTimings.builder(), false)
                 .handle((pch, cause) -> {
                     if (cause != null) {
                         return Exceptions.throwUnsafely(cause);
@@ -359,7 +370,8 @@ final class HttpChannelPool implements AsyncCloseable {
                                           SerializationFormat serializationFormat,
                                           PoolKey key,
                                           ChannelAcquisitionFuture promise,
-                                          ClientConnectionTimingsBuilder timingsBuilder) {
+                                          ClientConnectionTimingsBuilder timingsBuilder,
+                                          boolean needsIdleHttp1Connection) {
 
         if (desiredProtocol.isExplicitHttp1()) {
             // Can't use HTTP/1 connections because they will not be available in the pool until
@@ -373,7 +385,8 @@ final class HttpChannelPool implements AsyncCloseable {
         }
 
         timingsBuilder.pendingAcquisitionStart();
-        pendingAcquisition.piggyback(desiredProtocol, serializationFormat, key, promise, timingsBuilder);
+        pendingAcquisition.piggyback(desiredProtocol, serializationFormat, key, promise, timingsBuilder,
+                                     needsIdleHttp1Connection);
         return true;
     }
 
@@ -831,13 +844,14 @@ final class HttpChannelPool implements AsyncCloseable {
 
         void piggyback(SessionProtocol desiredProtocol, SerializationFormat serializationFormat, PoolKey key,
                        ChannelAcquisitionFuture childPromise,
-                       ClientConnectionTimingsBuilder timingsBuilder) {
+                       ClientConnectionTimingsBuilder timingsBuilder,
+                       boolean needsIdleHttp1Connection) {
 
             // Add to the pending handler list if not complete yet.
             if (!isDone()) {
                 final Consumer<PooledChannel> handler =
                         pch -> handlePiggyback(desiredProtocol, serializationFormat, key,
-                                               childPromise, timingsBuilder, pch);
+                                               childPromise, timingsBuilder, needsIdleHttp1Connection, pch);
 
                 if (pendingPiggybackHandlers == null) {
                     // The 1st handler
@@ -867,7 +881,7 @@ final class HttpChannelPool implements AsyncCloseable {
 
             // Handle immediately if complete already.
             handlePiggyback(desiredProtocol, serializationFormat, key, childPromise, timingsBuilder,
-                            isCompletedExceptionally() ? null : getNow(null));
+                            needsIdleHttp1Connection, isCompletedExceptionally() ? null : getNow(null));
         }
 
         private void handlePiggyback(SessionProtocol desiredProtocol,
@@ -875,6 +889,7 @@ final class HttpChannelPool implements AsyncCloseable {
                                      PoolKey key,
                                      ChannelAcquisitionFuture childPromise,
                                      ClientConnectionTimingsBuilder timingsBuilder,
+                                     boolean needsIdleHttp1Connection,
                                      @Nullable PooledChannel pch) {
 
             final PiggybackedChannelAcquisitionResult result;
@@ -886,7 +901,8 @@ final class HttpChannelPool implements AsyncCloseable {
                         result = PiggybackedChannelAcquisitionResult.SUCCESS;
                         // Should use the same protocol used to acquire a new connection.
                     } else if (usePendingAcquisition(desiredProtocol, serializationFormat,
-                                                     key, childPromise, timingsBuilder)) {
+                                                     key, childPromise, timingsBuilder,
+                                                     needsIdleHttp1Connection)) {
                         result = PiggybackedChannelAcquisitionResult.PIGGYBACKED_AGAIN;
                     } else {
                         result = PiggybackedChannelAcquisitionResult.NEW_CONNECTION;
@@ -896,7 +912,8 @@ final class HttpChannelPool implements AsyncCloseable {
                     // We use the exact protocol (H1 or H1C) instead of 'desiredProtocol' so that
                     // we do not waste our time looking for pending acquisitions for the host
                     // that does not support HTTP/2.
-                    final PooledChannel ch = acquireNow(actualProtocol, serializationFormat, key);
+                    final PooledChannel ch = acquireNow(actualProtocol, serializationFormat, key,
+                                                        needsIdleHttp1Connection);
                     if (ch != null) {
                         pch = ch;
                         result = PiggybackedChannelAcquisitionResult.SUCCESS;
