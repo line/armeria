@@ -28,6 +28,7 @@ import com.linecorp.armeria.client.endpoint.EndpointSelectionStats;
 import com.linecorp.armeria.client.proxy.HAProxyConfig;
 import com.linecorp.armeria.client.proxy.ProxyConfig;
 import com.linecorp.armeria.client.proxy.ProxyType;
+import com.linecorp.armeria.common.HttpMethod;
 import com.linecorp.armeria.common.HttpRequest;
 import com.linecorp.armeria.common.HttpResponse;
 import com.linecorp.armeria.common.IpAddressRejectedException;
@@ -257,12 +258,15 @@ final class HttpClientDelegate implements HttpClient {
             return;
         }
         final SerializationFormat serializationFormat = ctx.log().partial().serializationFormat();
-        final PooledChannel pooledChannel = pool.acquireNow(protocol, serializationFormat, key);
+        final boolean needsIdleHttp1Connection =
+                factory.useHttp1Pipelining() && !HttpMethod.idempotentMethods().contains(req.method());
+        final PooledChannel pooledChannel = pool.acquireNow(protocol, serializationFormat, key,
+                                                            needsIdleHttp1Connection);
         if (pooledChannel != null) {
             logSession(ctx, pooledChannel, null);
             doExecute(pooledChannel, ctx, req, res);
         } else {
-            pool.acquireLater(protocol, serializationFormat, key, timingsBuilder)
+            pool.acquireLater(protocol, serializationFormat, key, timingsBuilder, needsIdleHttp1Connection)
                 .handle((newPooledChannel, cause) -> {
                     if (cause == null) {
                         logSession(ctx, newPooledChannel, timingsBuilder.build());

@@ -403,6 +403,7 @@ abstract class AbstractHttpRequestHandler implements ChannelFutureListener {
                 logBuilder.endResponse(cause);
             }
         } else {
+            responseDecoder.decrementUnfinishedResponses();
             logBuilder.endResponse(cause);
             originalRes.close(cause);
         }
