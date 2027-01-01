@@ -155,7 +155,6 @@ class HttpClientPipeliningTest {
         connectionReturnedToPool = false;
         receivedRequests.clear();
         responsePermit = new CompletableFuture<>();
-        // Do not share the connections between tests.
         factory = ClientFactory.builder()
                                .workerGroup(eventLoopGroup.get(), false)
                                .useHttp1Pipelining(true)
@@ -320,7 +319,6 @@ class HttpClientPipeliningTest {
             "H1C, UNARY,             true,  true",
             "H2C, UNARY,             false, true",
             "H2C, UNARY,             true,  true",
-            // The headers of a streaming request are sent before its body fails.
             "H1C, REQUEST_STREAMING, false, false",
             "H1C, REQUEST_STREAMING, true,  false",
             "H2C, REQUEST_STREAMING, false, true",
@@ -353,8 +351,6 @@ class HttpClientPipeliningTest {
                 .hasRootCauseInstanceOf(AnticipatedException.class);
         eventLoopGroup.get().submit(() -> {}).get(10, TimeUnit.SECONDS);
 
-        // The first request needs all reserved responses to be released, and the second one must not fit in
-        // the same connection.
         final HttpResponse res1 = client.execute(HttpRequest.of(HttpMethod.POST, "/methods"));
         assertThat(receivedRequests.poll(10, TimeUnit.SECONDS)).isEqualTo("POST");
         final HttpResponse res2 = client.execute(HttpRequest.of(HttpMethod.POST, "/methods"));
