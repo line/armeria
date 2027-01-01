@@ -63,6 +63,7 @@ import com.linecorp.armeria.common.util.EventLoopGroups;
 import com.linecorp.armeria.internal.common.grpc.DefaultJsonMarshaller;
 import com.linecorp.armeria.internal.common.grpc.GrpcTestUtil;
 import com.linecorp.armeria.internal.common.grpc.InternalGrpcExceptionHandler;
+import com.linecorp.armeria.internal.testing.BlockingUtils;
 import com.linecorp.armeria.server.ServiceRequestContext;
 import com.linecorp.armeria.unsafe.grpc.GrpcUnsafeBufferUtil;
 
@@ -385,14 +386,10 @@ class StreamingServerCallTest {
             // Pause the event loop so multiple off-event-loop close() calls enqueue before running.
             final CountDownLatch eventLoopEntered = new CountDownLatch(1);
             final CountDownLatch releaseEventLoop = new CountDownLatch(1);
-            asyncCtx.eventLoop().execute(() -> {
+            asyncCtx.eventLoop().execute(() -> BlockingUtils.blockingRun(() -> {
                 eventLoopEntered.countDown();
-                try {
-                    releaseEventLoop.await();
-                } catch (InterruptedException ignored) {
-                    Thread.currentThread().interrupt();
-                }
-            });
+                releaseEventLoop.await();
+            }));
             eventLoopEntered.await();
 
             asyncCall.close(Status.INVALID_ARGUMENT, new Metadata());
