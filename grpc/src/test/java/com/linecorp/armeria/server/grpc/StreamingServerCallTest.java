@@ -32,6 +32,7 @@ import java.util.ArrayList;
 import java.util.IdentityHashMap;
 import java.util.List;
 import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicReference;
 
@@ -42,6 +43,7 @@ import org.junit.jupiter.api.Test;
 import org.mockito.Mock;
 import org.reactivestreams.Subscriber;
 import org.reactivestreams.Subscription;
+import org.slf4j.LoggerFactory;
 
 import com.linecorp.armeria.common.ClosedSessionException;
 import com.linecorp.armeria.common.HttpData;
@@ -61,9 +63,14 @@ import com.linecorp.armeria.common.util.EventLoopGroups;
 import com.linecorp.armeria.internal.common.grpc.DefaultJsonMarshaller;
 import com.linecorp.armeria.internal.common.grpc.GrpcTestUtil;
 import com.linecorp.armeria.internal.common.grpc.InternalGrpcExceptionHandler;
+import com.linecorp.armeria.internal.testing.BlockingUtils;
 import com.linecorp.armeria.server.ServiceRequestContext;
 import com.linecorp.armeria.unsafe.grpc.GrpcUnsafeBufferUtil;
 
+import ch.qos.logback.classic.Level;
+import ch.qos.logback.classic.Logger;
+import ch.qos.logback.classic.spi.ILoggingEvent;
+import ch.qos.logback.core.read.ListAppender;
 import io.grpc.CompressorRegistry;
 import io.grpc.DecompressorRegistry;
 import io.grpc.Metadata;
@@ -73,7 +80,9 @@ import io.grpc.ServerCall.Listener;
 import io.grpc.Status;
 import io.netty.buffer.ByteBuf;
 import io.netty.buffer.ByteBufInputStream;
+import io.netty.channel.EventLoopGroup;
 import io.netty.util.AsciiString;
+import io.netty.util.concurrent.AbstractEventExecutor;
 import testing.grpc.Messages.SimpleRequest;
 import testing.grpc.Messages.SimpleResponse;
 import testing.grpc.Messages.StreamingOutputCallRequest;
@@ -351,6 +360,60 @@ class StreamingServerCallTest {
         final HttpHeaders trailers = (HttpHeaders) received.get(1);
         assertThat(trailers.get(EXTRA_HEADER_NAME1)).isEqualTo("cat");
         assertThat(completed).isTrue();
+    }
+
+    @Test
+    void concurrentCloseOffEventLoopDoesNotThrow() throws InterruptedException {
+        final Logger executorLogger =
+                (Logger) LoggerFactory.getLogger(AbstractEventExecutor.class);
+        final ListAppender<ILoggingEvent> logAppender = new ListAppender<>();
+        logAppender.start();
+        executorLogger.addAppender(logAppender);
+
+        final EventLoopGroup eventLoopGroup = EventLoopGroups.newEventLoopGroup(1);
+        try {
+            final ServiceRequestContext asyncCtx =
+                    ServiceRequestContext.builder(HttpRequest.of(HttpMethod.POST, "/"))
+                                         .eventLoop(eventLoopGroup.next())
+                                         .build();
+            final HttpResponseWriter response = HttpResponse.streaming();
+            final StreamingServerCall<SimpleRequest, SimpleResponse> asyncCall =
+                    newServerCall(response, asyncCtx, false);
+            @SuppressWarnings("unchecked")
+            final Listener<SimpleRequest> mockListener = mock(Listener.class);
+            asyncCall.setListener(mockListener);
+
+            // Pause the event loop so multiple off-event-loop close() calls enqueue before running.
+            final CountDownLatch eventLoopEntered = new CountDownLatch(1);
+            final CountDownLatch releaseEventLoop = new CountDownLatch(1);
+            asyncCtx.eventLoop().execute(() -> BlockingUtils.blockingRun(() -> {
+                eventLoopEntered.countDown();
+                releaseEventLoop.await();
+            }));
+            eventLoopEntered.await();
+
+            asyncCall.close(Status.INVALID_ARGUMENT, new Metadata());
+            asyncCall.close(Status.CANCELLED.withDescription("Server canceled request")
+                                            .withCause(new IllegalStateException("canceled")),
+                            new Metadata());
+
+            releaseEventLoop.countDown();
+            asyncCtx.eventLoop().submit(() -> {}).syncUninterruptibly();
+            assertThat(asyncCall.isCloseCalled()).isTrue();
+
+            // Calling close() again off-event-loop after closeCalled is already true should also be safe.
+            asyncCall.close(new IllegalStateException("after close"));
+            asyncCall.onError(new IllegalStateException("after close with cancel"));
+            asyncCtx.eventLoop().submit(() -> {}).syncUninterruptibly();
+
+            verify(mockListener).onComplete();
+            verify(mockListener, never()).onCancel();
+            assertThat(logAppender.list).noneMatch(event -> event.getLevel().isGreaterOrEqual(Level.WARN));
+        } finally {
+            executorLogger.detachAppender(logAppender);
+            logAppender.stop();
+            eventLoopGroup.shutdownGracefully().syncUninterruptibly();
+        }
     }
 
     private StreamingServerCall<SimpleRequest, SimpleResponse> newServerCall(HttpResponseWriter response,
