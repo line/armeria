@@ -20,6 +20,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 import java.util.concurrent.BlockingQueue;
+import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.LinkedBlockingQueue;
 import java.util.concurrent.Semaphore;
 import java.util.concurrent.TimeUnit;
@@ -28,6 +29,7 @@ import java.util.concurrent.locks.Lock;
 import java.util.concurrent.locks.ReentrantLock;
 
 import org.junit.jupiter.api.AfterAll;
+import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -38,15 +40,14 @@ import org.junit.jupiter.params.provider.CsvSource;
 import com.linecorp.armeria.common.ExchangeType;
 import com.linecorp.armeria.common.HttpMethod;
 import com.linecorp.armeria.common.HttpRequest;
+import com.linecorp.armeria.common.HttpRequestWriter;
 import com.linecorp.armeria.common.HttpResponse;
 import com.linecorp.armeria.common.HttpStatus;
 import com.linecorp.armeria.common.MediaType;
-import com.linecorp.armeria.common.RequestHeaders;
 import com.linecorp.armeria.common.SessionProtocol;
 import com.linecorp.armeria.common.TlsPeerVerifierFactory;
 import com.linecorp.armeria.common.logging.ClientConnectionTimings;
 import com.linecorp.armeria.common.logging.RequestOnlyLog;
-import com.linecorp.armeria.common.stream.StreamMessage;
 import com.linecorp.armeria.common.util.EventLoopGroups;
 import com.linecorp.armeria.internal.testing.AnticipatedException;
 import com.linecorp.armeria.internal.testing.BlockingUtils;
@@ -66,6 +67,7 @@ class HttpClientPipeliningTest {
     private static final Condition condition = lock.newCondition();
     private static volatile boolean connectionReturnedToPool;
     private static final BlockingQueue<String> receivedRequests = new LinkedBlockingQueue<>();
+    private static volatile CompletableFuture<Void> responsePermit = new CompletableFuture<>();
 
     @RegisterExtension
     static final ServerExtension server = new ServerExtension() {
@@ -74,6 +76,7 @@ class HttpClientPipeliningTest {
             sb.http(0);
             sb.https(0);
             sb.tlsSelfSigned();
+            sb.http2MaxStreamsPerConnection(1);
             // Bind a service that returns the remote address of the connection to determine
             // if the same connection was used to handle more than one request.
             sb.service("/", new AbstractHttpService() {
@@ -107,12 +110,12 @@ class HttpClientPipeliningTest {
     };
 
     private static HttpResponse respondWhenPermitted(ServiceRequestContext ctx, HttpRequest req) {
-        return HttpResponse.of(req.aggregate().thenApplyAsync(unused -> {
+        final CompletableFuture<Void> permit = responsePermit;
+        return HttpResponse.of(req.aggregate().thenCompose(unused -> {
             receivedRequests.add(req.method().name());
-            semaphore.acquireUninterruptibly();
-            return HttpResponse.of(HttpStatus.OK, MediaType.PLAIN_TEXT_UTF_8,
-                                   String.valueOf(ctx.remoteAddress()));
-        }, ctx.blockingTaskExecutor()));
+            return permit;
+        }).thenApply(unused -> HttpResponse.of(HttpStatus.OK, MediaType.PLAIN_TEXT_UTF_8,
+                                               String.valueOf(ctx.remoteAddress()))));
     }
 
     // Client-side configuration
@@ -120,6 +123,8 @@ class HttpClientPipeliningTest {
     static final EventLoopGroupExtension eventLoopGroup = new EventLoopGroupExtension(1);
     private static ClientFactory factoryWithPipelining;
     private static ClientFactory factoryWithoutPipelining;
+
+    private ClientFactory factory;
 
     private final EventLoopGroup aggregateExecutors = EventLoopGroups.newEventLoopGroup(2);
 
@@ -149,6 +154,18 @@ class HttpClientPipeliningTest {
         semaphore.drainPermits();
         connectionReturnedToPool = false;
         receivedRequests.clear();
+        responsePermit = new CompletableFuture<>();
+        // Do not share the connections between tests.
+        factory = ClientFactory.builder()
+                               .workerGroup(eventLoopGroup.get(), false)
+                               .useHttp1Pipelining(true)
+                               .build();
+    }
+
+    @AfterEach
+    void cleanUp() {
+        responsePermit.complete(null);
+        factory.close();
     }
 
     @Test
@@ -221,7 +238,7 @@ class HttpClientPipeliningTest {
     void pipelineOnlyIdempotentRequests(HttpMethod first, HttpMethod second,
                                         boolean pipelined) throws Exception {
         final WebClient client = WebClient.builder("h1c://127.0.0.1:" + server.httpPort())
-                                          .factory(factoryWithPipelining)
+                                          .factory(factory)
                                           .build();
 
         final HttpResponse res1 = client.execute(HttpRequest.of(first, "/methods"));
@@ -230,7 +247,7 @@ class HttpClientPipeliningTest {
 
         final HttpResponse res2 = client.execute(HttpRequest.of(second, "/methods"));
         assertThat(receivedRequests.poll(10, TimeUnit.SECONDS)).isEqualTo(second.name());
-        semaphore.release(2);
+        responsePermit.complete(null);
 
         assertSameConnection(res1, res2, pipelined);
     }
@@ -244,93 +261,110 @@ class HttpClientPipeliningTest {
     })
     void pipelineOnlyIdempotentRequestsAfterPendingAcquisition(HttpMethod first, HttpMethod second,
                                                                boolean pipelined) throws Exception {
-        try (ClientFactory factory = ClientFactory.builder()
-                                                  .workerGroup(eventLoopGroup.get(), false)
-                                                  .useHttp1Pipelining(true)
-                                                  .build()) {
-            final WebClient client = WebClient.builder("https://127.0.0.1:" + server.httpsPort())
-                                              .factory(factory)
-                                              .build();
+        final WebClient client = WebClient.builder("https://127.0.0.1:" + server.httpsPort())
+                                          .factory(factory)
+                                          .build();
 
-            final RequestOptions options =
-                    RequestOptions.builder()
-                                  .clientTlsSpec(ClientTlsSpec.builder()
-                                                              .alpnProtocols(SessionProtocol.H1)
-                                                              .verifierFactories(
-                                                                      TlsPeerVerifierFactory.noVerify())
-                                                              .build())
-                                  .build();
+        final RequestOptions options =
+                RequestOptions.builder()
+                              .clientTlsSpec(ClientTlsSpec.builder()
+                                                          .alpnProtocols(SessionProtocol.H1)
+                                                          .verifierFactories(
+                                                                  TlsPeerVerifierFactory.noVerify())
+                                                          .build())
+                              .build();
 
-            final HttpResponse[] responses = new HttpResponse[2];
-            final ClientRequestContext ctx2 = eventLoopGroup.get().submit(() -> {
-                responses[0] = client.execute(HttpRequest.of(first, "/methods"), options);
-                try (ClientRequestContextCaptor captor = Clients.newContextCaptor()) {
-                    responses[1] = client.execute(HttpRequest.of(second, "/methods"), options);
-                    return captor.get();
-                }
-            }).get(10, TimeUnit.SECONDS);
-            assertThat(receivedRequests.poll(10, TimeUnit.SECONDS)).isNotNull();
-            assertThat(receivedRequests.poll(10, TimeUnit.SECONDS)).isNotNull();
+        final HttpResponse[] responses = new HttpResponse[2];
+        final ClientRequestContext ctx2 = eventLoopGroup.get().submit(() -> {
+            responses[0] = client.execute(HttpRequest.of(first, "/methods"), options);
+            try (ClientRequestContextCaptor captor = Clients.newContextCaptor()) {
+                responses[1] = client.execute(HttpRequest.of(second, "/methods"), options);
+                return captor.get();
+            }
+        }).get(10, TimeUnit.SECONDS);
+        assertThat(receivedRequests.poll(10, TimeUnit.SECONDS)).isNotNull();
+        assertThat(receivedRequests.poll(10, TimeUnit.SECONDS)).isNotNull();
 
-            final RequestOnlyLog log = ctx2.log().whenRequestComplete().get(10, TimeUnit.SECONDS);
-            assertThat(log.sessionProtocol()).isSameAs(SessionProtocol.H1);
-            final ClientConnectionTimings timings = log.connectionTimings();
-            assertThat(timings).isNotNull();
-            assertThat(timings.pendingAcquisitionDurationNanos()).isNotNegative();
+        final RequestOnlyLog log = ctx2.log().whenRequestComplete().get(10, TimeUnit.SECONDS);
+        assertThat(log.sessionProtocol()).isSameAs(SessionProtocol.H1);
+        final ClientConnectionTimings timings = log.connectionTimings();
+        assertThat(timings).isNotNull();
+        assertThat(timings.pendingAcquisitionDurationNanos()).isNotNegative();
 
-            semaphore.release(2);
-            assertSameConnection(responses[0], responses[1], pipelined);
-        }
+        responsePermit.complete(null);
+        assertSameConnection(responses[0], responses[1], pipelined);
     }
 
     @Test
     void busyConnectionStaysInPoolAfterNonIdempotentRequest() throws Exception {
-        try (ClientFactory factory = ClientFactory.builder()
-                                                  .workerGroup(eventLoopGroup.get(), false)
-                                                  .useHttp1Pipelining(true)
-                                                  .build()) {
-            final WebClient client = WebClient.builder("h1c://127.0.0.1:" + server.httpPort())
-                                              .factory(factory)
-                                              .build();
+        final WebClient client = WebClient.builder("h1c://127.0.0.1:" + server.httpPort())
+                                          .factory(factory)
+                                          .build();
 
-            final HttpMethod[] methods = { HttpMethod.GET, HttpMethod.POST, HttpMethod.GET };
-            final HttpResponse[] responses = new HttpResponse[methods.length];
-            for (int i = 0; i < methods.length; i++) {
-                responses[i] = client.execute(HttpRequest.of(methods[i], "/methods"));
-                assertThat(receivedRequests.poll(10, TimeUnit.SECONDS)).isEqualTo(methods[i].name());
-                eventLoopGroup.get().submit(() -> {}).get(10, TimeUnit.SECONDS);
-            }
-            semaphore.release(methods.length);
-
-            assertSameConnection(responses[0], responses[1], false);
-            assertSameConnection(responses[0], responses[2], true);
+        final HttpMethod[] methods = { HttpMethod.GET, HttpMethod.POST, HttpMethod.GET };
+        final HttpResponse[] responses = new HttpResponse[methods.length];
+        for (int i = 0; i < methods.length; i++) {
+            responses[i] = client.execute(HttpRequest.of(methods[i], "/methods"));
+            assertThat(receivedRequests.poll(10, TimeUnit.SECONDS)).isEqualTo(methods[i].name());
+            eventLoopGroup.get().submit(() -> {}).get(10, TimeUnit.SECONDS);
         }
+        responsePermit.complete(null);
+
+        assertSameConnection(responses[0], responses[1], false);
+        assertSameConnection(responses[0], responses[2], true);
     }
 
-    @Test
-    void reuseConnectionAfterRequestBodyFailure() throws Exception {
-        try (ClientFactory factory = ClientFactory.builder()
-                                                  .workerGroup(eventLoopGroup.get(), false)
-                                                  .useHttp1Pipelining(true)
-                                                  .build()) {
-            final WebClient client = WebClient.builder("h1c://127.0.0.1:" + server.httpPort())
-                                              .factory(factory)
-                                              .build();
-            semaphore.release(2);
+    @ParameterizedTest
+    @CsvSource({
+            "H1C, UNARY,             false, true",
+            "H1C, UNARY,             true,  true",
+            "H2C, UNARY,             false, true",
+            "H2C, UNARY,             true,  true",
+            // The headers of a streaming request are sent before its body fails.
+            "H1C, REQUEST_STREAMING, false, false",
+            "H1C, REQUEST_STREAMING, true,  false",
+            "H2C, REQUEST_STREAMING, false, true",
+            "H2C, REQUEST_STREAMING, true,  true",
+    })
+    void releaseReservedResponseOnceWhenRequestFails(SessionProtocol protocol, ExchangeType exchangeType,
+                                                     boolean cancel, boolean reused) throws Exception {
+        final WebClient client = WebClient.builder(protocol.uriText() + "://127.0.0.1:" + server.httpPort())
+                                          .factory(factory)
+                                          .build();
+        responsePermit.complete(null);
+        final String remoteAddress = client.get("/methods").aggregate().get(10, TimeUnit.SECONDS).contentUtf8();
+        assertThat(receivedRequests.poll(10, TimeUnit.SECONDS)).isEqualTo("GET");
+        responsePermit = new CompletableFuture<>();
 
-            final HttpResponse res1 = client.execute(HttpRequest.of(HttpMethod.GET, "/methods"));
-            final String remoteAddress1 = res1.aggregate().get(10, TimeUnit.SECONDS).contentUtf8();
+        final RequestOptions options = RequestOptions.builder().exchangeType(exchangeType).build();
+        final HttpResponse failedRes = eventLoopGroup.get().submit(() -> {
+            final HttpRequestWriter req = HttpRequest.streaming(HttpMethod.PUT, "/methods");
+            try (ClientRequestContextCaptor captor = Clients.newContextCaptor()) {
+                final HttpResponse res = client.execute(req, options);
+                if (cancel) {
+                    captor.get().cancel(new AnticipatedException());
+                } else {
+                    req.close(new AnticipatedException());
+                }
+                return res;
+            }
+        }).get(10, TimeUnit.SECONDS);
+        assertThatThrownBy(() -> failedRes.aggregate().get(10, TimeUnit.SECONDS))
+                .hasRootCauseInstanceOf(AnticipatedException.class);
+        eventLoopGroup.get().submit(() -> {}).get(10, TimeUnit.SECONDS);
 
-            final HttpRequest failingReq = HttpRequest.of(
-                    RequestHeaders.of(HttpMethod.PUT, "/methods"),
-                    StreamMessage.aborted(new AnticipatedException()));
-            final RequestOptions unary = RequestOptions.builder().exchangeType(ExchangeType.UNARY).build();
-            assertThatThrownBy(() -> client.execute(failingReq, unary).aggregate().get(10, TimeUnit.SECONDS))
-                    .hasRootCauseInstanceOf(AnticipatedException.class);
+        // The first request needs all reserved responses to be released, and the second one must not fit in
+        // the same connection.
+        final HttpResponse res1 = client.execute(HttpRequest.of(HttpMethod.POST, "/methods"));
+        assertThat(receivedRequests.poll(10, TimeUnit.SECONDS)).isEqualTo("POST");
+        final HttpResponse res2 = client.execute(HttpRequest.of(HttpMethod.POST, "/methods"));
+        assertThat(receivedRequests.poll(10, TimeUnit.SECONDS)).isEqualTo("POST");
+        responsePermit.complete(null);
 
-            final HttpResponse res2 = client.execute(HttpRequest.of(HttpMethod.POST, "/methods"));
-            assertThat(res2.aggregate().get(10, TimeUnit.SECONDS).contentUtf8()).isEqualTo(remoteAddress1);
-        }
+        final String remoteAddress1 = res1.aggregate().get(10, TimeUnit.SECONDS).contentUtf8();
+        final String remoteAddress2 = res2.aggregate().get(10, TimeUnit.SECONDS).contentUtf8();
+        assertThat(remoteAddress1.equals(remoteAddress)).isEqualTo(reused);
+        assertThat(remoteAddress2).isNotEqualTo(remoteAddress1);
     }
 
     private void assertSameConnection(HttpResponse res1, HttpResponse res2, boolean expected) throws Exception {
